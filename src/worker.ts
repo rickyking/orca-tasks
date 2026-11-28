@@ -300,8 +300,6 @@ export function createWorker(options: WorkerOptions = {}) {
       return orca.host.call('workspace.list', { includeStatus: true })
     }
 
-    /** Sends a notification for the open tasks that came due, and those whose start day came,
-     *  since the last look (core/reminders.ts). */
     /** Due reminders and start reminders on or off (both on unless set to false), and the
      *  reminder time. */
     async function reminderSettings(): Promise<{ due: boolean; start: boolean; morning: string }> {
@@ -311,9 +309,11 @@ export function createWorker(options: WorkerOptions = {}) {
       return { due: due !== false, start: start !== false, morning: typeof morning === 'string' ? morning : '09:00' }
     }
 
+    /** Sends a notification for the open tasks that came due, and those whose start day came,
+     *  since the last look (core/reminders.ts). */
     async function remind(tasks: readonly Task[]): Promise<void> {
+      if (!orca.host.has('notifications.show')) return
       const { due: dueOn, start: startOn, morning } = await reminderSettings()
-      if ((!dueOn && !startOn) || !orca.host.has('notifications.show')) return
       const path = join(home, REMINDERS_FILE)
       let before: ReminderState | null = null
       try {
@@ -329,8 +329,8 @@ export function createWorker(options: WorkerOptions = {}) {
       }
     }
 
-    /** Tells open panels and the status bar when the file or the day changed. */
-    /** Answers the file it read, for the rest of the tick. */
+    /** Tells open panels and the status bar when the file or the day changed; answers the file it
+     *  read, for the rest of the tick. */
     async function refresh(force = false): Promise<TaskFile> {
       const file = await store.read()
       const at = now()

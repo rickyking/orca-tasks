@@ -4,8 +4,10 @@
 // - Due: an open task (not on hold) comes due: at its due time, or at the reminder time on its due
 //   day when it has none. Once per due (day and time): a new due reminds again.
 // - Start (since 0.7.0): an open task (not on hold) reaches its start day: at its start time, or
-//   at the reminder time on that day when it has none. Once per start day. None when the task is
-//   also due that day and due reminders are on: the due reminder says it.
+//   at the reminder time on that day when it has none. Once per start day. None when due
+//   reminders are on and its due reminder comes at the same moment or before: that one says it.
+// - Off: a kind switched off sends nothing, but what comes meanwhile is still recorded, so
+//   switching it on again sends nothing from before.
 // - Late: a reminder more than 12 hours late (the computer slept, Orca was closed) is not sent,
 //   only recorded. The first look ever (no reminders.json) records what already came due and
 //   sends nothing.
@@ -69,19 +71,23 @@ export function reminderRound(tasks: readonly Task[], before: ReminderState | nu
   const inTime = (when: number) => !firstLook && at.getTime() - when <= REMINDER_LATE_MS
   for (const task of tasks) {
     ids.add(task.id)
+    // A task without a start forgets its start reminder, so setting the same day again reminds.
+    if (!task.start) delete started[task.id]
     if (isClosed(task) || task.held_at) continue
-    if (options.due && task.due && sent[task.id] !== dueKey(task)) {
-      const when = remindInstant(task.due, task.due_time, options.morning).getTime()
-      if (when <= at.getTime()) {
-        sent[task.id] = dueKey(task)
-        if (inTime(when)) due.push(task)
-      }
+    // What comes while a kind is switched off is recorded and not sent, so switching it on again
+    // brings no pile of reminders from the hours before.
+    const dueAt = task.due ? remindInstant(task.due, task.due_time, options.morning).getTime() : null
+    if (dueAt !== null && sent[task.id] !== dueKey(task) && dueAt <= at.getTime()) {
+      sent[task.id] = dueKey(task)
+      if (options.due && inTime(dueAt)) due.push(task)
     }
-    if (options.start && task.start && started[task.id] !== task.start) {
+    if (task.start && started[task.id] !== task.start) {
       const when = remindInstant(task.start, task.start_time ?? null, options.morning).getTime()
       if (when <= at.getTime()) {
         started[task.id] = task.start
-        if (inTime(when) && !(options.due && task.due === task.start)) start.push(task)
+        // The due reminder says it when it comes at the same moment or before.
+        const dueSaysIt = options.due && dueAt !== null && dueAt <= when
+        if (options.start && inTime(when) && !dueSaysIt) start.push(task)
       }
     }
   }

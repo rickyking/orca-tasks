@@ -334,7 +334,9 @@ async function setStartReminders(on?: boolean): Promise<void> {
     const answer = await request('tasks.reminders', on === undefined ? {} : { start: on })
     state.startReminders = answer.start
   } catch (error) {
-    if (on !== undefined) state.notice = { text: message(error), error: true }
+    // Unread, the switch shows the default (on) and can still be used.
+    if (state.startReminders === null) state.startReminders = true
+    state.notice = { text: `Start reminders: ${message(error)}`, error: true }
   }
   render()
 }
@@ -765,7 +767,10 @@ async function addTask(text: string): Promise<boolean> {
   try {
     const { task } = await request('tasks.add', { text, project, ...(state.filter === 'today' ? { view: 'today' as const } : {}) })
     state.selected = task.id
-    state.notice = null
+    // A start after the view's day leaves it without that due day: say where it went.
+    const shown = matchesDue(task, state.filter, state.today, nowTime(), doneDay(task))
+    const where = DUE_FILTERS.find((f) => f.id === state.filter)?.title ?? ''
+    state.notice = shown ? null : { text: `Added "${task.title}"${task.start ? `, which ${startLabel(task, state.today) || `starts ${task.start}`}` : ''}. Show: ${where} hides it.`, error: false }
   } catch (error) {
     state.notice = { text: message(error), error: true }
     render()

@@ -622,14 +622,18 @@ While the plugin is enabled its worker checks every few seconds:
 - **Start reminders** (since 0.7.0): "Ready to start: <title>" when an open task's start day
   comes: at its start time, or at the same **Reminder time** when it has none. Once per task and
   start day (a later start day reminds again; another time on the same day does not). None for
-  done, cancelled or on-hold tasks, and none for a task due on its start day while due reminders
-  are on: its due reminder comes at the same moment. Several at once make one notification. On
+  done, cancelled or on-hold tasks, and none while due reminders are on when its due reminder
+  comes at the same moment or before (a task due on its start day with no times): that one says
+  it. A start set for the run date after its reminder time reminds at once, as a due day does.
+  Several at once make one notification. On
   by default; switch them off in **Statuses** (⚙ in the panel, **Statuses** on the board), under
   **Reminders**. The switch is the plugin setting `startReminders`, which Orca's Settings page
   does not list: a setting declared in the manifest would make Orca ask every user to approve
   the update again.
 - **Kept** in `~/.orca-tasks/reminders.json` (`sent` for due reminders, `started` for start
-  reminders), so a restart does not repeat them.
+  reminders), so a restart does not repeat them. Clearing a task's start forgets its entry.
+- **Switched off**, a kind sends nothing, but what comes meanwhile is still recorded, so switching
+  it on again sends nothing from before.
 - **When Orca is closed** (or the computer sleeps) at a reminder's time, it is shown when the
   worker next runs, if that is at most 12 hours late; a reminder more than 12 hours late is
   recorded and never shown. Tasks that were already due when 0.3.0 first ran were not sent.

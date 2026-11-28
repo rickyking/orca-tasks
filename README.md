@@ -104,8 +104,9 @@ the same order (open, then on hold, then closed); `list` without `--sort` keeps 
   (Settings → Plugins → Agent Tasks, 9:00 by default) on its due day when it has none.
 - **Start**: "Ready to start: <title>" when an open task's start day comes: at its start time, or
   at the same reminder time when it has none. One per task and start day. None for done,
-  cancelled or on-hold tasks, and none when the task is also due that day while due reminders are
-  on (the due reminder says it). On by default; switch them off in **Statuses** (⚙ in the panel,
+  cancelled or on-hold tasks, and none when due reminders are on and its due reminder comes at
+  the same moment or before (that one says it). A start set for the run date after its reminder
+  time reminds at once, as a due day does. On by default; switch them off in **Statuses** (⚙ in the panel,
   **Statuses** on the board), under **Reminders**. The switch is kept in the plugin's own
   settings but not listed in Orca's Settings, so updating to 0.7.0 does not ask you to approve the
   plugin again.

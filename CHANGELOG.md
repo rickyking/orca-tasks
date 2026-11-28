@@ -29,11 +29,16 @@ data keeps schema 3; `start` and `start_time` are only on tasks that have a star
   order there).
 - **Start reminders.** "Ready to start: <title>" when an open task's start day comes, at its start
   time or at the reminder time, once per task and start day, kept in `reminders.json` (`started`).
-  None for done, cancelled or on-hold tasks, nor for a task due that same day while due reminders
-  are on. Like due reminders, one more than 12 hours late (Orca closed) is recorded and not shown.
+  None for done, cancelled or on-hold tasks, nor when due reminders are on and the due reminder
+  comes at the same moment or before. Like due reminders, one more than 12 hours late (Orca closed) is recorded and not shown.
   On by default; the switch is in **Statuses** → **Reminders**. It is a plugin setting
   (`startReminders`) not declared in the manifest, because a declared setting makes Orca ask every
   user to approve the update again.
+- Reminders switched off (due or start) are recorded and not sent, so switching them on again
+  brings nothing from the hours before; until 0.6.6 switching due reminders back on could bring
+  the day's reminders at once.
+- Quick add says so when the Show filter hides the task it added (a `start:` after the view's
+  day leaves it without that due day).
 - Merging keeps the kept task's start day, unless the merged due day comes before it.
 - The status bar's tooltip counts the tasks that start on the run date; its text is unchanged.
 - The details pane's **Clear** buttons for the due and start days are ✕ icons, so a day and a time

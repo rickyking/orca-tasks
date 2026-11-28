@@ -239,6 +239,7 @@ const REMINDER_CASES: { name: string; tasks: () => Task[]; before?: ReminderStat
   { name: 'Orca closed at the time: shown at the next look, up to 12 hours late', tasks: () => [task('a', { start: '2026-12-07' })], at: at(7, 21), start: ['a'] },
   { name: 'more than 12 hours late: missed', tasks: () => [task('a', { start: '2026-12-07' })], at: at(7, 21, 1), start: [] },
   { name: 'the first look ever sends nothing', tasks: () => [task('a', { start: '2026-12-07' })], before: null, at: at(7, 9), start: [] },
+  { name: 'due later on its start day: the start reminder at the start, the due one later', tasks: () => [task('a', { start: '2026-12-07', start_time: '09:00', due: '2026-12-07', due_time: '17:00' })], at: at(7, 9), start: ['a'], due: [] },
   { name: 'due on its start day: the due reminder says it', tasks: () => [task('a', { start: '2026-12-07', due: '2026-12-07' })], at: at(7, 9), start: [], due: ['a'] },
   { name: 'due on its start day with due reminders off: the start reminder', tasks: () => [task('a', { start: '2026-12-07', due: '2026-12-07' })], at: at(7, 9), options: { due: false }, start: ['a'], due: [] },
   { name: 'start reminders off', tasks: () => [task('a', { start: '2026-12-07' })], at: at(7, 9), options: { start: false }, start: [] }
@@ -265,6 +266,24 @@ test('start reminder: what is recorded, so a restart does not repeat it', () => 
   assert.deepEqual(gone.state.started, {}, 'a deleted task is forgotten')
   assert.deepEqual(readReminderState({ sent: { x: '2026-12-01' } }), { sent: { x: '2026-12-01' }, started: {} }, 'a 0.6 file reads with no start reminders')
   assert.equal(reminderRound([], readReminderState({ sent: {} }), at(7, 9), MORNING).changed, false, 'nothing to record: the file is left alone')
+})
+
+test('reminders switched off are recorded, not sent: switching them on brings nothing from before', () => {
+  const tasks = [task('due', { due: '2026-12-07' }), task('starts', { start: '2026-12-07' })]
+  const off = reminderRound(tasks, seen, at(7, 9), { ...MORNING, due: false, start: false })
+  assert.deepEqual([off.due, off.start], [[], []])
+  assert.deepEqual(off.state, { sent: { due: '2026-12-07' }, started: { starts: '2026-12-07' } })
+  const on = reminderRound(tasks, off.state, at(7, 18), MORNING)
+  assert.deepEqual([on.due, on.start, on.changed], [[], [], false])
+})
+
+test('start reminder: clearing the start forgets it, so the same day set again reminds', () => {
+  const t = task('a', { start: '2026-12-07' })
+  const first = reminderRound([t], seen, at(7, 9), MORNING)
+  const cleared = reminderRound([patchTask(t, { start: null }, NOW)], first.state, at(7, 10), MORNING)
+  assert.deepEqual(cleared.state.started, {})
+  const again = reminderRound([t], cleared.state, at(7, 11), MORNING)
+  assert.deepEqual(again.start.map((x) => x.id), ['a'])
 })
 
 test('start reminder: what the notification says', () => {
