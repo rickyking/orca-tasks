@@ -2,9 +2,10 @@
 
 ## 0.7.0
 
-**A planned start day, a smart order, and start reminders**
+**A planned start day, a smart order, start reminders, and full screen**
 
-No change to the access the plugin asks for: updating does not ask you to approve it again. The
+Updating asks you to approve the plugin again, once: it adds one command, **Agent Tasks: Open Full
+Screen**. The capabilities are the same as in 0.6.6, and no setting is added to the manifest. The
 data keeps schema 3; `start` and `start_time` are only on tasks that have a start day.
 
 - **Start day.** A task can have a planned start day, with a time or without (`start`,
@@ -32,13 +33,29 @@ data keeps schema 3; `start` and `start_time` are only on tasks that have a star
   None for done, cancelled or on-hold tasks, nor when due reminders are on and the due reminder
   comes at the same moment or before. Like due reminders, one more than 12 hours late (Orca closed) is recorded and not shown.
   On by default; the switch is in **Statuses** → **Reminders**. It is a plugin setting
-  (`startReminders`) not declared in the manifest, because a declared setting makes Orca ask every
-  user to approve the update again.
+  (`startReminders`) not declared in the manifest: a declared setting is one more thing Orca asks
+  every user to approve.
 - Reminders switched off (due or start) are recorded and not sent, so switching them on again
   brings nothing from the hours before; until 0.6.6 switching due reminders back on could bring
   the day's reminders at once.
 - Quick add says so when the Show filter hides the task it added (a `start:` after the view's
   day leaves it without that due day).
+- **Full screen.** A layout of the board for a whole surface, from a narrow floating workspace
+  (about 700 px) to a maximised one on a large monitor: one compact toolbar (quick add joins it
+  from 1280 px), the details docked beside the list or the board from 900 px wide (a third of the
+  width, 340 to 480 px) and stacked under them below that, board columns at least 220, 250 or
+  290 px that scroll sideways inside the board, never the page. ⤢ and ⤡ in the board's toolbar
+  turn it on and off, and the board remembers it with its view, order and filters. Rules in
+  `src/board/layout.ts`.
+- **Open Full Screen** (⤢ in the panel's header, or the command **Agent Tasks: Open Full
+  Screen**): the board's full-screen layout on, then Orca's floating workspace opened maximised
+  (`commands.run` with `floatingWorkspace.maximize`) when Orca can (it is switched on and
+  closed), else the board as an editor tab of the focused workspace. Orca gives a plugin no way
+  to open a file in the floating workspace or pick its tab (`editor.open` finds only the
+  window's workspaces), so the board shows there once its tab is: the README says how to add it.
+- The board file's name, `untitled.agenttasks`, is Orca's: a new-file contribution has no name
+  of its own, and the tab shows the file's name. The README says to keep one board tab and come
+  back to it.
 - Merging keeps the kept task's start day, unless the merged due day comes before it.
 - The status bar's tooltip counts the tasks that start on the run date; its text is unchanged.
 - The details pane's **Clear** buttons for the due and start days are ✕ icons, so a day and a time
@@ -47,6 +64,9 @@ data keeps schema 3; `start` and `start_time` are only on tasks that have a star
   the README's example among them), the reminder rules, a 0.6.6 `tasks.json` read and written back
   unchanged, the CLI flags, the worker's start reminders over a restart and the switch, and in
   Chrome: Manual and Smart per view, a drop in smart order, the Start field and chip, the switch.
+  Full screen: the layout's rules by width (`src/board/layout.test.ts`, table-driven); Open Full
+  Screen's two paths and the fallback over the worker; in Chrome at 700 and 1400 px, the stacked
+  and docked details, no sideways page scroll, Esc, Cmd+[ and N, and the sidebar's button.
 
 ## 0.6.6
 

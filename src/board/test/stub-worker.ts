@@ -167,6 +167,14 @@ const handlers: Record<string, (input: never) => unknown> = {
     return { start: reminders.start }
   },
   'tasks.openBoard': () => ({ opened: false, reason: 'test' }),
+  // As the worker answers: `window.__fullScreen` is where Orca let it open ('floating' or 'tab'),
+  // or 'none'; open boards switch to full screen either way.
+  'tasks.openFullScreen': () => {
+    uiState.board = { ...(uiState.board ?? {}), full: true }
+    setTimeout(() => (listeners.get('tasks.fullScreen') ?? []).forEach((fn) => fn({ on: true })), 0)
+    const where = (w.__fullScreen as string | undefined) ?? 'floating'
+    return where === 'none' ? { opened: false, where: null, reason: 'No workspace is open.' } : { opened: true, where }
+  },
   'tasks.navLog': () => ({ logged: true })
 }
 

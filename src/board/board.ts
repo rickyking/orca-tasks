@@ -23,6 +23,7 @@ import type { OrcaProject } from '../core/projects.ts'
 import { groupByProject } from '../core/projects.ts'
 import { botReplied, bySection as groupByStatus, dropOrder, DUE_FILTERS, dayLabel, dueLabel, matchesDue, orderSection, startLabel, visibleStatuses, type DueFilter } from '../core/sections.ts'
 import { PANEL_SORTS, sortTasks, type SortMode } from '../core/order.ts'
+import { fullLayout } from './layout.ts'
 import { DEFAULT_STATUSES, defaultSendStatus, firstOfKind, KIND_LABELS, type StatusOp } from '../core/statuses.ts'
 import { activeHandoff, compareTasks, currentStatus, doneDay, isClosed, isOverdue, lastChat, lastWorkspace, viewCounts } from '../core/tasks.ts'
 import { PRIORITIES, STATUS_COLORS, STATUS_KINDS, type Handoff, type Priority, type ProjectAgent, type ProjectSend, type SendType, type StatusColor, type StatusDef, type StatusKind, type Task, type TaskPatch } from '../core/types.ts'
@@ -98,6 +99,8 @@ interface Saved {
   /** The order within each status, per view (the list, the board's columns): the person's own
    *  (manual, dragged into place) or the smart order. */
   sort: Record<ViewMode, SortMode>
+  /** The board's full-screen layout (layout.ts); never in the sidebar. */
+  full: boolean
 }
 
 const SURFACE = SIDEBAR ? 'sidebar' : 'board'
@@ -147,6 +150,7 @@ const state = {
   detailsKey: '',
   byProject: saved.byProject,
   sort: saved.sort,
+  full: saved.full,
   /** Start reminders on or off (the worker's setting), shown in Statuses; null until read. */
   startReminders: null as boolean | null,
   /** Where the CLI and the data are, for the sidebar's "For agents". */
@@ -169,7 +173,8 @@ function savedFrom(value: unknown): Saved {
     project: typeof raw.project === 'string' ? raw.project : '',
     closed: raw.closed && typeof raw.closed === 'object' ? { ...raw.closed } : {},
     byProject: raw.byProject === true,
-    sort: { list: panelSort(raw.sort?.list), board: panelSort(raw.sort?.board) }
+    sort: { list: panelSort(raw.sort?.list), board: panelSort(raw.sort?.board) },
+    full: raw.full === true && !SIDEBAR
   }
 }
 
@@ -188,7 +193,7 @@ function sortMode(): SortMode {
 }
 
 function snapshot(): Saved {
-  return { view: state.view, filter: state.filter, project: state.project, closed: state.closed, byProject: state.byProject, sort: state.sort }
+  return { view: state.view, filter: state.filter, project: state.project, closed: state.closed, byProject: state.byProject, sort: state.sort, full: state.full }
 }
 
 /** Remembers what is shown: in the frame's storage when it has one, and with the worker (an
@@ -205,15 +210,22 @@ function persist(): void {
 
 /** What the worker remembers, when the frame's own storage had nothing. */
 async function restore(): Promise<void> {
+  let local = false
   try {
-    if (localStorage.getItem(STORE_KEY)) return
+    local = Boolean(localStorage.getItem(STORE_KEY))
   } catch {
     // No storage: ask the worker.
   }
   try {
     const { state: kept } = await request('tasks.uiState', { surface: SURFACE })
     if (!kept) return
-    Object.assign(state, savedFrom(kept))
+    const from = savedFrom(kept)
+    // The frame's own storage wins, except for full screen, which Open Full Screen sets there.
+    if (local) {
+      if (from.full && !state.full) setFull(true)
+      return
+    }
+    Object.assign(state, from)
     // What the worker kept is where the history starts, not a step back from the defaults.
     viewHistory.reset(shownView())
     render()
@@ -636,6 +648,13 @@ function buildFrame() {
   )
   const help = h('button', { class: 'btn sm icon-only', title: 'Keyboard shortcuts (?)', 'aria-label': 'Keyboard shortcuts', 'aria-expanded': 'false', onclick: () => toggleHelp() }, '?')
   const boardButton = h('button', { class: 'btn sm', title: 'Open the board in a tab', onclick: () => void openBoard() }, icon('board', 13), 'Board')
+  // The sidebar opens full screen (the floating workspace, or the board's tab); the board turns
+  // its full-screen layout on and off.
+  const fullButton = h('button', {
+    class: 'btn sm icon-only',
+    'data-full': '',
+    onclick: () => (SIDEBAR ? void openFullScreen() : setFull(!state.full))
+  })
   const byProjectBox = h('input', {
     type: 'checkbox',
     onchange: (e: Event) => {
@@ -700,7 +719,7 @@ function buildFrame() {
         'div',
         { class: 'header' },
         h('div', { class: 'quick-add' }, quick),
-        h('div', { class: 'header-row' }, filter, h('span', { class: 'spacer' }), boardButton, suggest, settings, help),
+        h('div', { class: 'header-row' }, filter, h('span', { class: 'spacer' }), boardButton, fullButton, suggest, settings, help),
         h('div', { class: 'header-row' }, stats, overdue),
         h('div', { class: 'header-row' }, sort, h('label', { class: 'check-line' }, byProjectBox, 'Group by project')),
         notice
@@ -722,14 +741,15 @@ function buildFrame() {
       overdue,
       suggest,
       settings,
-      help
+      help,
+      fullButton
     ),
     h('div', { class: 'quick-add' }, quick),
     notice
   )
   if (SIDEBAR) document.body.classList.add('sidebar')
   mountInto(root, h('div', { class: 'app' }, header, body))
-  return { stats, overdue, viewList, viewBoard, settings, suggest, help, search, filter, sort, project, quick, notice, main, details, body, byProjectBox }
+  return { stats, overdue, viewList, viewBoard, settings, suggest, help, fullButton, search, filter, sort, project, quick, notice, main, details, body, byProjectBox }
 }
 
 async function openBoard(): Promise<void> {
@@ -751,6 +771,43 @@ function setView(view: ViewMode): void {
 function setFilter(filter: DueFilter): void {
   state.filter = filter
   persist()
+  render()
+}
+
+/** The board's full-screen layout on or off (remembered, as the view and the order are). */
+function setFull(on: boolean): void {
+  state.full = on && !SIDEBAR
+  persist()
+  render()
+}
+
+/** Full screen's rules for the width the board has now (layout.ts), as a data attribute and CSS
+ *  variables; nothing needs drawing again when only the width changes. */
+function applyLayout(): void {
+  const root = document.documentElement
+  root.classList.toggle('full', state.full)
+  if (!state.full) return
+  const layout = fullLayout(root.clientWidth)
+  root.dataset.details = layout.details
+  root.dataset.quick = layout.quickInline ? 'inline' : 'row'
+  root.style.setProperty('--details-width', `${layout.detailsWidth}px`)
+  root.style.setProperty('--column-min', `${layout.columnMin}px`)
+}
+
+/** Open Full Screen, from the sidebar's button: the worker opens the floating workspace or the
+ *  board's tab, and says which. */
+async function openFullScreen(): Promise<void> {
+  try {
+    const answer = await request('tasks.openFullScreen')
+    state.notice =
+      answer.where === 'floating'
+        ? { text: 'Opened the floating workspace, maximised. The board shows there once you add it: + in its tab bar, "Open Agent Tasks board".', error: false }
+        : answer.opened
+          ? null
+          : { text: answer.reason ?? 'Could not open the board.', error: false }
+  } catch (error) {
+    state.notice = { text: message(error), error: true }
+  }
   render()
 }
 
@@ -808,6 +865,12 @@ function render(forceDetails = false): void {
   els.help.setAttribute('aria-expanded', String(state.help))
   els.filter.value = state.filter
   els.sort.value = sortMode()
+  const fullTitle = SIDEBAR ? 'Open full screen: the floating workspace maximised, else the board in a tab' : state.full ? 'Leave full screen' : 'Full screen: the board fills its tab, the details beside it'
+  els.fullButton.title = fullTitle
+  els.fullButton.setAttribute('aria-label', SIDEBAR ? 'Open full screen' : state.full ? 'Leave full screen' : 'Full screen')
+  els.fullButton.className = cx('btn sm icon-only', !SIDEBAR && state.full && 'on')
+  mountInto(els.fullButton, icon(!SIDEBAR && state.full ? 'minimize' : 'maximize', 13))
+  applyLayout()
   renderProjectSelect()
   mountInto(
     els.notice,
@@ -2783,6 +2846,10 @@ document.addEventListener('keydown', (e) => {
 // ---- Start ----
 
 orca.plugin.on('tasks.changed', () => void load())
+orca.plugin.on('tasks.fullScreen', ({ on }) => {
+  if (!SIDEBAR) setFull(on)
+})
+new ResizeObserver(() => applyLayout()).observe(document.documentElement)
 void restore()
 if (SIDEBAR) {
   request('tasks.paths').then(

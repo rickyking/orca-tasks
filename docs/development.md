@@ -65,7 +65,8 @@ src/
 │                       reminders, bot chats, CLI install
 ├── board/              the sidebar panel (sidebar.html) and the board tab (board.html, a custom
 │                       editor): one page, board.ts, in an isolated frame; drag.ts drags with
-│                       pointer events; test/ has the stand-in worker the browser test uses and
+│                       pointer events; layout.ts has the full-screen layout's rules; test/
+│                       has the stand-in worker the browser test uses and
 │                       the demo data for the screenshots
 ├── protocol.ts         the sidebar/board <-> worker requests
 └── *.test.ts

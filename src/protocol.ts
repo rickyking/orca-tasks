@@ -149,6 +149,11 @@ declare module 'orca' {
     'tasks.takeBack': { input: { id: string }; output: { task: Task } }
     /** Opens the board (the center tab) in Orca's focused workspace. */
     'tasks.openBoard': { output: { opened: boolean; reason?: string } }
+    /** Full screen: turns the board's full-screen layout on (open boards switch at once, others
+     *  start in it), then opens Orca's floating workspace maximised (`floatingWorkspace.maximize`)
+     *  when Orca can, else the board as an editor tab of the focused workspace (as openBoard).
+     *  `where` says which: the floating workspace shows the board only when its tab is there. */
+    'tasks.openFullScreen': { output: { opened: boolean; where: 'floating' | 'tab' | null; reason?: string } }
     /** Writes what the page saw of events that could be a mouse's back or forward gesture to the
      *  plugin's log (core/nav-log.ts); nothing about tasks. */
     'tasks.navLog': { input: NavLogInput; output: { logged: boolean } }
@@ -157,5 +162,7 @@ declare module 'orca' {
     /** Posted to every open panel when the file changed, from the panel, an agent or the inbox,
      *  or when the day turned over, or when a bot's chat changed. */
     'tasks.changed': { revision: number; today: string }
+    /** Posted to every open panel when Open Full Screen turns the board's full-screen layout on. */
+    'tasks.fullScreen': { on: boolean }
   }
 }

@@ -1118,6 +1118,86 @@ test('order and start: manual or smart per view, a drop in smart order only move
   }
 })
 
+test('full screen: stacked details at 700 px, docked at 1400, no sideways page scroll, keys work, remembered; the sidebar opens it', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
+  const { server, port } = await serve()
+  const browser = await Browser.open()
+  const base = `http://127.0.0.1:${port}`
+  const press = async (key: string, code: string, keyCode: number, modifiers = 0, text?: string) => {
+    await browser.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode, modifiers, ...(text ? { text } : {}) })
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, modifiers })
+    await sleep(150)
+  }
+  const rect = (selector: string) => browser.eval<{ top: number; bottom: number; left: number; right: number; height: number }>(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height } })()`)
+  const noSidewaysScroll = () => browser.eval<boolean>(`document.documentElement.scrollWidth <= window.innerWidth && document.body.scrollWidth <= window.innerWidth`)
+  try {
+    await browser.load(`${base}/board`, 700, 900)
+    assert.equal(await browser.eval(`document.querySelector('[data-full]').getAttribute('aria-label')`), 'Full screen')
+    await browser.eval(`document.querySelector('[data-full]').click()`)
+    await sleep(100)
+    assert.deepEqual(await browser.eval(`[document.documentElement.classList.contains('full'), document.documentElement.dataset.details, document.documentElement.dataset.quick]`), [true, 'stacked', 'row'])
+    assert.equal((await browser.eval<{ input: { set?: { full?: boolean } } }[]>(`window.__calls.filter((c) => c.name === 'tasks.uiState')`)).at(-1)?.input.set?.full, true, 'remembered with the view')
+
+    // Stacked: the list stays above the details, both showing.
+    await browser.click(await browser.point('.row', 'Send the board memo'))
+    const main = await rect('.main')
+    const pane = await rect('.details')
+    assert.ok(main.height > 150 && pane.height > 150, `${main.height} ${pane.height}`)
+    assert.ok(pane.top >= main.bottom - 1, 'the details are below the list, not over it')
+    assert.equal(await noSidewaysScroll(), true)
+    // The board's five columns scroll inside the board, not the page.
+    await browser.eval(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'Board').click()`)
+    await sleep(100)
+    assert.equal(await noSidewaysScroll(), true)
+    assert.ok(await browser.eval<boolean>(`document.querySelector('.board').scrollWidth > document.querySelector('.board').clientWidth`), 'the columns scroll sideways inside the board')
+    assert.equal(await browser.eval(`getComputedStyle(document.querySelector('.column')).minWidth`), '220px')
+
+    // Esc closes the details; Cmd+[ goes back to the list; N puts the cursor in quick add.
+    await press('Escape', 'Escape', 27)
+    assert.equal(await browser.eval(`!!document.querySelector('.pane')`), false)
+    await press('[', 'BracketLeft', 219, 4)
+    assert.equal(await browser.eval(`document.querySelector('.row') !== null`), true, 'back to the list')
+    await press('n', 'KeyN', 78, 0, 'n')
+    assert.equal(await browser.eval(`document.activeElement?.getAttribute('aria-label')`), 'New task')
+    await browser.eval(`document.activeElement.blur()`)
+
+    // Wider: the details docked beside the list, a third of the width; quick add in the toolbar.
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false })
+    await sleep(200)
+    await browser.click(await browser.point('.row', 'Send the board memo'))
+    assert.deepEqual(await browser.eval(`[document.documentElement.dataset.details, document.documentElement.dataset.quick]`), ['docked', 'inline'])
+    const wideMain = await rect('.main')
+    const widePane = await rect('.details')
+    assert.ok(widePane.left >= wideMain.right - 1 && Math.abs(widePane.right - widePane.left - 467) <= 2, `${widePane.left} ${widePane.right} ${wideMain.right}`)
+    assert.equal(await noSidewaysScroll(), true)
+
+    // Leaving full screen: the usual layout again.
+    await browser.eval(`document.querySelector('[data-full]').click()`)
+    await sleep(100)
+    assert.equal(await browser.eval(`document.documentElement.classList.contains('full')`), false)
+
+    // Open Full Screen from the sidebar: the worker opens the floating workspace (or the tab) and
+    // says so; an open board switches to full screen when the worker tells it to.
+    await browser.load(`${base}/sidebar`, 380, 900)
+    await browser.eval(`document.querySelector('[data-full]').click()`)
+    await sleep(200)
+    assert.equal((await browser.eval<unknown[]>(CALLS('tasks.openFullScreen'))).length, 1)
+    assert.match(await browser.eval<string>(`document.querySelector('.notice').textContent`), /floating workspace, maximised/)
+    assert.equal(await browser.eval(`document.documentElement.classList.contains('full')`), false, 'the sidebar itself never goes full screen')
+    await browser.eval(`window.__fullScreen = 'none'`)
+    await browser.eval(`document.querySelector('[data-full]').click()`)
+    await sleep(200)
+    assert.match(await browser.eval<string>(`document.querySelector('.notice').textContent`), /No workspace is open/)
+    await browser.load(`${base}/board`, 1000, 800)
+    assert.equal(await browser.eval(`document.documentElement.classList.contains('full')`), false)
+    await browser.eval(`window.orca.plugin.request('tasks.openFullScreen')`)
+    await sleep(200)
+    assert.equal(await browser.eval(`document.documentElement.classList.contains('full')`), true)
+  } finally {
+    await browser.close()
+    server.close()
+  }
+})
+
 // The README's screenshots and the plugin page's cover and screenshots, from the made-up tasks in
 // test/demo-data.ts (`?demo`) and a light and a dark theme (`?theme=`). Runs only when asked:
 // AGENT_TASKS_README_SHOTS=docs/screenshots npm run test:browser
@@ -1171,6 +1251,20 @@ test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome foun
       await browser.click(await browser.point('.row', 'Plan the January launch'))
       await sleep(300)
       await save(`start-details-${theme}`)
+      // Full screen: the board's columns with the details docked, at a maximised floating
+      // workspace's size; and the list with the details stacked, at a narrow one's.
+      await browser.load(`${base}/board?demo&theme=${theme}`, 1600, 1000)
+      await browser.eval(`document.querySelector('[data-full]').click()`)
+      await clickButton('', 'Board')
+      await browser.eval(`(() => { const s = document.querySelector('select[aria-label="Order"]'); s.value = 'smart'; s.dispatchEvent(new Event('change')) })()`)
+      await browser.click(await browser.point('.card', 'Plan the January launch'))
+      await sleep(300)
+      await save(`full-screen-${theme}`)
+      await browser.load(`${base}/board?demo&theme=${theme}`, 700, 900)
+      await browser.eval(`document.querySelector('[data-full]').click()`)
+      await browser.click(await browser.point('.row', 'Write the release notes'))
+      await sleep(300)
+      await save(`full-screen-narrow-${theme}`)
     }
     // The plugin page's cover: the board, 16:10 at 1600×1000.
     await browser.load(`${base}/board?demo&theme=light`, 1600, 1000)

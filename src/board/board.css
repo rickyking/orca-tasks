@@ -1113,6 +1113,76 @@ body.dragging-task .group {
   font-weight: 500;
 }
 
+/* ---- Full screen (layout.ts sets data-details, data-quick and the variables) ---- */
+
+/* One compact toolbar: the header rows flow as one, wrapping only when the width runs out. */
+html.full .app {
+  overflow: hidden;
+}
+html.full .header {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px 12px;
+}
+html.full .header-row {
+  display: contents;
+}
+html.full .header-row > .spacer ~ * {
+  order: 2;
+}
+html.full .quick-add {
+  order: 3;
+  flex: 1 1 100%;
+}
+html.full[data-quick='inline'] .quick-add {
+  order: 1;
+  flex: 1 1 300px;
+  min-width: 300px;
+}
+html.full[data-quick='inline'] .header-row > .spacer {
+  display: none;
+}
+html.full .quick-add .input {
+  height: var(--control);
+}
+html.full .header > :last-child {
+  order: 4;
+  flex: 1 1 100%;
+}
+html.full .header > :last-child:empty {
+  display: none;
+}
+html.full .main {
+  min-width: 0;
+}
+/* Docked: the details beside the list or the board, a third of the width. */
+html.full .body.with-details {
+  grid-template-columns: minmax(0, 1fr) var(--details-width, 380px);
+}
+/* Stacked: the list or the board above, the details below; neither covers the other. */
+html.full[data-details='stacked'] .body.with-details {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1.2fr);
+}
+html.full[data-details='stacked'] .body.with-details .main {
+  display: block;
+}
+html.full[data-details='stacked'] .details {
+  border-left: 0;
+  border-top: 1px solid var(--border);
+}
+/* Columns share the width, at least --column-min each; past that the board scrolls sideways. */
+html.full .board {
+  padding: 10px 12px 16px;
+}
+html.full .column {
+  flex: 1 1 var(--column-min, 240px);
+  min-width: var(--column-min, 240px);
+  max-width: 520px;
+}
+
 /* ---- The sidebar (sidebar.html) ---- */
 
 .sidebar .header {

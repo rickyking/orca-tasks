@@ -435,18 +435,25 @@ export function createWorker(options: WorkerOptions = {}) {
       return { start: (await reminderSettings()).start }
     })
 
-    orca.panels.handle('tasks.uiState', async ({ surface, set }) => {
-      const path = join(home, UI_STATE_FILE)
-      let all: Record<string, Record<string, unknown>> = {}
+    /** What the sidebar and the board were showing, by surface (ui-state.json). */
+    async function readUiState(): Promise<Record<string, Record<string, unknown>>> {
       try {
-        const raw = JSON.parse(await readFile(path, 'utf8')) as unknown
-        if (raw && typeof raw === 'object') all = raw as Record<string, Record<string, unknown>>
+        const raw = JSON.parse(await readFile(join(home, UI_STATE_FILE), 'utf8')) as unknown
+        return raw && typeof raw === 'object' ? (raw as Record<string, Record<string, unknown>>) : {}
       } catch {
-        all = {}
+        return {}
       }
+    }
+
+    async function writeUiState(all: Record<string, Record<string, unknown>>): Promise<void> {
+      await writeFile(join(home, UI_STATE_FILE), `${JSON.stringify(all, null, 2)}\n`, 'utf8')
+    }
+
+    orca.panels.handle('tasks.uiState', async ({ surface, set }) => {
+      const all = await readUiState()
       if (set) {
         all[surface] = set
-        await writeFile(path, `${JSON.stringify(all, null, 2)}\n`, 'utf8')
+        await writeUiState(all)
       }
       const state = all[surface]
       return { state: state && typeof state === 'object' ? state : null }
@@ -813,6 +820,33 @@ export function createWorker(options: WorkerOptions = {}) {
 
     orca.panels.handle('tasks.openBoard', () => openBoard())
 
+    /** The board's full-screen layout on, kept with what the board shows (ui-state.json), so a
+     *  board opened afterwards starts in it; open boards switch at once. */
+    async function rememberFullScreen(): Promise<void> {
+      const all = await readUiState()
+      all.board = { ...(all.board ?? {}), full: true }
+      await writeUiState(all)
+      orca.panels.post('tasks.fullScreen', { on: true })
+    }
+
+    /** Open Full Screen: the floating workspace maximised when Orca can open it so (it is switched
+     *  on in Orca's settings and not open yet), else the board as an editor tab. A plugin cannot
+     *  choose a tab of the floating workspace: the board shows there when its tab is there. */
+    async function openFullScreen(): Promise<{ opened: boolean; where: 'floating' | 'tab' | null; reason?: string }> {
+      await rememberFullScreen()
+      if (orca.host.has('commands.run')) {
+        const ran = await orca.host.call('commands.run', { action: 'floatingWorkspace.maximize' }).then(
+          () => true,
+          () => false
+        )
+        if (ran) return { opened: true, where: 'floating' }
+      }
+      const tab = await openBoard()
+      return tab.opened ? { opened: true, where: 'tab' } : { opened: false, where: null, ...(tab.reason ? { reason: tab.reason } : {}) }
+    }
+
+    orca.panels.handle('tasks.openFullScreen', () => openFullScreen())
+
     orca.commands.register('agent-tasks.summary', async () => {
       const at = now()
       return summary((await store.read()).tasks, localDay(at), localTime(at))
@@ -821,6 +855,12 @@ export function createWorker(options: WorkerOptions = {}) {
     orca.commands.register('agent-tasks.openBoard', async () => {
       const result = await openBoard()
       return result.opened ? 'Opened the Agent Tasks board.' : (result.reason ?? 'Could not open the board.')
+    })
+
+    orca.commands.register('agent-tasks.openFullScreen', async () => {
+      const result = await openFullScreen()
+      if (result.where === 'floating') return `Opened the floating workspace, maximised. The board shows there once you add it: + in its tab bar, "Open Agent Tasks board".`
+      return result.opened ? 'Opened the Agent Tasks board, full screen.' : (result.reason ?? 'Could not open the board.')
     })
 
     await mkdir(home, { recursive: true })

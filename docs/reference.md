@@ -395,6 +395,25 @@ files inside a workspace, and the plugin never writes into one.)
   Upcoming shown it gives the task that view's day as its due day, unless the line names a due
   day or its `start:` comes after that day).
 
+### Full screen
+
+A layout of the board for a whole surface (`src/board/layout.ts`), turned on and off with ⤢ and
+⤡ in its toolbar and remembered with the board's view, order and filters (`full` in
+`ui-state.json`). One compact toolbar; the details docked beside the list or the board from
+900 px wide (a third of the width, 340 to 480 px), stacked under them below that; board columns
+at least 220, 250 or 290 px wide that scroll sideways inside the board. The sidebar's ⤢ and the
+command **Agent Tasks: Open Full Screen** (`tasks.openFullScreen`) turn the layout on, tell open
+boards (`tasks.fullScreen`), then run Orca's `floatingWorkspace.maximize` (`commands.run`), which
+opens the floating workspace maximised while it is switched on and closed; otherwise they open the
+board's file in the focused workspace, as the Board button does.
+
+What Orca lets a plugin do here: open the floating workspace maximised, but not open a file in it
+or choose its tab (`editor.open` finds only the window's workspaces, and the floating one is not
+among them), and not name a new file (a `newFiles` contribution always makes `untitled<ext>`; the
+tab shows the file's name). The board's page learns only its own size, not where it is shown. So
+the board shows in the floating workspace once you add it there (**+** → **Open Agent Tasks
+board**), and Open Full Screen comes back to that tab.
+
 ## Quick actions
 
 In the sidebar and on the board (list rows and cards), pointing at a task, or giving it the

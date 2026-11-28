@@ -43,6 +43,9 @@ within a couple of seconds, and when you tick one off the bot sees that too.
 - **Manual or smart order.** Within each status you drag tasks into your own order, or switch the
   view to the smart order (see [Smart order](#smart-order)). The sidebar's list, the board's list
   and the board's columns each keep their own choice, and your manual order stays as you left it.
+- **Full screen.** The board in a layout for a whole surface, from a narrow floating workspace to
+  a maximised one on a large monitor, with the details beside the list or under it. See
+  [Full screen](#full-screen).
 - **Reminders.** You get an Orca notification when an open task comes due, and "Ready to start"
   when its start day comes. The status bar shows `12 open · 3 high · 2 overdue`.
 - **Send to a bot.** Hand a task to the bot of its Orca project, the main bot "Orca", or any other.
@@ -106,14 +109,48 @@ the same order (open, then on hold, then closed); `list` without `--sort` keeps 
   at the same reminder time when it has none. One per task and start day. None for done,
   cancelled or on-hold tasks, and none when due reminders are on and its due reminder comes at
   the same moment or before (that one says it). A start set for the run date after its reminder
-  time reminds at once, as a due day does. On by default; switch them off in **Statuses** (⚙ in the panel,
-  **Statuses** on the board), under **Reminders**. The switch is kept in the plugin's own
-  settings but not listed in Orca's Settings, so updating to 0.7.0 does not ask you to approve the
-  plugin again.
+  time reminds at once, as a due day does. On by default; switch them off in **Statuses** (⚙ in
+  the panel, **Statuses** on the board), under **Reminders**. The switch is kept in the plugin's
+  own settings but not listed in Orca's Settings: a setting listed there is one more thing Orca
+  asks every user to approve.
 - **When Orca is not running** at that time, nothing is shown then: the plugin's worker runs only
   while Orca does. When Orca starts again (or the computer wakes), a reminder up to 12 hours late
   is shown at once; one more than 12 hours late is missed: recorded in `reminders.json` and never
   shown. Due and start reminders work the same way here.
+
+## Full screen
+
+**Open it** with ⤢ in the panel's header, or **Agent Tasks: Open Full Screen** in the command
+palette. Both turn the board's full-screen layout on, then:
+
+- **Floating workspace switched on in Orca and closed:** Orca opens it maximised. Orca lets a
+  plugin open the floating workspace but not choose its tab, so the board shows there once its tab
+  is there. To put it there once: open the floating workspace (Cmd+Option+A), press **+** in its
+  tab bar and choose **Open Agent Tasks board**. Leave that tab open: Open Full Screen comes back
+  to it rather than making another board file.
+- **Otherwise** (the floating workspace off, or open already): the board opens as an editor tab
+  of the focused workspace, as the **Board** button does.
+
+**Leave it** with ⤡ in the board's toolbar (back to the usual layout); the floating workspace
+closes or shrinks with its own buttons, or Cmd+Option+A. ⤢ in the board's toolbar turns the
+layout on in any tab. The board remembers it, with its view, order and filters.
+
+**The layout**, by the width the board has:
+
+- One compact toolbar: the view, search, Show, project, Manual or Smart, the counts and the
+  buttons on one row; quick add joins it from 1280 px wide, else it has a row of its own.
+- From 900 px wide the details are docked beside the list or the board, a third of the width
+  (340 to 480 px); narrower, they are stacked under them. Neither covers the other.
+- Board columns share the width, at least 220 px each (250 from 900 px, 290 from 1600 px); when
+  they do not fit, the board scrolls sideways inside itself, never the page.
+- Every key works as elsewhere: Esc, Cmd+[ and Cmd+] back and forward, N for quick add, J/K, X.
+
+**The tab's name** is Orca's: **Open Agent Tasks board** makes an untitled file
+(`untitled.agenttasks`) in the folder of the workspace it is pressed in, and a plugin can set
+neither that name nor the tab's label or path. Keep one board tab open and come back to it with
+Open Full Screen or the **Board** button rather than making another.
+
+![Full screen at the size of a maximised floating workspace: the board's columns in smart order, the details docked beside them](docs/screenshots/full-screen-light.png)
 
 ## Requirements
 
@@ -158,10 +195,13 @@ plugin has a status bar item. The capabilities it asks for:
 | --- | --- |
 | `settings:own` | Its own settings: due reminders, the reminder time, the Simple Todo inbox (below), and start reminders (switched in Statuses, not listed in Orca's Settings). |
 | `workspace:read` | Reading your Orca projects (`project.list`), so a task's project matches one exactly. Reading their workspaces (`workspace.list`), to open one and to show what a project agent is doing. |
-| `workspace:write` | Opening a project's workspace when you press its button (`workspace.open`), and opening the board file (`editor.open`). |
+| `workspace:write` | Opening a project's workspace when you press its button (`workspace.open`), opening the board file (`editor.open`), and opening Orca's floating workspace maximised for **Open Full Screen** (`commands.run` with `floatingWorkspace.maximize`). |
 | `notifications:show` | Due and start reminders. |
 | `terminal:send`, `terminal:read` | **Send to a bot.** Orca's mail needs a sender, so the plugin opens a background terminal in the focused workspace and runs `orca-tasks send` in it (`terminal.create`). It then reads the terminal's output for errors (`terminal.read`) and closes it (`terminal.close`). This happens only when you press Send. |
 | `workspace:create`, `agent:launch` | **Send to the project.** It creates a workspace in the task's project with Claude Code or Codex, and the task as the agent's first prompt (`workspace.create`). This happens only when you press Send. |
+
+**Updating to 0.7.0 asks you to approve the plugin again**, once: it adds the command **Agent
+Tasks: Open Full Screen**. The capabilities above are the same as in 0.6.6.
 
 Besides the capabilities, the worker runs two programs on your machine:
 
@@ -266,6 +306,7 @@ statuses, bots, merging and the inbox.
 | --- | --- | --- |
 | **Agent Tasks: Show or Hide Sidebar** | Cmd+Shift+U | Ctrl+Shift+U |
 | **Agent Tasks: Open Board** | Cmd+Shift+X | Ctrl+Shift+X |
+| **Agent Tasks: Open Full Screen** | none (add one in Settings → Shortcuts) | none |
 
 You can change them in Settings → **Shortcuts**, group **Plugins**. In the panel and on the board,
 J/K or the arrows move, Enter opens, X or Space ticks, P puts on hold, C cancels, N adds, Esc
