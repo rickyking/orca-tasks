@@ -13,7 +13,7 @@
 // `start:<day>` (`start:mon`, `start:2026-12-07@09:00`, any day `due:` takes) sets the planned
 // start day.
 
-import { DateInputError, parseDue } from './dates.ts'
+import { dayTime, DateInputError, parseDue } from './dates.ts'
 import type { NewTask, Priority, Task } from './types.ts'
 
 const LIST_MARKER = /^(?:[-*+]\s+)?(?:\[([ xX])\]\s+)?/
@@ -87,25 +87,16 @@ export function parseLine(line: string, today: string, options: ParseOptions = {
       project = proj[1]
       continue
     }
-    if (lower.startsWith('due:') && word.length > 4) {
+    const dated = /^(due|start):(.+)$/i.exec(word)
+    if (dated) {
       try {
-        const parsed = parseDue(word.slice(4), today)
-        due = parsed.day
-        dueTime = parsed.time
+        const parsed = parseDue(dated[2], today)
+        if (dated[1].toLowerCase() === 'due') [due, dueTime] = [parsed.day, parsed.time]
+        else [start, startTime] = [parsed.day, parsed.time]
         continue
       } catch (error) {
         if (!(error instanceof DateInputError)) throw error
         // Not a day after all: keep it as part of the title.
-      }
-    }
-    if (lower.startsWith('start:') && word.length > 6) {
-      try {
-        const parsed = parseDue(word.slice(6), today)
-        start = parsed.day
-        startTime = parsed.time
-        continue
-      } catch (error) {
-        if (!(error instanceof DateInputError)) throw error
       }
     }
     if (lower.startsWith('source:') && word.length > 7) {
@@ -143,7 +134,7 @@ export function formatLine(task: Task): string {
   if (task.priority !== 'none') parts.push(`!${task.priority}`)
   if (task.project) parts.push(`@${task.project.replace(/\s+/g, '-')}`)
   for (const tag of task.tags) parts.push(`#${tag.replace(/\s+/g, '-')}`)
-  if (task.start) parts.push(`start:${task.start}${task.start_time ? `@${task.start_time}` : ''}`)
+  if (task.start) parts.push(`start:${dayTime(task.start, task.start_time, '@')}`)
   if (task.due) parts.push(`due:${task.due}${task.due_time ? `@${task.due_time}` : ''}`)
   if (task.source && !/\s/.test(task.source)) parts.push(`source:${task.source}`)
   return parts.join(' ')

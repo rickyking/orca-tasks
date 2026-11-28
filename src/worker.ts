@@ -22,8 +22,8 @@ import { parseLine } from './core/line.ts'
 import { addDays, localDay, localTime } from './core/dates.ts'
 import { dueNotice, readReminderState, reminderRound, startNotice, type ReminderState } from './core/reminders.ts'
 import { defaultHome, TaskStore } from './core/store.ts'
-import { activeHandoff, filterTasks, isClosed, isOverdue, lastChat, lastWorkspace, viewCounts } from './core/tasks.ts'
-import { PROJECT_AGENTS, SEND_TYPES, type Handoff, type NewTask, type ProjectSend, type Task } from './core/types.ts'
+import { activeHandoff, filterTasks, isClosed, isOverdue, lastChat, lastWorkspace, startProblem, viewCounts } from './core/tasks.ts'
+import { PROJECT_AGENTS, SEND_TYPES, type Handoff, type NewTask, type ProjectSend, type Task, type TaskFile } from './core/types.ts'
 import { botSendArgs, checkBotSend, checkProjectSend, initialChat, rememberedChat, SendFieldError } from './core/send-input.ts'
 import { projectPrompt, projectTarget, workspaceName, workspaceStatus, type WorkspaceStatus } from './core/project-send.ts'
 import type { MergeChoices } from './core/merge.ts'
@@ -48,7 +48,7 @@ const REMINDERS_SETTING = 'dueReminders'
 const REMINDER_TIME_SETTING = 'reminderTime'
 /** Start reminders, on unless set to false. Not in the manifest's settings (a setting there makes
  *  Orca ask to approve the update again): the panel switches it, in Statuses. */
-export const START_REMINDERS_SETTING = 'startReminders'
+const START_REMINDERS_SETTING = 'startReminders'
 /** Where the worker keeps which reminders it sent, so a restart does not send them again. */
 const REMINDERS_FILE = 'reminders.json'
 /** Where the worker keeps the send form's last choices, per project. */
@@ -302,12 +302,18 @@ export function createWorker(options: WorkerOptions = {}) {
 
     /** Sends a notification for the open tasks that came due, and those whose start day came,
      *  since the last look (core/reminders.ts). */
-    async function remind(): Promise<void> {
-      const dueOn = (await orca.settings.get(REMINDERS_SETTING).catch(() => true)) !== false
-      const startOn = (await orca.settings.get(START_REMINDERS_SETTING).catch(() => true)) !== false
+    /** Due reminders and start reminders on or off (both on unless set to false), and the
+     *  reminder time. */
+    async function reminderSettings(): Promise<{ due: boolean; start: boolean; morning: string }> {
+      const [due, start, morning] = await Promise.all(
+        [REMINDERS_SETTING, START_REMINDERS_SETTING, REMINDER_TIME_SETTING].map((key) => orca.settings.get(key).catch(() => undefined))
+      )
+      return { due: due !== false, start: start !== false, morning: typeof morning === 'string' ? morning : '09:00' }
+    }
+
+    async function remind(tasks: readonly Task[]): Promise<void> {
+      const { due: dueOn, start: startOn, morning } = await reminderSettings()
       if ((!dueOn && !startOn) || !orca.host.has('notifications.show')) return
-      const morningSetting = await orca.settings.get(REMINDER_TIME_SETTING).catch(() => '09:00')
-      const morning = typeof morningSetting === 'string' ? morningSetting : '09:00'
       const path = join(home, REMINDERS_FILE)
       let before: ReminderState | null = null
       try {
@@ -316,7 +322,7 @@ export function createWorker(options: WorkerOptions = {}) {
         before = null
       }
       const at = now()
-      const round = reminderRound((await store.read()).tasks, before, at, { morning, due: dueOn, start: startOn })
+      const round = reminderRound(tasks, before, at, { morning, due: dueOn, start: startOn })
       if (round.changed) await writeFile(path, `${JSON.stringify(round.state, null, 2)}\n`, 'utf8')
       for (const notice of [dueNotice(round.due, at), startNotice(round.start, at)]) {
         if (notice) await orca.host.call('notifications.show', notice).catch(() => undefined)
@@ -324,14 +330,15 @@ export function createWorker(options: WorkerOptions = {}) {
     }
 
     /** Tells open panels and the status bar when the file or the day changed. */
-    async function refresh(force = false): Promise<void> {
+    /** Answers the file it read, for the rest of the tick. */
+    async function refresh(force = false): Promise<TaskFile> {
       const file = await store.read()
       const at = now()
       const today = localDay(at)
       const time = localTime(at)
       const counts = viewCounts(file.tasks, today, time)
       const key = `${file.revision}|${file.updated_at}|${today}|${counts.overdue}|${botsKey}`
-      if (!force && key === lastKey) return
+      if (!force && key === lastKey) return file
       lastKey = key
       orca.panels.post('tasks.changed', { revision: file.revision, today })
       const todayCount = counts.dueToday + counts.overdue
@@ -347,6 +354,7 @@ export function createWorker(options: WorkerOptions = {}) {
           tooltip
         })
         .catch(() => undefined)
+      return file
     }
 
     async function takeInboxes(): Promise<void> {
@@ -375,10 +383,10 @@ export function createWorker(options: WorkerOptions = {}) {
         orca.log(`bot chats: ${errorText(error)}`)
         return false
       })
-      await refresh(botsChanged)
-      await remind().catch((error: unknown) => orca.log(`reminders: ${errorText(error)}`))
+      const file = await refresh(botsChanged)
+      await remind(file.tasks).catch((error: unknown) => orca.log(`reminders: ${errorText(error)}`))
     })
-    const onFileEvent = guarded('watch', () => refresh())
+    const onFileEvent = guarded('watch', async () => void (await refresh()))
     runTick = tick
 
     orca.panels.handle('tasks.list', async () => {
@@ -401,11 +409,9 @@ export function createWorker(options: WorkerOptions = {}) {
       if (input.project === undefined && project) input.project = project
       if (hold) input.waiting_on = ''
       if (state) input.state = state
-      // A line with a start day gets no due day from the view: the start places it.
-      if (input.due === undefined && !input.start) {
-        if (view === 'today') input.due = today
-        else if (view === 'upcoming') input.due = addDays(today, 1)
-      }
+      // The view's due day, unless the line gives one, or a start day after it.
+      const viewDue = view === 'today' ? today : view === 'upcoming' ? addDays(today, 1) : undefined
+      if (input.due === undefined && viewDue && !startProblem({ ...input, due: viewDue })) input.due = viewDue
       if (done || view === 'done') input.done_at = now().toISOString()
       const { task } = await store.add(input)
       await refresh()
@@ -424,18 +430,9 @@ export function createWorker(options: WorkerOptions = {}) {
       return { task }
     })
 
-    orca.panels.handle('tasks.reminders', async (input) => {
-      const start = input.start
+    orca.panels.handle('tasks.reminders', async ({ start }) => {
       if (typeof start === 'boolean') await orca.settings.set(START_REMINDERS_SETTING, start)
-      const value = async (key: string, fallback: boolean | string) => {
-        const got = await orca.settings.get(key).catch(() => fallback)
-        return got === undefined || got === null ? fallback : got
-      }
-      return {
-        start: (await value(START_REMINDERS_SETTING, true)) !== false,
-        due: (await value(REMINDERS_SETTING, true)) !== false,
-        time: String(await value(REMINDER_TIME_SETTING, '09:00'))
-      }
+      return { start: (await reminderSettings()).start }
     })
 
     orca.panels.handle('tasks.uiState', async ({ surface, set }) => {

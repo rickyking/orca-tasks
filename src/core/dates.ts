@@ -176,9 +176,9 @@ export function dueInstant(day: string, time: string | null): Date {
   return date
 }
 
-/** The instant a start day (and time) begins: the time it names, or the start of its day. */
-export function startInstant(day: string, time: string | null): Date {
-  return time ? dueInstant(day, time) : startOfDay(day)
+/** A day and an optional time as text: `2026-12-09 09:30` (`sep` between them), or the day. */
+export function dayTime(day: string, time: string | null | undefined, sep = ' '): string {
+  return time ? `${day}${sep}${time}` : day
 }
 
 /** When to remind: at the due time, or at `morning` (`HH:MM`) on the due day when it has none. */

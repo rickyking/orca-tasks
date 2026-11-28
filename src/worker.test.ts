@@ -371,8 +371,8 @@ test('start reminders: "Ready to start" on the start day, once, kept over a rest
   await again.handle.tick()
   assert.deepEqual(again.host.callsOf('notifications.show'), [{ title: 'Ready to start: Order a laptop', body: 'Today 13:30' }])
   // The switch: read, off, and nothing more is sent.
-  assert.deepEqual(await again.worker.request('tasks.reminders', {}), { start: true, due: true, time: '09:00' })
-  assert.deepEqual(await again.worker.request('tasks.reminders', { start: false }), { start: false, due: true, time: '09:00' })
+  assert.deepEqual(await again.worker.request('tasks.reminders', {}), { start: true })
+  assert.deepEqual(await again.worker.request('tasks.reminders', { start: false }), { start: false })
   await again.worker.request('tasks.add', { text: 'Later one start:today' })
   clock = new Date(2026, 11, 8, 14, 0)
   await again.handle.tick()
@@ -380,11 +380,15 @@ test('start reminders: "Ready to start" on the start day, once, kept over a rest
   await again.stop()
 })
 
-test('quick add with start: the view gives no due day when the line has a start', async () => {
+test('quick add with start: the view gives its due day unless the start comes after it', async () => {
   const clock = new Date(2026, 11, 7, 10, 0)
   const t = await start({ now: () => clock })
   const { task } = await t.worker.request('tasks.add', { text: 'Plan the offsite start:fri', view: 'upcoming' })
-  assert.deepEqual([task.start, task.due], ['2026-12-11', null])
+  assert.deepEqual([task.start, task.due], ['2026-12-11', null], 'after tomorrow: no due day, under Upcoming by its start')
+  const today = await t.worker.request('tasks.add', { text: 'Read the brief start:today', view: 'today' })
+  assert.deepEqual([today.task.start, today.task.due], ['2026-12-07', '2026-12-07'], 'stays in the view it was typed in')
+  const tomorrow = await t.worker.request('tasks.add', { text: 'Book the room start:tomorrow', view: 'upcoming' })
+  assert.deepEqual([tomorrow.task.start, tomorrow.task.due], ['2026-12-08', '2026-12-08'])
   const plain = await t.worker.request('tasks.add', { text: 'Plain', view: 'upcoming' })
   assert.equal(plain.task.due, '2026-12-08')
   await assert.rejects(t.worker.request('tasks.add', { text: 'Backwards start:fri due:wed' }), /after the due day/)

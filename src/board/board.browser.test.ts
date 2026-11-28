@@ -1067,10 +1067,10 @@ test('order and start: manual or smart per view, a drop in smart order only move
     await browser.drag(await browser.point('.row', 'Review the Q4 plan'), await browser.point('.row', 'Reply to Alice'))
     assert.equal((await browser.eval<unknown[]>(CALLS('tasks.move'))).length, moves)
     assert.match(await browser.eval<string>(`document.querySelector('.notice').textContent`), /Choose Manual order to drag a task into place/)
-    // To another status: the status changes, the order is not written.
+    // To another status: the status changes, and the task goes to the end of that status's manual
+    // order, wherever it was dropped.
     await browser.drag(await browser.point('.row', 'Send the board memo'), await browser.point('.row', 'Load the sample data'))
-    assert.equal((await browser.eval<unknown[]>(CALLS('tasks.move'))).length, moves)
-    assert.deepEqual((await browser.eval<{ id: string; patch: unknown }[]>(CALLS('tasks.update'))).at(-1), { id: 't-memo', patch: { state: 'in-progress' } })
+    assert.deepEqual((await browser.eval<unknown[]>(CALLS('tasks.move'))).at(-1), { id: 't-memo', state: 'in-progress', order: ['t-layers', 't-memo'] })
 
     // Each view keeps its own order: the board's columns are still manual.
     await browser.eval(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'Board').click()`)

@@ -14,7 +14,7 @@
 // `merged_into` set to the keeper, so `orca-tasks get <old id>` and `add --dedupe` find the keeper.
 
 import { firstOfKind } from './statuses.ts'
-import { patchTask, sourcesOf, startProblem, TaskInputError } from './tasks.ts'
+import { fitStart, patchTask, sourcesOf, TaskInputError } from './tasks.ts'
 import { PRIORITIES, type Priority, type ProjectSend, type StatusDef, type Task } from './types.ts'
 
 /** Which due day the keeper gets: the earliest of all, the keeper's own, none, or a day. */
@@ -114,8 +114,8 @@ export function mergeTasks(keeper: Task, others: readonly Task[], choices: Merge
   const sources = [...new Set(all.flatMap((t) => sourcesOf(t)))]
   // Title and status stay; patchTask checks the fields and keeps the status fields consistent.
   // The keeper keeps its start day, unless it would come after the merged due.
-  const start = startProblem({ start: keeper.start ?? null, start_time: keeper.start_time ?? null, due: due?.due ?? null, due_time: due?.due_time ?? null }) ? { start: null, start_time: null } : {}
-  const patched = patchTask(keeper, { notes: mergedNotes(keeper, others), due: due?.due ?? null, due_time: due?.due_time ?? null, priority, tags, source: keeper.source ?? sources[0] ?? null, ...start }, now, [], statuses)
+  const { start, start_time } = fitStart({ start: keeper.start, start_time: keeper.start_time, due: due?.due, due_time: due?.due_time })
+  const patched = patchTask(keeper, { notes: mergedNotes(keeper, others), due: due?.due ?? null, due_time: due?.due_time ?? null, priority, tags, source: keeper.source ?? sources[0] ?? null, start: start ?? null, start_time: start_time ?? null }, now, [], statuses)
   const workspaces = sortedBySentAt(all.flatMap((t) => t.workspaces ?? []) as ProjectSend[])
   const merged: Task = {
     ...patched,

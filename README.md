@@ -92,7 +92,7 @@ For example, on Monday 7 December:
 | 9 | Order a laptop (high, starts Mon 14 Dec) | starts later |
 
 In the panel and the board, **Smart** in the order menu (beside the Show filter) sorts each status
-this way; **Manual** goes back to the order you dragged, which smart order never changes. In smart
+this way; **Manual** goes back to the order you dragged, which sorting never changes. In smart
 order a drag only moves a task to another status. For agents, `orca-tasks list --sort smart` gives
 the same order (open, then on hold, then closed); `list` without `--sort` keeps its due-day order.
 

@@ -2,7 +2,7 @@
 // panel shows. `run` does the work and answers an exit code, so tests call it in process;
 // src/cli-bin.ts is the program.
 
-import { DateInputError, localDay, localTime, parseDay, parseDue, parseInstant, parseTime } from './core/dates.ts'
+import { DateInputError, dayTime, localDay, localTime, parseDay, parseDue, parseInstant, parseTime } from './core/dates.ts'
 import { BotError, botChoices, defaultBot, handoffBody, handoffSubject, listBots, mainBot, sendToBot, taskBotStatus, type Bot, type RunOrca } from './core/bots.ts'
 import { checklist } from './core/checklist.ts'
 import { keeperOf, type MergeChoices } from './core/merge.ts'
@@ -338,7 +338,7 @@ function describe(task: Task): string {
   // print as they did before statuses.
   const def = known.find((s) => s.id === task.state)
   if (def && known.length > 0 && firstOfKind(known, def.kind).id !== def.id) meta.push(`status ${def.name}`)
-  if (task.start) meta.push(`start ${task.start}${task.start_time ? ` ${task.start_time}` : ''}`)
+  if (task.start) meta.push(`start ${dayTime(task.start, task.start_time)}`)
   if (task.due) meta.push(`due ${task.due}${task.due_time ? ` ${task.due_time}` : ''}`)
   if (task.priority !== 'none') meta.push(`!${task.priority}`)
   if (task.project) meta.push(`@${task.project}`)

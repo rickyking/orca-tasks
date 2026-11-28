@@ -18,7 +18,7 @@ import { earliestDue, highestPriority, mergeDefaults, type CreatedChoice, type D
 import { workspaceStatusWords, type WorkspaceStatus } from '../core/project-send.ts'
 import { botSendInput, initialChat, initialThen, projectSendInput, readableError, settleBotForm, withoutUndefined } from '../core/send-input.ts'
 import { checklist, checklistLabel, setChecklistItem } from '../core/checklist.ts'
-import { localDay, localTime } from '../core/dates.ts'
+import { dayTime, localDay, localTime } from '../core/dates.ts'
 import type { OrcaProject } from '../core/projects.ts'
 import { groupByProject } from '../core/projects.ts'
 import { botReplied, bySection as groupByStatus, dropOrder, DUE_FILTERS, dayLabel, dueLabel, matchesDue, orderSection, startLabel, visibleStatuses, type DueFilter } from '../core/sections.ts'
@@ -177,9 +177,14 @@ function panelSort(value: unknown): SortMode {
   return PANEL_SORTS.some((s) => s.id === value) ? (value as SortMode) : 'manual'
 }
 
+/** Which view's order is shown: the sidebar has only its list. */
+function sortKey(): ViewMode {
+  return SIDEBAR ? 'list' : state.view
+}
+
 /** The order the view shown uses. */
 function sortMode(): SortMode {
-  return state.sort[SIDEBAR ? 'list' : state.view]
+  return state.sort[sortKey()]
 }
 
 function snapshot(): Saved {
@@ -296,19 +301,14 @@ async function dropTask(task: Task, target: string, before: string | null): Prom
   const def = statusOf(target)
   if (!def) return
   // The smart order is worked out, not placed: a drop there only changes the status, and the
-  // manual order stays as it was for when Manual order is chosen again.
+  // task goes to the end of its new status's manual order, for when Manual order is chosen again.
   if (sortMode() === 'smart') {
     if (currentStatus(task, state.statuses).id === target) {
       state.notice = { text: 'Smart order places the tasks itself. Choose Manual order to drag a task into place.', error: false }
       render(true)
       return
     }
-    if (isGroupClosed(def)) {
-      state.closed = { ...state.closed, [def.id]: false }
-      persist()
-    }
-    await moveTo(task, target)
-    return
+    before = null
   }
   // The whole section, also what a filter hides, in the order shown.
   const section = orderSection(state.tasks.filter((t) => currentStatus(t, state.statuses).id === target)).map((t) => t.id)
@@ -563,7 +563,7 @@ function bySection(list: Task[]): Record<string, Task[]> {
   const groups = groupByStatus(list, state.statuses)
   const mode = sortMode()
   const time = nowTime()
-  for (const id of Object.keys(groups)) groups[id] = mode === 'smart' ? sortTasks(groups[id], 'smart', { today: state.today, time, statuses: state.statuses }) : orderSection(groups[id])
+  for (const id of Object.keys(groups)) groups[id] = sortTasks(groups[id], mode, { today: state.today, time, statuses: state.statuses })
   return groups
 }
 
@@ -754,7 +754,7 @@ function setFilter(filter: DueFilter): void {
 
 /** Manual or smart order for the view shown; the other view keeps its own. */
 function setSort(mode: SortMode): void {
-  state.sort = { ...state.sort, [SIDEBAR ? 'list' : state.view]: mode }
+  state.sort = { ...state.sort, [sortKey()]: mode }
   persist()
   render()
 }
@@ -875,7 +875,7 @@ function dueChip(task: Task): HTMLElement | null {
 function startChip(task: Task): HTMLElement | null {
   const label = startLabel(task, state.today)
   if (!label) return null
-  return h('span', { class: cx('chip start', task.start === state.today && 'today'), title: `Planned start ${task.start}${task.start_time ? ` ${task.start_time}` : ''}` }, icon('hourglass', 12), label)
+  return h('span', { class: cx('chip start', task.start === state.today && 'today'), title: `Planned start ${dayTime(task.start as string, task.start_time)}` }, icon('hourglass', 12), label)
 }
 
 function chips(task: Task, compact = false): HTMLElement {
@@ -2079,7 +2079,7 @@ function dragStatus(rowEl: HTMLElement, grip: HTMLElement, def: StatusDef, index
 }
 
 function renderStatuses(): HTMLElement {
-  const counts = bySection(state.tasks)
+  const counts = groupByStatus(state.tasks, state.statuses)
   const kindSelect = (value: StatusKind, aria: string, onchange: (kind: StatusKind) => void) => {
     const el = h(
       'select',

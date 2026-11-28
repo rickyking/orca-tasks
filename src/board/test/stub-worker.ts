@@ -57,7 +57,7 @@ const PROJECTS = [
 const calls: { name: string; input: unknown }[] = []
 const listeners = new Map<string, ((payload: unknown) => void)[]>()
 const uiState: Record<string, Record<string, unknown>> = {}
-const reminders = { start: true, due: true, time: '09:00' }
+const reminders = { start: true }
 
 function find(id: string): number {
   const at = tasks.findIndex((t) => t.id === id)
@@ -164,7 +164,7 @@ const handlers: Record<string, (input: never) => unknown> = {
   'tasks.dismissMerge': () => ({ dismissed: true }),
   'tasks.reminders': (input: { start?: boolean }) => {
     if (typeof input.start === 'boolean') reminders.start = input.start
-    return { ...reminders }
+    return { start: reminders.start }
   },
   'tasks.openBoard': () => ({ opened: false, reason: 'test' }),
   'tasks.navLog': () => ({ logged: true })

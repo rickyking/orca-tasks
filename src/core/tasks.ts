@@ -1,7 +1,7 @@
 // Pure operations on tasks: making, changing, filtering and ordering them. No I/O, so the store,
 // the CLI, the worker and the panel all share them.
 
-import { dueInstant, isDay, isTime, localDay, startInstant } from './dates.ts'
+import { dayTime, isDay, isTime, localDay } from './dates.ts'
 import { canonicalProject, type OrcaProject } from './projects.ts'
 import { DEFAULT_STATUSES, firstOfKind, isClosedKind, resolveStatus } from './statuses.ts'
 import { PRIORITIES, PROJECT_AGENTS, SCHEMA, SEND_TYPES, type Handoff, type ProjectAgent, type ProjectSend, type NewTask, type TaskStatus, type Priority, type SendType, type StatusDef, type Task, type TaskFile, type TaskFilter, type TaskPatch, type View } from './types.ts'
@@ -49,31 +49,28 @@ function cleanTime(value: unknown, field = 'due_time'): string | null {
   return value
 }
 
-/** A task's start day and time, null when it has none (also on tasks read without the fields). */
-export function startOf(task: Pick<Task, 'start' | 'start_time'>): { day: string; time: string | null } | null {
-  return task.start ? { day: task.start, time: task.start_time ?? null } : null
-}
+type StartFields = { start?: string | null; start_time?: string | null; due?: string | null; due_time?: string | null }
 
 /** Why a start does not fit the due, or null when it does: it may not begin after the task is due
- *  (the start day after the due day, or the same day at a later time). */
-export function startProblem(task: Pick<Task, 'start' | 'start_time' | 'due' | 'due_time'>): string | null {
-  const start = startOf(task)
-  if (!start || !task.due) return null
-  if (startInstant(start.day, start.time).getTime() <= dueInstant(task.due, task.due_time).getTime()) return null
-  const when = (day: string, time: string | null | undefined) => `${day}${time ? ` ${time}` : ''}`
-  return start.day > task.due
-    ? `the start day (${start.day}) is after the due day (${task.due}): move one of them, or clear the start`
-    : `the start (${when(start.day, start.time)}) is after the due time (${when(task.due, task.due_time)}): move one of them, or clear the start`
+ *  (the start day after the due day, or the same day at a later time). Times compare as text:
+ *  a start without a time begins at 00:00, a due without one ends at 24:00. */
+export function startProblem(task: StartFields): string | null {
+  if (!task.start || !task.due) return null
+  if (task.start < task.due || (task.start === task.due && (task.start_time ?? '00:00') <= (task.due_time ?? '24:00'))) return null
+  return task.start > task.due
+    ? `the start day (${task.start}) is after the due day (${task.due}): move one of them, or clear the start`
+    : `the start (${dayTime(task.start, task.start_time)}) is after the due time (${dayTime(task.due, task.due_time)}): move one of them, or clear the start`
 }
 
-/** Sets or clears a task's start fields in place: both are on the task only while it has a start. */
+/** The fields with the start dropped when it would come after the due, for the paths that take a
+ *  task in whole rather than refuse it (the inbox, a merge). */
+export function fitStart<T extends StartFields>(fields: T): T {
+  return startProblem(fields) ? { ...fields, start: null, start_time: null } : fields
+}
+
+/** Sets or clears a task's start fields in place. */
 function setStart(task: Task, day: string | null, time: string | null): void {
-  if (day === null) {
-    if (time !== null) throw new TaskInputError('start_time needs a start day')
-    task.start = null
-    task.start_time = null
-    return
-  }
+  if (day === null && time !== null) throw new TaskInputError('start_time needs a start day')
   task.start = day
   task.start_time = time
 }
@@ -306,7 +303,7 @@ function readStart(t: Record<string, unknown>): Pick<Task, 'start' | 'start_time
 /** A task as the file keeps it: the start fields only on tasks that have a start, so a file
  *  without starts is written as before. */
 export function storedTask(task: Task): Task {
-  if (task.start || (!('start' in task) && !('start_time' in task))) return task
+  if (task.start) return task
   const { start: _start, start_time: _startTime, ...rest } = task
   return rest as Task
 }
@@ -479,17 +476,30 @@ export function matches(task: Task, filter: TaskFilter, today: string, time?: st
 }
 
 const PRIORITY_RANK: Record<Priority, number> = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
+const KIND_RANK = { open: 0, hold: 1, done: 2 }
+
+/** Most pressing priority first. */
+export function comparePriority(a: Task, b: Task): number {
+  return PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]
+}
+
+/** Open before on hold before closed, and closed ones newest first; null when both are open or
+ *  both on hold, for the caller's own order. */
+export function compareKind(a: Task, b: Task): number | null {
+  const rankA = KIND_RANK[statusOf(a)]
+  const rankB = KIND_RANK[statusOf(b)]
+  if (rankA !== rankB) return rankA - rankB
+  if (rankA === 2) return (b.closed_at ?? b.done_at ?? '').localeCompare(a.closed_at ?? a.done_at ?? '')
+  return null
+}
 
 /**
  * The order lists are shown in: open before done; open by due day (none last), then priority,
  * then oldest first; done newest first.
  */
 export function compareTasks(a: Task, b: Task): number {
-  const STATUS_RANK = { open: 0, hold: 1, done: 2 }
-  const rankA = STATUS_RANK[statusOf(a)]
-  const rankB = STATUS_RANK[statusOf(b)]
-  if (rankA !== rankB) return rankA - rankB
-  if (rankA === 2) return (b.closed_at ?? b.done_at ?? '').localeCompare(a.closed_at ?? a.done_at ?? '')
+  const kind = compareKind(a, b)
+  if (kind !== null) return kind
   if (a.due !== b.due) {
     if (a.due === null) return 1
     if (b.due === null) return -1
@@ -500,9 +510,7 @@ export function compareTasks(a: Task, b: Task): number {
     if (b.due_time === null) return -1
     return a.due_time < b.due_time ? -1 : 1
   }
-  const rank = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]
-  if (rank !== 0) return rank
-  return a.created_at.localeCompare(b.created_at)
+  return comparePriority(a, b) || a.created_at.localeCompare(b.created_at)
 }
 
 export function filterTasks(tasks: readonly Task[], filter: TaskFilter, today: string, time?: string): Task[] {

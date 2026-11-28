@@ -5,7 +5,7 @@
 // Pending, Done, Cancelled by default): a task is in the section of its `state`. Closed statuses
 // start collapsed, and are left out when the due filter shows only open work.
 
-import { addDays } from './dates.ts'
+import { addDays, dayTime } from './dates.ts'
 import { activeHandoff, compareTasks, currentStatus, isClosed, isOverdue, startsLater } from './tasks.ts'
 import type { StatusDef, Task } from './types.ts'
 
@@ -111,5 +111,5 @@ export function dueLabel(task: Pick<Task, 'due' | 'due_time'>, today: string): s
 export function startLabel(task: Pick<Task, 'start' | 'start_time' | 'done_at' | 'closed_at'>, today: string): string {
   if (!task.start || task.start < today || isClosed(task)) return ''
   const day = dayLabel(task.start, today)
-  return `starts ${day === 'Today' || day === 'Tomorrow' ? day.toLowerCase() : day}${task.start_time ? ` ${task.start_time}` : ''}`
+  return `starts ${dayTime(day === 'Today' || day === 'Tomorrow' ? day.toLowerCase() : day, task.start_time)}`
 }

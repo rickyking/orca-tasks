@@ -222,7 +222,7 @@ test('manual order: by status in the order of statuses, then as dragged; switchi
 
 const MORNING: ReminderOptions = { morning: '09:00', due: true, start: true }
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute)
-const seen: ReminderState = { sent: {} }
+const seen: ReminderState = { sent: {}, started: {} }
 
 const REMINDER_CASES: { name: string; tasks: () => Task[]; before?: ReminderState | null; at: Date; options?: Partial<ReminderOptions>; start: string[]; due?: string[] }[] = [
   { name: 'none before the reminder time on the start day', tasks: () => [task('a', { start: '2026-12-07' })], at: at(7, 8, 59), start: [] },
@@ -263,8 +263,8 @@ test('start reminder: what is recorded, so a restart does not repeat it', () => 
   assert.deepEqual([late.start.map((t) => t.id), late.state.started], [['b'], { a: '2026-12-07', b: '2026-12-08' }], 'a missed one is recorded, not sent')
   const gone = reminderRound([tasks[1]], first.state, at(7, 10), MORNING)
   assert.deepEqual(gone.state.started, {}, 'a deleted task is forgotten')
-  assert.deepEqual(readReminderState({ sent: { x: '2026-12-01' } }), { sent: { x: '2026-12-01' } }, 'a 0.6 file reads as before')
-  assert.equal(reminderRound([], { sent: {} }, at(7, 9), MORNING).changed, false, 'nothing to record: the file is left alone')
+  assert.deepEqual(readReminderState({ sent: { x: '2026-12-01' } }), { sent: { x: '2026-12-01' }, started: {} }, 'a 0.6 file reads with no start reminders')
+  assert.equal(reminderRound([], readReminderState({ sent: {} }), at(7, 9), MORNING).changed, false, 'nothing to record: the file is left alone')
 })
 
 test('start reminder: what the notification says', () => {

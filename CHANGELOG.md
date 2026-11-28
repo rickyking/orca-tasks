@@ -24,8 +24,9 @@ data keeps schema 3; `start` and `start_time` are only on tasks that have a star
   be worked on by priority, due day and start day, then what starts later by start day. On-hold
   tasks by how long they have waited. The README explains it with a worked example. In the panel
   and the board, **Manual** or **Smart** in the header, kept per view (the sidebar's list, the
-  board's list, the board's columns). Smart order never writes `rank`: Manual order stays as
-  dragged. In smart order a drag only changes the status.
+  board's list, the board's columns). Sorting never writes `rank`: Manual order stays as
+  dragged. In smart order a drag only moves a task to another status (to the end of its manual
+  order there).
 - **Start reminders.** "Ready to start: <title>" when an open task's start day comes, at its start
   time or at the reminder time, once per task and start day, kept in `reminders.json` (`started`).
   None for done, cancelled or on-hold tasks, nor for a task due that same day while due reminders

@@ -392,7 +392,8 @@ files inside a workspace, and the plugin never writes into one.)
 - **Header**: List / Board, search, Show (due filter), project filter, the order (Manual or
   Smart, see [Order](#order)), `open · high` counts and the overdue toggle, Statuses, and quick
   add (it adds to the project filter's project when the line names none; with Due today or
-  Upcoming shown it gives the task that day, unless the line has `start:`).
+  Upcoming shown it gives the task that view's day as its due day, unless the line names a due
+  day or its `start:` comes after that day).
 
 ## Quick actions
 
@@ -543,8 +544,9 @@ The sidebar and the board are the same page (`src/board/`), so they drag the sam
   Manual order; the CLI's `list` keeps its own order (due day, priority) unless `--sort manual`,
   and scripts using the CLI see no change.
 - **In smart order** a view works its order out itself, so a drag within a status places nothing
-  (the bar says to choose Manual order), and a drag to another status only changes the status, as
-  the status menu does. No insertion line shows. Your manual order is not touched.
+  (the bar says to choose Manual order), and a drag to another status changes the status and puts
+  the task at the end of that status's manual order. No insertion line shows. The other tasks'
+  manual order is not touched.
 - **Statuses**: in Statuses, drag a status by its grip (⋮⋮) to another place in the order.
 - A press only becomes a drag after the pointer moves a few pixels, so a click still opens the
   task. Escape cancels a drag. Near the top or bottom of the list (or a column) it scrolls.

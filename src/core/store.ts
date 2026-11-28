@@ -17,7 +17,7 @@ import { parseLines } from './line.ts'
 import { canonicalProject, type OrcaProject } from './projects.ts'
 import { applyStatusOp, normalizeStatuses, type StatusOp } from './statuses.ts'
 import { keeperOf, mergeTasks, type MergeChoices } from './merge.ts'
-import { emptyFile, filterTasks, findTask, isClosed, makeTask, newId, normalizeTask, patchTask, restateTask, sourcesOf, startProblem, storedTask, TaskInputError } from './tasks.ts'
+import { emptyFile, filterTasks, findTask, isClosed, makeTask, newId, normalizeTask, patchTask, restateTask, sourcesOf, fitStart, storedTask, TaskInputError } from './tasks.ts'
 import { SCHEMA, type Handoff, type NewTask, type ProjectSend, type StatusDef, type Task, type TaskFile, type TaskFilter, type TaskPatch } from './types.ts'
 
 export const DATA_FILE = 'tasks.json'
@@ -449,8 +449,7 @@ export class TaskStore {
     const parsed = parseLines(text, localDay(now))
     return this.addMany(
       parsed.map(({ done, ...task }) => ({
-        ...task,
-        ...(startProblem({ start: task.start ?? null, start_time: task.start_time ?? null, due: task.due ?? null, due_time: task.due_time ?? null }) ? { start: null, start_time: null } : {}),
+        ...fitStart(task),
         source: task.source ?? extra.source ?? null,
         done_at: done ? now.toISOString() : null
       }))

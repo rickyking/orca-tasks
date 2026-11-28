@@ -95,10 +95,9 @@ declare module 'orca' {
     /** Dragging: moves a task to status `state` (null: the one it is in) and sets that section's
      *  order to `order` (task ids, first to last). */
     'tasks.move': { input: { id: string; state: string | null; order: string[] }; output: { task: Task } }
-    /** The reminder settings: `start` (start reminders, kept by the plugin and switched here),
-     *  `due` and `time` (due reminders and the reminder time, from Orca's Settings, read only).
-     *  With `start` given, sets start reminders on or off first. */
-    'tasks.reminders': { input: { start?: boolean }; output: { start: boolean; due: boolean; time: string } }
+    /** Whether start reminders are on (a plugin setting not listed in Orca's Settings, so the
+     *  Statuses screen switches it); with `start` given, turns them on or off first. */
+    'tasks.reminders': { input: { start?: boolean }; output: { start: boolean } }
     /** What the sidebar or the board was showing (open sections, filters, view), kept by the worker
      *  in `~/.orca-tasks/ui-state.json` because an isolated frame may not keep its own storage. */
     'tasks.uiState': { input: { surface: 'sidebar' | 'board'; set?: Record<string, unknown> }; output: { state: Record<string, unknown> | null } }
