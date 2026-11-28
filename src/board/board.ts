@@ -198,14 +198,14 @@ function snapshot(): Saved {
 
 /** Remembers what is shown: in the frame's storage when it has one, and with the worker (an
  *  isolated frame may lose its storage). */
-function persist(): void {
+function persist(toWorker = true): void {
   const value = snapshot()
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(value))
   } catch {
     // No storage in this frame; the worker keeps it.
   }
-  void request('tasks.uiState', { surface: SURFACE, set: value as unknown as Record<string, unknown> }).catch(() => undefined)
+  if (toWorker) void request('tasks.uiState', { surface: SURFACE, set: value as unknown as Record<string, unknown> }).catch(() => undefined)
 }
 
 /** What the worker remembers, when the frame's own storage had nothing. */
@@ -222,7 +222,7 @@ async function restore(): Promise<void> {
     const from = savedFrom(kept)
     // The frame's own storage wins, except for full screen, which Open Full Screen sets there.
     if (local) {
-      if (from.full && !state.full) setFull(true)
+      if (from.full) setFull(true, false)
       return
     }
     Object.assign(state, from)
@@ -650,11 +650,16 @@ function buildFrame() {
   const boardButton = h('button', { class: 'btn sm', title: 'Open the board in a tab', onclick: () => void openBoard() }, icon('board', 13), 'Board')
   // The sidebar opens full screen (the floating workspace, or the board's tab); the board turns
   // its full-screen layout on and off.
-  const fullButton = h('button', {
-    class: 'btn sm icon-only',
-    'data-full': '',
-    onclick: () => (SIDEBAR ? void openFullScreen() : setFull(!state.full))
-  })
+  const fullButton = h(
+    'button',
+    {
+      class: 'btn sm icon-only',
+      'data-full': '',
+      ...(SIDEBAR ? { title: 'Open full screen: the floating workspace maximised, else the board in a tab', 'aria-label': 'Open full screen' } : {}),
+      onclick: () => (SIDEBAR ? void showOpened(() => request('tasks.openFullScreen')) : setFull(!state.full))
+    },
+    icon('maximize', 13)
+  )
   const byProjectBox = h('input', {
     type: 'checkbox',
     onchange: (e: Event) => {
@@ -710,7 +715,7 @@ function buildFrame() {
       }
     }
   })
-  const notice = h('div')
+  const notice = h('div', { class: 'header-notice' })
   const main = h('div', { class: 'main' })
   const details = h('div', { class: 'details' })
   const body = h('div', { class: 'body' }, main, details)
@@ -752,14 +757,8 @@ function buildFrame() {
   return { stats, overdue, viewList, viewBoard, settings, suggest, help, fullButton, search, filter, sort, project, quick, notice, main, details, body, byProjectBox }
 }
 
-async function openBoard(): Promise<void> {
-  try {
-    const answer = await request('tasks.openBoard')
-    state.notice = answer.opened ? null : { text: answer.reason ?? 'Could not open the board.', error: false }
-  } catch (error) {
-    state.notice = { text: message(error), error: true }
-  }
-  render()
+function openBoard(): Promise<void> {
+  return showOpened(() => request('tasks.openBoard'))
 }
 
 function setView(view: ViewMode): void {
@@ -774,37 +773,41 @@ function setFilter(filter: DueFilter): void {
   render()
 }
 
-/** The board's full-screen layout on or off (remembered, as the view and the order are). */
-function setFull(on: boolean): void {
-  state.full = on && !SIDEBAR
-  persist()
+/** The board's full-screen layout on or off, remembered as the view and the order are; the
+ *  worker is told unless it is where the change came from. */
+function setFull(on: boolean, toWorker = true): void {
+  if (SIDEBAR || state.full === on) return
+  state.full = on
+  persist(toWorker)
+  applyLayout()
   render()
 }
 
-/** Full screen's rules for the width the board has now (layout.ts), as a data attribute and CSS
- *  variables; nothing needs drawing again when only the width changes. */
-function applyLayout(): void {
+/** Full screen's rules (layout.ts) for the board's width, as attributes and CSS variables on the
+ *  page; written only when full screen is switched or the width changes. */
+let lastLayout = ''
+function applyLayout(width = document.documentElement.clientWidth): void {
   const root = document.documentElement
   root.classList.toggle('full', state.full)
-  if (!state.full) return
-  const layout = fullLayout(root.clientWidth)
-  root.dataset.details = layout.details
-  root.dataset.quick = layout.quickInline ? 'inline' : 'row'
-  root.style.setProperty('--details-width', `${layout.detailsWidth}px`)
-  root.style.setProperty('--column-min', `${layout.columnMin}px`)
+  const layout = state.full ? fullLayout(width) : null
+  const key = JSON.stringify(layout)
+  if (key === lastLayout) return
+  lastLayout = key
+  root.dataset.details = layout?.details ?? ''
+  root.toggleAttribute('data-quick-inline', layout?.quickInline === true)
+  for (const [name, px] of [['--details-width', layout?.detailsWidth], ['--column-min', layout?.columnMin]] as const) {
+    if (px) root.style.setProperty(name, `${px}px`)
+    else root.style.removeProperty(name)
+  }
 }
 
-/** Open Full Screen, from the sidebar's button: the worker opens the floating workspace or the
- *  board's tab, and says which. */
-async function openFullScreen(): Promise<void> {
+/** Opening the board (the Board button) or full screen (⤢ in the sidebar): what the worker says
+ *  it did, in the bar at the top, unless it simply opened the board. */
+async function showOpened(work: () => Promise<{ message?: string; reason?: string; opened?: boolean }>): Promise<void> {
   try {
-    const answer = await request('tasks.openFullScreen')
-    state.notice =
-      answer.where === 'floating'
-        ? { text: 'Opened the floating workspace, maximised. The board shows there once you add it: + in its tab bar, "Open Agent Tasks board".', error: false }
-        : answer.opened
-          ? null
-          : { text: answer.reason ?? 'Could not open the board.', error: false }
+    const answer = await work()
+    const text = answer.message ?? (answer.opened ? null : (answer.reason ?? 'Could not open the board.'))
+    state.notice = text ? { text, error: false } : null
   } catch (error) {
     state.notice = { text: message(error), error: true }
   }
@@ -865,12 +868,13 @@ function render(forceDetails = false): void {
   els.help.setAttribute('aria-expanded', String(state.help))
   els.filter.value = state.filter
   els.sort.value = sortMode()
-  const fullTitle = SIDEBAR ? 'Open full screen: the floating workspace maximised, else the board in a tab' : state.full ? 'Leave full screen' : 'Full screen: the board fills its tab, the details beside it'
-  els.fullButton.title = fullTitle
-  els.fullButton.setAttribute('aria-label', SIDEBAR ? 'Open full screen' : state.full ? 'Leave full screen' : 'Full screen')
-  els.fullButton.className = cx('btn sm icon-only', !SIDEBAR && state.full && 'on')
-  mountInto(els.fullButton, icon(!SIDEBAR && state.full ? 'minimize' : 'maximize', 13))
-  applyLayout()
+  if (!SIDEBAR && els.fullButton.dataset.full !== String(state.full)) {
+    els.fullButton.dataset.full = String(state.full)
+    els.fullButton.title = state.full ? 'Leave full screen' : 'Full screen: the board fills its tab, the details beside it'
+    els.fullButton.setAttribute('aria-label', state.full ? 'Leave full screen' : 'Full screen')
+    els.fullButton.className = cx('btn sm icon-only', state.full && 'on')
+    mountInto(els.fullButton, icon(state.full ? 'minimize' : 'maximize', 13))
+  }
   renderProjectSelect()
   mountInto(
     els.notice,
@@ -2846,10 +2850,10 @@ document.addEventListener('keydown', (e) => {
 // ---- Start ----
 
 orca.plugin.on('tasks.changed', () => void load())
-orca.plugin.on('tasks.fullScreen', ({ on }) => {
-  if (!SIDEBAR) setFull(on)
-})
-new ResizeObserver(() => applyLayout()).observe(document.documentElement)
+// Open Full Screen: the worker has remembered it already.
+orca.plugin.on('tasks.fullScreen', () => setFull(true, false))
+new ResizeObserver((entries) => applyLayout(entries[0]?.contentRect.width)).observe(document.documentElement)
+applyLayout()
 void restore()
 if (SIDEBAR) {
   request('tasks.paths').then(

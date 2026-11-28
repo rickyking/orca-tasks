@@ -18,8 +18,8 @@ export const DETAILS_MAX = 480
 
 export interface FullLayout {
   details: 'docked' | 'stacked'
-  /** The docked details' width, in pixels. */
-  detailsWidth: number
+  /** The docked details' width, in pixels; null when stacked. */
+  detailsWidth: number | null
   /** The least width of a board column, in pixels. */
   columnMin: number
   /** Quick add in the toolbar row. */
@@ -31,8 +31,8 @@ export function fullLayout(width: number): FullLayout {
   const docked = width >= DOCK_MIN
   return {
     details: docked ? 'docked' : 'stacked',
-    detailsWidth: docked ? Math.round(Math.min(DETAILS_MAX, Math.max(DETAILS_MIN, width / 3))) : 0,
-    columnMin: width < DOCK_MIN ? 220 : width < 1600 ? 250 : 290,
+    detailsWidth: docked ? Math.round(Math.min(DETAILS_MAX, Math.max(DETAILS_MIN, width / 3))) : null,
+    columnMin: !docked ? 220 : width < 1600 ? 250 : 290,
     quickInline: width >= INLINE_MIN
   }
 }

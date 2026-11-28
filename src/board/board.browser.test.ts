@@ -1134,7 +1134,7 @@ test('full screen: stacked details at 700 px, docked at 1400, no sideways page s
     assert.equal(await browser.eval(`document.querySelector('[data-full]').getAttribute('aria-label')`), 'Full screen')
     await browser.eval(`document.querySelector('[data-full]').click()`)
     await sleep(100)
-    assert.deepEqual(await browser.eval(`[document.documentElement.classList.contains('full'), document.documentElement.dataset.details, document.documentElement.dataset.quick]`), [true, 'stacked', 'row'])
+    assert.deepEqual(await browser.eval(`[document.documentElement.classList.contains('full'), document.documentElement.dataset.details, document.documentElement.hasAttribute('data-quick-inline')]`), [true, 'stacked', false])
     assert.equal((await browser.eval<{ input: { set?: { full?: boolean } } }[]>(`window.__calls.filter((c) => c.name === 'tasks.uiState')`)).at(-1)?.input.set?.full, true, 'remembered with the view')
 
     // Stacked: the list stays above the details, both showing.
@@ -1164,7 +1164,7 @@ test('full screen: stacked details at 700 px, docked at 1400, no sideways page s
     await browser.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false })
     await sleep(200)
     await browser.click(await browser.point('.row', 'Send the board memo'))
-    assert.deepEqual(await browser.eval(`[document.documentElement.dataset.details, document.documentElement.dataset.quick]`), ['docked', 'inline'])
+    assert.deepEqual(await browser.eval(`[document.documentElement.dataset.details, document.documentElement.hasAttribute('data-quick-inline')]`), ['docked', true])
     const wideMain = await rect('.main')
     const widePane = await rect('.details')
     assert.ok(widePane.left >= wideMain.right - 1 && Math.abs(widePane.right - widePane.left - 467) <= 2, `${widePane.left} ${widePane.right} ${wideMain.right}`)

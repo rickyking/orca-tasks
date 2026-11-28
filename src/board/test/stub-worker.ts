@@ -171,9 +171,10 @@ const handlers: Record<string, (input: never) => unknown> = {
   // or 'none'; open boards switch to full screen either way.
   'tasks.openFullScreen': () => {
     uiState.board = { ...(uiState.board ?? {}), full: true }
-    setTimeout(() => (listeners.get('tasks.fullScreen') ?? []).forEach((fn) => fn({ on: true })), 0)
+    setTimeout(() => (listeners.get('tasks.fullScreen') ?? []).forEach((fn) => fn({})), 0)
     const where = (w.__fullScreen as string | undefined) ?? 'floating'
-    return where === 'none' ? { opened: false, where: null, reason: 'No workspace is open.' } : { opened: true, where }
+    if (where === 'none') return { where: null, message: 'No workspace is open.' }
+    return { where, message: where === 'floating' ? 'Opened the floating workspace, maximised.' : 'Opened the Agent Tasks board, full screen.' }
   },
   'tasks.navLog': () => ({ logged: true })
 }

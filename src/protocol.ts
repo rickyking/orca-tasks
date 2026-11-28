@@ -152,8 +152,9 @@ declare module 'orca' {
     /** Full screen: turns the board's full-screen layout on (open boards switch at once, others
      *  start in it), then opens Orca's floating workspace maximised (`floatingWorkspace.maximize`)
      *  when Orca can, else the board as an editor tab of the focused workspace (as openBoard).
-     *  `where` says which: the floating workspace shows the board only when its tab is there. */
-    'tasks.openFullScreen': { output: { opened: boolean; where: 'floating' | 'tab' | null; reason?: string } }
+     *  `where` says which (null: neither); `message` says it to the person. The floating workspace
+     *  shows the board only when its tab is there. */
+    'tasks.openFullScreen': { output: { where: 'floating' | 'tab' | null; message: string } }
     /** Writes what the page saw of events that could be a mouse's back or forward gesture to the
      *  plugin's log (core/nav-log.ts); nothing about tasks. */
     'tasks.navLog': { input: NavLogInput; output: { logged: boolean } }
@@ -163,6 +164,6 @@ declare module 'orca' {
      *  or when the day turned over, or when a bot's chat changed. */
     'tasks.changed': { revision: number; today: string }
     /** Posted to every open panel when Open Full Screen turns the board's full-screen layout on. */
-    'tasks.fullScreen': { on: boolean }
+    'tasks.fullScreen': Record<string, never>
   }
 }

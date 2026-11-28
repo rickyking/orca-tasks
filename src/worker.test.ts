@@ -441,13 +441,13 @@ test('Open Full Screen: the floating workspace maximised when Orca can; else the
     }
   })
   // The floating workspace: maximised, and no editor tab opened in the main window.
-  assert.deepEqual(await t.worker.request('tasks.openFullScreen'), { opened: true, where: 'floating' })
+  assert.equal((await t.worker.request('tasks.openFullScreen')).where, 'floating')
   assert.deepEqual(t.host.callsOf('commands.run'), [{ action: 'floatingWorkspace.maximize' }])
   assert.equal(t.host.callsOf('editor.open').length, 0)
   assert.match(String(await t.worker.command('agent-tasks.openFullScreen')), /floating workspace, maximised/)
   // Not possible (switched off, or open already): the board's file in the focused workspace.
   floating = false
-  assert.deepEqual(await t.worker.request('tasks.openFullScreen'), { opened: true, where: 'tab' })
+  assert.deepEqual(await t.worker.request('tasks.openFullScreen'), { where: 'tab', message: 'Opened the Agent Tasks board, full screen.' })
   assert.deepEqual(t.host.callsOf('editor.open').at(-1), { workspaceId: 'w-main', path: BOARD_FILE })
   assert.equal(await t.worker.command('agent-tasks.openFullScreen'), 'Opened the Agent Tasks board, full screen.')
   // Either way the board starts in full screen, and open ones are told.
@@ -456,8 +456,8 @@ test('Open Full Screen: the floating workspace maximised when Orca can; else the
   // Neither: it says how to make the board.
   await rm(join(folder, BOARD_FILE), { recursive: true, force: true })
   const none = await t.worker.request('tasks.openFullScreen')
-  assert.deepEqual([none.opened, none.where], [false, null])
-  assert.match(none.reason ?? '', /Open Agent Tasks board/)
+  assert.equal(none.where, null)
+  assert.match(none.message, /Open Agent Tasks board/)
   await t.stop()
   await rm(folder, { recursive: true, force: true })
 })

@@ -826,23 +826,23 @@ export function createWorker(options: WorkerOptions = {}) {
       const all = await readUiState()
       all.board = { ...(all.board ?? {}), full: true }
       await writeUiState(all)
-      orca.panels.post('tasks.fullScreen', { on: true })
+      orca.panels.post('tasks.fullScreen', {})
     }
 
     /** Open Full Screen: the floating workspace maximised when Orca can open it so (it is switched
      *  on in Orca's settings and not open yet), else the board as an editor tab. A plugin cannot
      *  choose a tab of the floating workspace: the board shows there when its tab is there. */
-    async function openFullScreen(): Promise<{ opened: boolean; where: 'floating' | 'tab' | null; reason?: string }> {
+    async function openFullScreen(): Promise<{ where: 'floating' | 'tab' | null; message: string }> {
       await rememberFullScreen()
       if (orca.host.has('commands.run')) {
         const ran = await orca.host.call('commands.run', { action: 'floatingWorkspace.maximize' }).then(
           () => true,
           () => false
         )
-        if (ran) return { opened: true, where: 'floating' }
+        if (ran) return { where: 'floating', message: 'Opened the floating workspace, maximised. The board shows there once you add it: + in its tab bar, "Open Agent Tasks board".' }
       }
       const tab = await openBoard()
-      return tab.opened ? { opened: true, where: 'tab' } : { opened: false, where: null, ...(tab.reason ? { reason: tab.reason } : {}) }
+      return tab.opened ? { where: 'tab', message: 'Opened the Agent Tasks board, full screen.' } : { where: null, message: tab.reason ?? 'Could not open the board.' }
     }
 
     orca.panels.handle('tasks.openFullScreen', () => openFullScreen())
@@ -857,11 +857,7 @@ export function createWorker(options: WorkerOptions = {}) {
       return result.opened ? 'Opened the Agent Tasks board.' : (result.reason ?? 'Could not open the board.')
     })
 
-    orca.commands.register('agent-tasks.openFullScreen', async () => {
-      const result = await openFullScreen()
-      if (result.where === 'floating') return `Opened the floating workspace, maximised. The board shows there once you add it: + in its tab bar, "Open Agent Tasks board".`
-      return result.opened ? 'Opened the Agent Tasks board, full screen.' : (result.reason ?? 'Could not open the board.')
-    })
+    orca.commands.register('agent-tasks.openFullScreen', async () => (await openFullScreen()).message)
 
     await mkdir(home, { recursive: true })
     if (await store.migrate().catch((error: unknown) => {
