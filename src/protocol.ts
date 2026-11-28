@@ -100,7 +100,7 @@ declare module 'orca' {
     'tasks.reminders': { input: { start?: boolean }; output: { start: boolean } }
     /** What the sidebar or the board was showing (open sections, filters, view), kept by the worker
      *  in `~/.orca-tasks/ui-state.json` because an isolated frame may not keep its own storage. */
-    'tasks.uiState': { input: { surface: 'sidebar' | 'board'; set?: Record<string, unknown> }; output: { state: Record<string, unknown> | null } }
+    'tasks.uiState': { input: { surface: 'sidebar' | 'board'; set?: Record<string, unknown> }; output: { state: Record<string, unknown> | null; fullScreenAt?: string | null } }
     'tasks.setDone': { input: { id: string; done: boolean }; output: { task: Task } }
     'tasks.delete': { input: { id: string }; output: { task: Task } }
     /** The person's Orca projects (from Orca's `project.list`), and every project with counts. */
@@ -163,7 +163,8 @@ declare module 'orca' {
     /** Posted to every open panel when the file changed, from the panel, an agent or the inbox,
      *  or when the day turned over, or when a bot's chat changed. */
     'tasks.changed': { revision: number; today: string }
-    /** Posted to every open panel when Open Full Screen turns the board's full-screen layout on. */
-    'tasks.fullScreen': Record<string, never>
+    /** Posted to every open panel when Open Full Screen asks the boards for full screen; `at` is
+     *  when (the same as `fullScreenAt` in `tasks.uiState`). */
+    'tasks.fullScreen': { at: string }
   }
 }

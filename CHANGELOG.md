@@ -48,9 +48,10 @@ data keeps schema 3; `start` and `start_time` are only on tasks that have a star
   turn it on and off, and the board remembers it with its view, order and filters. Rules in
   `src/board/layout.ts`.
 - **Open Full Screen** (⤢ in the panel's header, or the command **Agent Tasks: Open Full
-  Screen**): the board's full-screen layout on, then Orca's floating workspace opened maximised
-  (`commands.run` with `floatingWorkspace.maximize`) when Orca can (it is switched on and
-  closed), else the board as an editor tab of the focused workspace. Orca gives a plugin no way
+  Screen**): Orca's floating workspace opened maximised (`commands.run` with
+  `floatingWorkspace.maximize`) when Orca can (it is switched on and closed), else the board as an
+  editor tab of the focused workspace; then the boards switch to full screen, open ones at once and
+  one opened later when it starts, each taking a request once. Orca gives a plugin no way
   to open a file in the floating workspace or pick its tab (`editor.open` finds only the
   window's workspaces), so the board shows there once its tab is: the README says how to add it.
 - The board file's name, `untitled.agenttasks`, is Orca's: a new-file contribution has no name

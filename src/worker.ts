@@ -445,18 +445,24 @@ export function createWorker(options: WorkerOptions = {}) {
       }
     }
 
-    async function writeUiState(all: Record<string, Record<string, unknown>>): Promise<void> {
-      await writeFile(join(home, UI_STATE_FILE), `${JSON.stringify(all, null, 2)}\n`, 'utf8')
+    /** Changes ui-state.json one change at a time, so two never read and write over each other. */
+    let uiStateChain: Promise<unknown> = Promise.resolve()
+    function changeUiState(change: (all: Record<string, Record<string, unknown>>) => void): Promise<void> {
+      const next = uiStateChain.then(async () => {
+        const all = await readUiState()
+        change(all)
+        await writeFile(join(home, UI_STATE_FILE), `${JSON.stringify(all, null, 2)}\n`, 'utf8')
+      })
+      uiStateChain = next.catch(() => undefined)
+      return next
     }
 
     orca.panels.handle('tasks.uiState', async ({ surface, set }) => {
+      if (set) await changeUiState((all) => (all[surface] = set))
       const all = await readUiState()
-      if (set) {
-        all[surface] = set
-        await writeUiState(all)
-      }
       const state = all[surface]
-      return { state: state && typeof state === 'object' ? state : null }
+      const at = all.fullScreen?.at
+      return { state: state && typeof state === 'object' ? state : null, fullScreenAt: typeof at === 'string' ? at : null }
     })
 
     orca.panels.handle('tasks.setDone', async ({ id, done }) => {
@@ -820,29 +826,33 @@ export function createWorker(options: WorkerOptions = {}) {
 
     orca.panels.handle('tasks.openBoard', () => openBoard())
 
-    /** The board's full-screen layout on, kept with what the board shows (ui-state.json), so a
-     *  board opened afterwards starts in it; open boards switch at once. */
-    async function rememberFullScreen(): Promise<void> {
-      const all = await readUiState()
-      all.board = { ...(all.board ?? {}), full: true }
-      await writeUiState(all)
-      orca.panels.post('tasks.fullScreen', {})
+    /** Asks the boards for full screen: open ones switch at once, and a board that opens later
+     *  switches once, when it sees a request newer than the last it took (ui-state.json's
+     *  `fullScreen.at`); leaving full screen afterwards is not undone. */
+    async function requestFullScreen(): Promise<void> {
+      const at = now().toISOString()
+      await changeUiState((all) => (all.fullScreen = { at })).catch((error: unknown) => orca.log(`full screen: ${errorText(error)}`))
+      orca.panels.post('tasks.fullScreen', { at })
     }
 
     /** Open Full Screen: the floating workspace maximised when Orca can open it so (it is switched
      *  on in Orca's settings and not open yet), else the board as an editor tab. A plugin cannot
      *  choose a tab of the floating workspace: the board shows there when its tab is there. */
     async function openFullScreen(): Promise<{ where: 'floating' | 'tab' | null; message: string }> {
-      await rememberFullScreen()
       if (orca.host.has('commands.run')) {
         const ran = await orca.host.call('commands.run', { action: 'floatingWorkspace.maximize' }).then(
           () => true,
           () => false
         )
-        if (ran) return { where: 'floating', message: 'Opened the floating workspace, maximised. The board shows there once you add it: + in its tab bar, "Open Agent Tasks board".' }
+        if (ran) {
+          await requestFullScreen()
+          return { where: 'floating', message: 'Opened the floating workspace, maximised. The board shows there once you add it: + in its tab bar, "Open Agent Tasks board".' }
+        }
       }
       const tab = await openBoard()
-      return tab.opened ? { where: 'tab', message: 'Opened the Agent Tasks board, full screen.' } : { where: null, message: tab.reason ?? 'Could not open the board.' }
+      if (!tab.opened) return { where: null, message: tab.reason ?? 'Could not open the board.' }
+      await requestFullScreen()
+      return { where: 'tab', message: 'Opened the Agent Tasks board, full screen.' }
     }
 
     orca.panels.handle('tasks.openFullScreen', () => openFullScreen())

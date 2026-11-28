@@ -450,14 +450,17 @@ test('Open Full Screen: the floating workspace maximised when Orca can; else the
   assert.deepEqual(await t.worker.request('tasks.openFullScreen'), { where: 'tab', message: 'Opened the Agent Tasks board, full screen.' })
   assert.deepEqual(t.host.callsOf('editor.open').at(-1), { workspaceId: 'w-main', path: BOARD_FILE })
   assert.equal(await t.worker.command('agent-tasks.openFullScreen'), 'Opened the Agent Tasks board, full screen.')
-  // Either way the board starts in full screen, and open ones are told.
-  assert.equal((await t.worker.request('tasks.uiState', { surface: 'board' })).state?.full, true)
-  assert.ok(t.worker.posts.some((p) => p.event === 'tasks.fullScreen'))
-  // Neither: it says how to make the board.
+  // Either way the boards are asked for full screen: open ones at once, others when they start.
+  const asked = (await t.worker.request('tasks.uiState', { surface: 'board' })).fullScreenAt
+  assert.equal(asked, NOW.toISOString())
+  assert.deepEqual(t.worker.posts.filter((p) => p.event === 'tasks.fullScreen').at(-1)?.payload, { at: asked })
+  // Neither: it says how to make the board, and asks no board for full screen.
+  const posts = t.worker.posts.length
   await rm(join(folder, BOARD_FILE), { recursive: true, force: true })
   const none = await t.worker.request('tasks.openFullScreen')
   assert.equal(none.where, null)
   assert.match(none.message, /Open Agent Tasks board/)
+  assert.equal(t.worker.posts.slice(posts).filter((p) => p.event === 'tasks.fullScreen').length, 0)
   await t.stop()
   await rm(folder, { recursive: true, force: true })
 })
@@ -484,7 +487,7 @@ test('dragging reaches the file through tasks.move, and the sidebar and the boar
   const listed = (await t.worker.request('tasks.list')).tasks
   assert.deepEqual(listed.map((x) => [x.title, x.state, x.rank]), [['First', 'pending', 1], ['Second', 'pending', 2]])
 
-  assert.deepEqual(await t.worker.request('tasks.uiState', { surface: 'sidebar' }), { state: null })
+  assert.deepEqual(await t.worker.request('tasks.uiState', { surface: 'sidebar' }), { state: null, fullScreenAt: null })
   await t.worker.request('tasks.uiState', { surface: 'sidebar', set: { closed: { done: false }, filter: 'today' } })
   assert.deepEqual((await t.worker.request('tasks.uiState', { surface: 'sidebar' })).state, { closed: { done: false }, filter: 'today' })
   assert.equal((await t.worker.request('tasks.uiState', { surface: 'board' })).state, null, 'each surface has its own')

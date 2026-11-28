@@ -402,10 +402,13 @@ A layout of the board for a whole surface (`src/board/layout.ts`), turned on and
 `ui-state.json`). One compact toolbar; the details docked beside the list or the board from
 900 px wide (a third of the width, 340 to 480 px), stacked under them below that; board columns
 at least 220, 250 or 290 px wide that scroll sideways inside the board. The sidebar's ⤢ and the
-command **Agent Tasks: Open Full Screen** (`tasks.openFullScreen`) turn the layout on, tell open
-boards (`tasks.fullScreen`), then run Orca's `floatingWorkspace.maximize` (`commands.run`), which
-opens the floating workspace maximised while it is switched on and closed; otherwise they open the
-board's file in the focused workspace, as the Board button does.
+command **Agent Tasks: Open Full Screen** (`tasks.openFullScreen`) run Orca's
+`floatingWorkspace.maximize` (`commands.run`), which opens the floating workspace maximised while
+it is switched on and closed; otherwise they open the board's file in the focused workspace, as
+the Board button does. When either opened, they ask the boards for full screen: the worker keeps
+when (`fullScreen.at` in `ui-state.json`) and tells open boards (`tasks.fullScreen`); each board
+takes a request once (it keeps the last one it took as `fullSeen`), so a board that opens later
+starts in full screen and one the person left stays left.
 
 What Orca lets a plugin do here: open the floating workspace maximised, but not open a file in it
 or choose its tab (`editor.open` finds only the window's workspaces, and the floating one is not

@@ -75,7 +75,7 @@ const handlers: Record<string, (input: never) => unknown> = {
   'tasks.paths': () => ({ home: '/h', data: '/h/tasks.json', inbox: '/h/inbox.md', cli: '/h/bin/orca-tasks' }),
   'tasks.uiState': (input: { surface: string; set?: Record<string, unknown> }) => {
     if (input.set) uiState[input.surface] = input.set
-    return { state: uiState[input.surface] ?? null }
+    return { state: uiState[input.surface] ?? null, fullScreenAt: (uiState.fullScreen?.at as string | undefined) ?? null }
   },
   'tasks.update': (input: { id: string; patch: TaskPatch }) => {
     const at = find(input.id)
@@ -170,10 +170,11 @@ const handlers: Record<string, (input: never) => unknown> = {
   // As the worker answers: `window.__fullScreen` is where Orca let it open ('floating' or 'tab'),
   // or 'none'; open boards switch to full screen either way.
   'tasks.openFullScreen': () => {
-    uiState.board = { ...(uiState.board ?? {}), full: true }
-    setTimeout(() => (listeners.get('tasks.fullScreen') ?? []).forEach((fn) => fn({})), 0)
     const where = (w.__fullScreen as string | undefined) ?? 'floating'
     if (where === 'none') return { where: null, message: 'No workspace is open.' }
+    const at = new Date(Date.now() + calls.length).toISOString()
+    uiState.fullScreen = { at }
+    setTimeout(() => (listeners.get('tasks.fullScreen') ?? []).forEach((fn) => fn({ at })), 0)
     return { where, message: where === 'floating' ? 'Opened the floating workspace, maximised.' : 'Opened the Agent Tasks board, full screen.' }
   },
   'tasks.navLog': () => ({ logged: true })

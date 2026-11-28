@@ -121,7 +121,7 @@ the same order (open, then on hold, then closed); `list` without `--sort` keeps 
 ## Full screen
 
 **Open it** with ⤢ in the panel's header, or **Agent Tasks: Open Full Screen** in the command
-palette. Both turn the board's full-screen layout on, then:
+palette:
 
 - **Floating workspace switched on in Orca and closed:** Orca opens it maximised. Orca lets a
   plugin open the floating workspace but not choose its tab, so the board shows there once its tab
@@ -130,6 +130,9 @@ palette. Both turn the board's full-screen layout on, then:
   to it rather than making another board file.
 - **Otherwise** (the floating workspace off, or open already): the board opens as an editor tab
   of the focused workspace, as the **Board** button does.
+
+Then the boards switch to the full-screen layout: open ones at once, one that opens later when it
+starts. Each board takes each such request once, so one you have left stays left.
 
 **Leave it** with ⤡ in the board's toolbar (back to the usual layout); the floating workspace
 closes or shrinks with its own buttons, or Cmd+Option+A. ⤢ in the board's toolbar turns the

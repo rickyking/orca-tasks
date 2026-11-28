@@ -101,6 +101,9 @@ interface Saved {
   sort: Record<ViewMode, SortMode>
   /** The board's full-screen layout (layout.ts); never in the sidebar. */
   full: boolean
+  /** The latest Open Full Screen request this board took (the worker's `fullScreenAt`), so it
+   *  takes each one once. */
+  fullSeen: string
 }
 
 const SURFACE = SIDEBAR ? 'sidebar' : 'board'
@@ -151,6 +154,7 @@ const state = {
   byProject: saved.byProject,
   sort: saved.sort,
   full: saved.full,
+  fullSeen: saved.fullSeen,
   /** Start reminders on or off (the worker's setting), shown in Statuses; null until read. */
   startReminders: null as boolean | null,
   /** Where the CLI and the data are, for the sidebar's "For agents". */
@@ -174,7 +178,8 @@ function savedFrom(value: unknown): Saved {
     closed: raw.closed && typeof raw.closed === 'object' ? { ...raw.closed } : {},
     byProject: raw.byProject === true,
     sort: { list: panelSort(raw.sort?.list), board: panelSort(raw.sort?.board) },
-    full: raw.full === true && !SIDEBAR
+    full: raw.full === true && !SIDEBAR,
+    fullSeen: typeof raw.fullSeen === 'string' ? raw.fullSeen : ''
   }
 }
 
@@ -193,19 +198,19 @@ function sortMode(): SortMode {
 }
 
 function snapshot(): Saved {
-  return { view: state.view, filter: state.filter, project: state.project, closed: state.closed, byProject: state.byProject, sort: state.sort, full: state.full }
+  return { view: state.view, filter: state.filter, project: state.project, closed: state.closed, byProject: state.byProject, sort: state.sort, full: state.full, fullSeen: state.fullSeen }
 }
 
 /** Remembers what is shown: in the frame's storage when it has one, and with the worker (an
  *  isolated frame may lose its storage). */
-function persist(toWorker = true): void {
+function persist(): void {
   const value = snapshot()
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(value))
   } catch {
     // No storage in this frame; the worker keeps it.
   }
-  if (toWorker) void request('tasks.uiState', { surface: SURFACE, set: value as unknown as Record<string, unknown> }).catch(() => undefined)
+  void request('tasks.uiState', { surface: SURFACE, set: value as unknown as Record<string, unknown> }).catch(() => undefined)
 }
 
 /** What the worker remembers, when the frame's own storage had nothing. */
@@ -217,18 +222,16 @@ async function restore(): Promise<void> {
     // No storage: ask the worker.
   }
   try {
-    const { state: kept } = await request('tasks.uiState', { surface: SURFACE })
-    if (!kept) return
-    const from = savedFrom(kept)
-    // The frame's own storage wins, except for full screen, which Open Full Screen sets there.
-    if (local) {
-      if (from.full) setFull(true, false)
-      return
+    const { state: kept, fullScreenAt } = await request('tasks.uiState', { surface: SURFACE })
+    // The frame's own storage wins; without it, what the worker kept.
+    if (kept && !local) {
+      Object.assign(state, savedFrom(kept))
+      // What the worker kept is where the history starts, not a step back from the defaults.
+      viewHistory.reset(shownView())
     }
-    Object.assign(state, from)
-    // What the worker kept is where the history starts, not a step back from the defaults.
-    viewHistory.reset(shownView())
+    applyLayout()
     render()
+    takeFullScreen(fullScreenAt)
   } catch {
     // An older worker: start from the defaults.
   }
@@ -773,14 +776,22 @@ function setFilter(filter: DueFilter): void {
   render()
 }
 
-/** The board's full-screen layout on or off, remembered as the view and the order are; the
- *  worker is told unless it is where the change came from. */
-function setFull(on: boolean, toWorker = true): void {
+/** The board's full-screen layout on or off, remembered as the view and the order are. */
+function setFull(on: boolean): void {
   if (SIDEBAR || state.full === on) return
   state.full = on
-  persist(toWorker)
+  persist()
   applyLayout()
   render()
+}
+
+/** An Open Full Screen request (when it was made): taken once, so leaving full screen afterwards
+ *  stays left. */
+function takeFullScreen(at: string | null | undefined): void {
+  if (SIDEBAR || !at || at <= state.fullSeen) return
+  state.fullSeen = at
+  if (state.full) persist()
+  else setFull(true)
 }
 
 /** Full screen's rules (layout.ts) for the board's width, as attributes and CSS variables on the
@@ -803,11 +814,12 @@ function applyLayout(width = document.documentElement.clientWidth): void {
 
 /** Opening the board (the Board button) or full screen (⤢ in the sidebar): what the worker says
  *  it did, in the bar at the top, unless it simply opened the board. */
-async function showOpened(work: () => Promise<{ message?: string; reason?: string; opened?: boolean }>): Promise<void> {
+async function showOpened(work: () => Promise<{ message?: string; reason?: string; opened?: boolean; where?: string | null }>): Promise<void> {
   try {
     const answer = await work()
-    const text = answer.message ?? (answer.opened ? null : (answer.reason ?? 'Could not open the board.'))
-    state.notice = text ? { text, error: false } : null
+    const failed = answer.opened === false || answer.where === null
+    const text = answer.message ?? (failed ? (answer.reason ?? 'Could not open the board.') : null)
+    state.notice = text ? { text, error: failed } : null
   } catch (error) {
     state.notice = { text: message(error), error: true }
   }
@@ -2850,8 +2862,7 @@ document.addEventListener('keydown', (e) => {
 // ---- Start ----
 
 orca.plugin.on('tasks.changed', () => void load())
-// Open Full Screen: the worker has remembered it already.
-orca.plugin.on('tasks.fullScreen', () => setFull(true, false))
+orca.plugin.on('tasks.fullScreen', ({ at }) => takeFullScreen(at))
 new ResizeObserver((entries) => applyLayout(entries[0]?.contentRect.width)).observe(document.documentElement)
 applyLayout()
 void restore()

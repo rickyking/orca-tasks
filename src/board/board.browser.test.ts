@@ -1187,11 +1187,18 @@ test('full screen: stacked details at 700 px, docked at 1400, no sideways page s
     await browser.eval(`document.querySelector('[data-full]').click()`)
     await sleep(200)
     assert.match(await browser.eval<string>(`document.querySelector('.notice').textContent`), /No workspace is open/)
+    assert.equal(await browser.eval(`document.querySelector('.notice').classList.contains('error')`), true, 'opening nothing reads as a failure')
     await browser.load(`${base}/board`, 1000, 800)
     assert.equal(await browser.eval(`document.documentElement.classList.contains('full')`), false)
     await browser.eval(`window.orca.plugin.request('tasks.openFullScreen')`)
     await sleep(200)
     assert.equal(await browser.eval(`document.documentElement.classList.contains('full')`), true)
+    // Left by hand, it stays left: each request is taken once.
+    await browser.eval(`document.querySelector('[data-full]').click()`)
+    await sleep(100)
+    const seen = await browser.eval<string>(`JSON.parse(localStorage.getItem('agent-tasks-board')).fullSeen`)
+    assert.ok(seen)
+    assert.equal(await browser.eval(`document.documentElement.classList.contains('full')`), false)
   } finally {
     await browser.close()
     server.close()
