@@ -6,7 +6,7 @@
 // - takes in lines appended to ~/.orca-tasks/inbox.md (and, when the setting is on, Simple
 //   Todo's ~/.simple-todo/inbox.md);
 // - keeps the status bar count (open · high · overdue);
-// - sends due reminders as Orca notifications;
+// - sends due and start reminders as Orca notifications;
 // - sends a task to an Orca bot when the person presses Send, and keeps up with that bot's chat;
 // - sends a task to its project (a new Orca workspace with a coding agent) when the person presses
 //   Send to project, and keeps up with that workspace's agent status;
@@ -19,7 +19,8 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseLine } from './core/line.ts'
-import { addDays, localDay, localTime, remindInstant } from './core/dates.ts'
+import { addDays, localDay, localTime } from './core/dates.ts'
+import { dueNotice, readReminderState, reminderRound, startNotice, type ReminderState } from './core/reminders.ts'
 import { defaultHome, TaskStore } from './core/store.ts'
 import { activeHandoff, filterTasks, isClosed, isOverdue, lastChat, lastWorkspace, viewCounts } from './core/tasks.ts'
 import { PROJECT_AGENTS, SEND_TYPES, type Handoff, type NewTask, type ProjectSend, type Task } from './core/types.ts'
@@ -33,7 +34,7 @@ import { writeProjectsCache } from './core/orca-projects.ts'
 import { checkNavLog, NAV_LOG_PER_MINUTE, NAV_LOG_SETTING, navLine, navStartLine } from './core/nav-log.ts'
 import type { BotOffer, ProjectOffer, ProjectPrefs, SendPrefs, TaskPaths } from './protocol.ts'
 
-export const VERSION = '0.6.6'
+export const VERSION = '0.7.0'
 const TICK_MS = 2_000
 const STATUS_ITEM = 'today'
 const SIMPLE_TODO_SETTING = 'takeSimpleTodoInbox'
@@ -45,14 +46,15 @@ const BOTS_MS = 60_000
 const BOTS_PER_ROUND = 12
 const REMINDERS_SETTING = 'dueReminders'
 const REMINDER_TIME_SETTING = 'reminderTime'
+/** Start reminders, on unless set to false. Not in the manifest's settings (a setting there makes
+ *  Orca ask to approve the update again): the panel switches it, in Statuses. */
+export const START_REMINDERS_SETTING = 'startReminders'
 /** Where the worker keeps which reminders it sent, so a restart does not send them again. */
 const REMINDERS_FILE = 'reminders.json'
 /** Where the worker keeps the send form's last choices, per project. */
 const SEND_PREFS_FILE = 'send-prefs.json'
 /** Where the worker keeps what the sidebar and the board were showing. */
 const UI_STATE_FILE = 'ui-state.json'
-/** A reminder more than this late (the computer slept, Orca was closed) is dropped, not sent. */
-const REMINDER_LATE_MS = 12 * 3_600_000
 /** How long Send waits for `orca-tasks send` in its terminal, and how often it looks. */
 const SEND_TIMEOUT_MS = 60_000
 const SEND_POLL_MS = 400
@@ -61,7 +63,7 @@ export const BOARD_FILE = 'Agent Tasks.agenttasks'
 
 /** The CLI's own files, copied beside the data so the installed command keeps working when the
  *  plugin's folder moves on an update. Paths are relative to this file's folder. */
-const CLI_FILES = ['cli-bin.ts', 'cli.ts', 'core/bots.ts', 'core/checklist.ts', 'core/dates.ts', 'core/line.ts', 'core/merge.ts', 'core/orca-projects.ts', 'core/project-send.ts', 'core/projects.ts', 'core/statuses.ts', 'core/store.ts', 'core/suggest.ts', 'core/tasks.ts', 'core/types.ts', 'core/workspace-cli.ts']
+const CLI_FILES = ['cli-bin.ts', 'cli.ts', 'core/bots.ts', 'core/checklist.ts', 'core/dates.ts', 'core/line.ts', 'core/merge.ts', 'core/orca-projects.ts', 'core/order.ts', 'core/project-send.ts', 'core/projects.ts', 'core/sections.ts', 'core/statuses.ts', 'core/store.ts', 'core/suggest.ts', 'core/tasks.ts', 'core/types.ts', 'core/workspace-cli.ts']
 
 /** The capabilities sending a task to its project needs, as the manifest names them. */
 export const PROJECT_SEND_CAPABILITIES = ['workspace:create', 'agent:launch'] as const
@@ -129,22 +131,6 @@ export function statusText(counts: { open: number; high: number; overdue: number
   if (counts.high) parts.push(`${counts.high} high`)
   if (counts.overdue) parts.push(`${counts.overdue} overdue`)
   return parts.join(' · ')
-}
-
-interface ReminderState {
-  /** Task id -> the due (`day` or `day@HH:MM`) it was reminded for, so a new due reminds again. */
-  sent: Record<string, string>
-}
-
-function reminderKey(task: Task): string {
-  return `${task.due}${task.due_time ? `@${task.due_time}` : ''}`
-}
-
-/** The due line of a reminder: "Today 15:30", "Overdue since 2026-11-20". */
-function dueWords(task: Task, today: string): string {
-  if (!task.due) return ''
-  const day = task.due === today ? 'Today' : task.due < today ? `Since ${task.due}` : task.due
-  return `${day}${task.due_time ? ` ${task.due_time}` : ''}`
 }
 
 function errorText(error: unknown): string {
@@ -314,50 +300,26 @@ export function createWorker(options: WorkerOptions = {}) {
       return orca.host.call('workspace.list', { includeStatus: true })
     }
 
-    /** Sends a notification for each open task that came due since the last look. */
+    /** Sends a notification for the open tasks that came due, and those whose start day came,
+     *  since the last look (core/reminders.ts). */
     async function remind(): Promise<void> {
-      const enabled = await orca.settings.get(REMINDERS_SETTING).catch(() => true)
-      if (enabled === false || !orca.host.has('notifications.show')) return
+      const dueOn = (await orca.settings.get(REMINDERS_SETTING).catch(() => true)) !== false
+      const startOn = (await orca.settings.get(START_REMINDERS_SETTING).catch(() => true)) !== false
+      if ((!dueOn && !startOn) || !orca.host.has('notifications.show')) return
       const morningSetting = await orca.settings.get(REMINDER_TIME_SETTING).catch(() => '09:00')
       const morning = typeof morningSetting === 'string' ? morningSetting : '09:00'
       const path = join(home, REMINDERS_FILE)
-      let state: ReminderState | null = null
+      let before: ReminderState | null = null
       try {
-        const raw = JSON.parse(await readFile(path, 'utf8')) as ReminderState
-        if (raw && typeof raw.sent === 'object' && raw.sent !== null) state = raw
+        before = readReminderState(JSON.parse(await readFile(path, 'utf8')))
       } catch {
-        state = null
+        before = null
       }
-      // The first look sends nothing: what is already due was due before reminders existed.
-      const firstLook = state === null
-      const sent: Record<string, string> = { ...(state?.sent ?? {}) }
-      const file = await store.read()
       const at = now()
-      const today = localDay(at)
-      const due: Task[] = []
-      const ids = new Set<string>()
-      for (const task of file.tasks) {
-        ids.add(task.id)
-        if (isClosed(task) || task.held_at || !task.due) continue
-        const key = reminderKey(task)
-        if (sent[task.id] === key) continue
-        const when = remindInstant(task.due, task.due_time, morning).getTime()
-        if (when > at.getTime()) continue
-        sent[task.id] = key
-        if (!firstLook && at.getTime() - when <= REMINDER_LATE_MS) due.push(task)
-      }
-      for (const id of Object.keys(sent)) if (!ids.has(id)) delete sent[id]
-      if (firstLook || due.length > 0 || JSON.stringify(sent) !== JSON.stringify(state?.sent ?? {})) {
-        await writeFile(path, `${JSON.stringify({ sent }, null, 2)}\n`, 'utf8')
-      }
-      if (due.length === 1) {
-        const task = due[0]
-        const where = task.project ? ` · ${task.project}` : ''
-        await orca.host.call('notifications.show', { title: `Due: ${task.title}`, body: `${dueWords(task, today)}${where}` }).catch(() => undefined)
-      } else if (due.length > 1) {
-        const lines = due.slice(0, 4).map((t) => `${t.due_time ? `${t.due_time} ` : ''}${t.title}`)
-        if (due.length > 4) lines.push(`and ${due.length - 4} more`)
-        await orca.host.call('notifications.show', { title: `${due.length} tasks are due`, body: lines.join('\n') }).catch(() => undefined)
+      const round = reminderRound((await store.read()).tasks, before, at, { morning, due: dueOn, start: startOn })
+      if (round.changed) await writeFile(path, `${JSON.stringify(round.state, null, 2)}\n`, 'utf8')
+      for (const notice of [dueNotice(round.due, at), startNotice(round.start, at)]) {
+        if (notice) await orca.host.call('notifications.show', notice).catch(() => undefined)
       }
     }
 
@@ -375,7 +337,7 @@ export function createWorker(options: WorkerOptions = {}) {
       const todayCount = counts.dueToday + counts.overdue
       const tooltip = [
         `Agent Tasks: ${counts.open} open, ${counts.high} high priority, ${counts.overdue} overdue`,
-        `${todayCount} due today or overdue${counts.hold ? `, ${counts.hold} on hold` : ''}${counts.withBot ? `, ${counts.withBot} with a bot` : ''}`
+        `${todayCount} due today or overdue${counts.startToday ? `, ${counts.startToday} to start today` : ''}${counts.hold ? `, ${counts.hold} on hold` : ''}${counts.withBot ? `, ${counts.withBot} with a bot` : ''}`
       ].join('\n')
       await orca.host
         .call('statusBar.update', {
@@ -439,7 +401,8 @@ export function createWorker(options: WorkerOptions = {}) {
       if (input.project === undefined && project) input.project = project
       if (hold) input.waiting_on = ''
       if (state) input.state = state
-      if (input.due === undefined) {
+      // A line with a start day gets no due day from the view: the start places it.
+      if (input.due === undefined && !input.start) {
         if (view === 'today') input.due = today
         else if (view === 'upcoming') input.due = addDays(today, 1)
       }
@@ -459,6 +422,20 @@ export function createWorker(options: WorkerOptions = {}) {
       const task = await store.move(id, state, order)
       await refresh()
       return { task }
+    })
+
+    orca.panels.handle('tasks.reminders', async (input) => {
+      const start = input.start
+      if (typeof start === 'boolean') await orca.settings.set(START_REMINDERS_SETTING, start)
+      const value = async (key: string, fallback: boolean | string) => {
+        const got = await orca.settings.get(key).catch(() => fallback)
+        return got === undefined || got === null ? fallback : got
+      }
+      return {
+        start: (await value(START_REMINDERS_SETTING, true)) !== false,
+        due: (await value(REMINDERS_SETTING, true)) !== false,
+        time: String(await value(REMINDER_TIME_SETTING, '09:00'))
+      }
     })
 
     orca.panels.handle('tasks.uiState', async ({ surface, set }) => {

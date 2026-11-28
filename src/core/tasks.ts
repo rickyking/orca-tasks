@@ -1,7 +1,7 @@
 // Pure operations on tasks: making, changing, filtering and ordering them. No I/O, so the store,
 // the CLI, the worker and the panel all share them.
 
-import { isDay, isTime, localDay } from './dates.ts'
+import { dueInstant, isDay, isTime, localDay, startInstant } from './dates.ts'
 import { canonicalProject, type OrcaProject } from './projects.ts'
 import { DEFAULT_STATUSES, firstOfKind, isClosedKind, resolveStatus } from './statuses.ts'
 import { PRIORITIES, PROJECT_AGENTS, SCHEMA, SEND_TYPES, type Handoff, type ProjectAgent, type ProjectSend, type NewTask, type TaskStatus, type Priority, type SendType, type StatusDef, type Task, type TaskFile, type TaskFilter, type TaskPatch, type View } from './types.ts'
@@ -37,16 +37,45 @@ function cleanTitle(value: unknown): string {
   return title
 }
 
-function cleanDue(value: unknown): string | null {
+function cleanDue(value: unknown, field = 'due'): string | null {
   if (value === null || value === undefined || value === '') return null
-  if (typeof value !== 'string' || !isDay(value)) throw new TaskInputError(`due must be YYYY-MM-DD or null, not ${JSON.stringify(value)}`)
+  if (typeof value !== 'string' || !isDay(value)) throw new TaskInputError(`${field} must be YYYY-MM-DD or null, not ${JSON.stringify(value)}`)
   return value
 }
 
-function cleanTime(value: unknown): string | null {
+function cleanTime(value: unknown, field = 'due_time'): string | null {
   if (value === null || value === undefined || value === '') return null
-  if (typeof value !== 'string' || !isTime(value)) throw new TaskInputError(`due_time must be HH:MM or null, not ${JSON.stringify(value)}`)
+  if (typeof value !== 'string' || !isTime(value)) throw new TaskInputError(`${field} must be HH:MM or null, not ${JSON.stringify(value)}`)
   return value
+}
+
+/** A task's start day and time, null when it has none (also on tasks read without the fields). */
+export function startOf(task: Pick<Task, 'start' | 'start_time'>): { day: string; time: string | null } | null {
+  return task.start ? { day: task.start, time: task.start_time ?? null } : null
+}
+
+/** Why a start does not fit the due, or null when it does: it may not begin after the task is due
+ *  (the start day after the due day, or the same day at a later time). */
+export function startProblem(task: Pick<Task, 'start' | 'start_time' | 'due' | 'due_time'>): string | null {
+  const start = startOf(task)
+  if (!start || !task.due) return null
+  if (startInstant(start.day, start.time).getTime() <= dueInstant(task.due, task.due_time).getTime()) return null
+  const when = (day: string, time: string | null | undefined) => `${day}${time ? ` ${time}` : ''}`
+  return start.day > task.due
+    ? `the start day (${start.day}) is after the due day (${task.due}): move one of them, or clear the start`
+    : `the start (${when(start.day, start.time)}) is after the due time (${when(task.due, task.due_time)}): move one of them, or clear the start`
+}
+
+/** Sets or clears a task's start fields in place: both are on the task only while it has a start. */
+function setStart(task: Task, day: string | null, time: string | null): void {
+  if (day === null) {
+    if (time !== null) throw new TaskInputError('start_time needs a start day')
+    task.start = null
+    task.start_time = null
+    return
+  }
+  task.start = day
+  task.start_time = time
 }
 
 function cleanPriority(value: unknown): Priority {
@@ -129,7 +158,7 @@ export function makeTask(input: NewTask, id: string, now: Date, statuses: readon
   const doneAt = cleanInstant(input.done_at, 'done_at')
   const hold = input.waiting_on !== undefined && input.waiting_on !== null
   const def = input.state ? resolveStatus(statuses, input.state) : firstOfKind(statuses, doneAt ? 'done' : hold ? 'hold' : 'open')
-  return {
+  const task: Task = {
     id,
     title: cleanTitle(input.title),
     notes: input.notes === undefined ? '' : cleanText(input.notes, 'notes', 100_000),
@@ -144,6 +173,10 @@ export function makeTask(input: NewTask, id: string, now: Date, statuses: readon
     due_time: input.due === undefined || input.due === null || input.due === '' ? null : cleanTime(input.due_time),
     handoffs: []
   }
+  setStart(task, cleanDue(input.start, 'start'), cleanTime(input.start_time, 'start_time'))
+  const problem = startProblem(task)
+  if (problem) throw new TaskInputError(problem)
+  return task
 }
 
 /**
@@ -175,6 +208,18 @@ export function patchTask(task: Task, patch: TaskPatch, now: Date, orca: readonl
   if (next.due === null) {
     if ('due_time' in patch && next.due_time !== null) throw new TaskInputError('due_time needs a due day')
     next.due_time = null
+  }
+  if ('start' in patch || 'start_time' in patch) {
+    const day = 'start' in patch ? cleanDue(patch.start, 'start') : (next.start ?? null)
+    // A start day without a time keeps the time it had, as a due day does; no day, no time.
+    const time = 'start_time' in patch ? cleanTime(patch.start_time, 'start_time') : day === null ? null : (next.start_time ?? null)
+    setStart(next, day, time)
+  }
+  // Only a change to the start or the due is checked: other edits work on any task, also one that
+  // 0.6 or a script left with its start after its due.
+  if ('start' in patch || 'start_time' in patch || 'due' in patch || 'due_time' in patch) {
+    const problem = startProblem(next)
+    if (problem) throw new TaskInputError(problem)
   }
   if ('priority' in patch) next.priority = cleanPriority(patch.priority)
   if ('project' in patch) next.project = canonicalProject(cleanOptional(patch.project, 'project'), orca) ?? null
@@ -247,8 +292,23 @@ export function normalizeTask(raw: unknown, statuses: readonly StatusDef[] = DEF
     ...readState(t, statuses, typeof t.updated_at === 'string' ? t.updated_at : at),
     due_time: typeof t.due === 'string' && isDay(t.due) && typeof t.due_time === 'string' && isTime(t.due_time) ? t.due_time : null,
     handoffs: Array.isArray(t.handoffs) ? t.handoffs.map(normalizeHandoff).filter((h): h is Handoff => h !== null) : [],
-    ...optionalFields(t)
+    ...optionalFields(t),
+    ...readStart(t)
   }
+}
+
+/** The start fields of a task read from disk: null (also when missing) unless a real day. */
+function readStart(t: Record<string, unknown>): Pick<Task, 'start' | 'start_time'> {
+  const start = typeof t.start === 'string' && isDay(t.start) ? t.start : null
+  return { start, start_time: start !== null && typeof t.start_time === 'string' && isTime(t.start_time) ? t.start_time : null }
+}
+
+/** A task as the file keeps it: the start fields only on tasks that have a start, so a file
+ *  without starts is written as before. */
+export function storedTask(task: Task): Task {
+  if (task.start || (!('start' in task) && !('start_time' in task))) return task
+  const { start: _start, start_time: _startTime, ...rest } = task
+  return rest as Task
 }
 
 /** The 0.5.0 fields a task has only where they apply (sent to a project, merged), repaired; a
@@ -372,15 +432,22 @@ export function doneDay(task: Task): string | null {
   return at ? localDay(new Date(at)) : null
 }
 
-/** Whether a task belongs in one of the panel's views on `today`. */
+/** Whether a task's start day is after `today`: it is not to be worked on yet. */
+export function startsLater(task: Pick<Task, 'start'>, today: string): boolean {
+  return typeof task.start === 'string' && task.start > today
+}
+
+/** Whether a task belongs in one of the panel's views on `today`. Each open task is in one of
+ *  today, upcoming and inbox: due on or before today; due later, or with no due day and a start
+ *  day after today; no due day and nothing to wait for. */
 export function inView(task: Task, view: View, today: string): boolean {
   switch (view) {
     case 'today':
       return isOpen(task) ? task.due !== null && task.due <= today : doneDay(task) === today
     case 'upcoming':
-      return isOpen(task) && task.due !== null && task.due > today
+      return isOpen(task) && (task.due !== null ? task.due > today : startsLater(task, today))
     case 'inbox':
-      return isOpen(task) && task.due === null
+      return isOpen(task) && task.due === null && !startsLater(task, today)
     case 'done':
       return !isOpen(task)
   }
@@ -395,6 +462,9 @@ export function matches(task: Task, filter: TaskFilter, today: string, time?: st
   if (filter.noDue === false && task.due === null) return false
   if (filter.dueFrom && (task.due === null || task.due < filter.dueFrom)) return false
   if (filter.dueTo && (task.due === null || task.due > filter.dueTo)) return false
+  if (filter.startFrom && (!task.start || task.start < filter.startFrom)) return false
+  if (filter.startTo && (!task.start || task.start > filter.startTo)) return false
+  if (filter.started !== undefined && startsLater(task, today) === filter.started) return false
   if (filter.project !== undefined && (task.project ?? '').toLowerCase() !== filter.project.toLowerCase()) return false
   if (filter.tags && !filter.tags.every((tag) => task.tags.includes(tag.replace(/^#/, '')))) return false
   if (filter.source !== undefined && !sourcesOf(task).includes(filter.source)) return false
@@ -441,13 +511,13 @@ export function filterTasks(tasks: readonly Task[], filter: TaskFilter, today: s
 
 /** How many tasks each view holds (on-hold ones included); open ones overdue or due today (on-hold
  *  ones never count there); how many are on hold; and open ones in all, of high or urgent
- *  priority, and with a bot. With `time`, a task due today at an earlier time is overdue. */
+ *  priority, with a bot, and starting today. With `time`, a task due today at an earlier time is overdue. */
 export function viewCounts(
   tasks: readonly Task[],
   today: string,
   time?: string
-): Record<View, number> & { overdue: number; dueToday: number; hold: number; open: number; high: number; withBot: number } {
-  const counts = { today: 0, upcoming: 0, inbox: 0, done: 0, overdue: 0, dueToday: 0, hold: 0, open: 0, high: 0, withBot: 0 }
+): Record<View, number> & { overdue: number; dueToday: number; hold: number; open: number; high: number; withBot: number; startToday: number } {
+  const counts = { today: 0, upcoming: 0, inbox: 0, done: 0, overdue: 0, dueToday: 0, hold: 0, open: 0, high: 0, withBot: 0, startToday: 0 }
   for (const task of tasks) {
     if (inView(task, 'today', today)) counts.today += 1
     if (inView(task, 'upcoming', today)) counts.upcoming += 1
@@ -458,6 +528,7 @@ export function viewCounts(
       counts.open += 1
       if (task.priority === 'urgent' || task.priority === 'high') counts.high += 1
       if (activeHandoff(task)) counts.withBot += 1
+      if (task.start === today) counts.startToday += 1
       if (isOverdue(task, today, time)) counts.overdue += 1
       else if (task.due === today) counts.dueToday += 1
     }

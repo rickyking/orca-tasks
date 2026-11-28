@@ -345,6 +345,53 @@ test('reminders can be turned off', async () => {
   await t.stop()
 })
 
+test('start reminders: "Ready to start" on the start day, once, kept over a restart; their own switch', async () => {
+  let clock = new Date(2026, 11, 7, 8, 0)
+  const home = await mkdtemp(join(tmpdir(), 'orca-tasks-worker-'))
+  const t = await start({ home, now: () => clock })
+  await t.worker.request('tasks.add', { text: 'Plan the offsite start:today due:fri @ops' })
+  await t.worker.request('tasks.add', { text: 'Order a laptop start:tomorrow@13:30' })
+  await t.worker.request('tasks.add', { text: 'Waiting one start:today' , hold: true })
+  await t.handle.tick()
+  assert.equal(t.host.callsOf('notifications.show').length, 0, 'not before the reminder time')
+  clock = new Date(2026, 11, 7, 9, 0)
+  await t.handle.tick()
+  assert.deepEqual(t.host.callsOf('notifications.show'), [{ title: 'Ready to start: Plan the offsite', body: 'Today · due 2026-12-11 · ops' }], 'none for the task on hold')
+  await t.handle.tick()
+  assert.equal(t.host.callsOf('notifications.show').length, 1, 'never twice')
+  const kept = JSON.parse(await readFile(join(home, 'reminders.json'), 'utf8'))
+  assert.equal(Object.values(kept.started).includes('2026-12-07'), true)
+  await t.worker.deactivate()
+
+  // After a restart: nothing again for today; tomorrow's at its time.
+  const again = await start({ home, now: () => clock })
+  await again.handle.tick()
+  assert.equal(again.host.callsOf('notifications.show').length, 0)
+  clock = new Date(2026, 11, 8, 13, 30)
+  await again.handle.tick()
+  assert.deepEqual(again.host.callsOf('notifications.show'), [{ title: 'Ready to start: Order a laptop', body: 'Today 13:30' }])
+  // The switch: read, off, and nothing more is sent.
+  assert.deepEqual(await again.worker.request('tasks.reminders', {}), { start: true, due: true, time: '09:00' })
+  assert.deepEqual(await again.worker.request('tasks.reminders', { start: false }), { start: false, due: true, time: '09:00' })
+  await again.worker.request('tasks.add', { text: 'Later one start:today' })
+  clock = new Date(2026, 11, 8, 14, 0)
+  await again.handle.tick()
+  assert.equal(again.host.callsOf('notifications.show').length, 1)
+  await again.stop()
+})
+
+test('quick add with start: the view gives no due day when the line has a start', async () => {
+  const clock = new Date(2026, 11, 7, 10, 0)
+  const t = await start({ now: () => clock })
+  const { task } = await t.worker.request('tasks.add', { text: 'Plan the offsite start:fri', view: 'upcoming' })
+  assert.deepEqual([task.start, task.due], ['2026-12-11', null])
+  const plain = await t.worker.request('tasks.add', { text: 'Plain', view: 'upcoming' })
+  assert.equal(plain.task.due, '2026-12-08')
+  await assert.rejects(t.worker.request('tasks.add', { text: 'Backwards start:fri due:wed' }), /after the due day/)
+  await assert.rejects(t.worker.request('tasks.update', { id: task.id, patch: { due: '2026-12-08' } }), /after the due day/)
+  await t.stop()
+})
+
 test('a 0.2.0 file is brought to the current schema when the worker starts', async () => {
   const home = await mkdtemp(join(tmpdir(), 'orca-tasks-worker-'))
   await writeFile(join(home, 'tasks.json'), JSON.stringify({ format: 'orca-tasks', version: 1, revision: 3, updated_at: '2026-11-22T00:00:00.000Z', tasks: [{ id: 't-old00001', title: 'Old', notes: '', created_at: '2026-11-20T00:00:00.000Z', updated_at: '2026-11-20T00:00:00.000Z', due: null, priority: 'none', project: null, tags: [], source: null, done_at: null }] }), 'utf8')

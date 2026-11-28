@@ -12,8 +12,8 @@ and lets your agents work on it from both ends:
    adds it only once, however often the bot runs. See
    [Collect tasks from anywhere](#collect-tasks-from-anywhere).
 2. **One board.** The tasks land in one list: a panel in the right sidebar and a board in a center
-   tab, with statuses of your own, due dates, reminders and checklists. You add and edit tasks
-   there too.
+   tab, with statuses of your own, start and due dates, reminders and checklists, in your own
+   order or a smart one. You add and edit tasks there too.
 3. **Dispatch.** From the same view, hand a task to one of your Orca bots, or start it in its
    project: a workspace of its own with Claude Code or Codex, the task as its first prompt.
 4. **Status comes back.** The task shows the bot's state and latest reply, or what the project's
@@ -32,11 +32,19 @@ within a couple of seconds, and when you tick one off the bot sees that too.
 - **A sidebar panel and a board.** The panel has a section per status, a due filter and
   "Group by project". The board has a list and columns, a details pane, search and filters. In
   both you drag tasks between statuses or into order, and hover a task for quick actions.
-- **Tasks.** A task has a title, notes, a due day and an optional time, a priority, a project,
-  tags and a source (where it came from). `- [ ] step` lines in the notes become a checklist with
-  progress. Quick add reads `Call Alice !high @ops #chat @fri@15:30`.
-- **Reminders.** You get an Orca notification when an open task comes due. The status bar shows
-  `12 open · 3 high · 2 overdue`.
+- **Tasks.** A task has a title, notes, a planned start day and a due day (each with an optional
+  time), a priority, a project, tags and a source (where it came from). `- [ ] step` lines in the
+  notes become a checklist with progress. Quick add reads
+  `Call Alice !high @ops #chat @fri@15:30 start:wed`.
+- **Start days.** A task that starts later shows "starts Wed" on its row and card until that day,
+  sits under Upcoming rather than the Inbox when it has no due day, and comes after the work you
+  can do on the run date in the smart order (below). A start day may not come after the due day:
+  the CLI, the panel and the board refuse it and say why.
+- **Manual or smart order.** Within each status you drag tasks into your own order, or switch the
+  view to the smart order (see [Smart order](#smart-order)). The sidebar's list, the board's list
+  and the board's columns each keep their own choice, and your manual order stays as you left it.
+- **Reminders.** You get an Orca notification when an open task comes due, and "Ready to start"
+  when its start day comes. The status bar shows `12 open · 3 high · 2 overdue`.
 - **Send to a bot.** Hand a task to the bot of its Orca project, the main bot "Orca", or any other.
   It can go as a handoff (the bot owns the job), a question or a status message. The task keeps
   the bot's state and latest reply.
@@ -56,6 +64,55 @@ within a couple of seconds, and when you tick one off the bot sees that too.
 ![The send menu of ▷ on a task: its project's bot, Orca and the other bots, then its project and the other projects](docs/screenshots/send-menu-light.png)
 
 Everything is described in detail in the [reference](docs/reference.md).
+
+## Smart order
+
+The smart order puts first what needs you first, on the run date (the day you look):
+
+1. **Overdue**, the longest overdue first.
+2. **Due on the run date**, by time (a day without a time last), then priority.
+3. **What you can work on** (no start day, or one on or before the run date): by priority (urgent,
+   high, medium, low, none), then due day (none last), then start day (none last), then your
+   manual order.
+4. **What starts later**, by start day, then priority.
+
+On-hold tasks stay in their own status, the one waiting longest first; closed ones, newest first.
+For example, on Monday 7 December:
+
+| | Task | Why there |
+| --- | --- | --- |
+| 1 | Send the invoice (low, due Thu 3 Dec) | overdue the longest |
+| 2 | Renew the domain (urgent, due Sat 5 Dec) | overdue |
+| 3 | Call the dentist (due Mon 7 Dec, 16:00) | due on the run date |
+| 4 | Fix the login bug (urgent) | can be worked on, urgent |
+| 5 | Write the blog post (high, due Fri 11 Dec) | high, with a due day |
+| 6 | Update the docs (high, started Tue 1 Dec) | high, no due day |
+| 7 | Tidy the backlog | no priority |
+| 8 | Plan the offsite (urgent, starts Wed 9 Dec) | starts later, the earliest first |
+| 9 | Order a laptop (high, starts Mon 14 Dec) | starts later |
+
+In the panel and the board, **Smart** in the order menu (beside the Show filter) sorts each status
+this way; **Manual** goes back to the order you dragged, which smart order never changes. In smart
+order a drag only moves a task to another status. For agents, `orca-tasks list --sort smart` gives
+the same order (open, then on hold, then closed); `list` without `--sort` keeps its due-day order.
+
+![The list in smart order: overdue and due today first, then by priority, then the tasks that start later with their "starts" chips](docs/screenshots/smart-order-light.png)
+
+## Reminders
+
+- **Due**: "Due: <title>" when an open task comes due: at its time, or at **Reminder time**
+  (Settings → Plugins → Agent Tasks, 9:00 by default) on its due day when it has none.
+- **Start**: "Ready to start: <title>" when an open task's start day comes: at its start time, or
+  at the same reminder time when it has none. One per task and start day. None for done,
+  cancelled or on-hold tasks, and none when the task is also due that day while due reminders are
+  on (the due reminder says it). On by default; switch them off in **Statuses** (⚙ in the panel,
+  **Statuses** on the board), under **Reminders**. The switch is kept in the plugin's own
+  settings but not listed in Orca's Settings, so updating to 0.7.0 does not ask you to approve the
+  plugin again.
+- **When Orca is not running** at that time, nothing is shown then: the plugin's worker runs only
+  while Orca does. When Orca starts again (or the computer wakes), a reminder up to 12 hours late
+  is shown at once; one more than 12 hours late is missed: recorded in `reminders.json` and never
+  shown. Due and start reminders work the same way here.
 
 ## Requirements
 
@@ -98,10 +155,10 @@ plugin has a status bar item. The capabilities it asks for:
 
 | Capability | Used for |
 | --- | --- |
-| `settings:own` | Its own settings: due reminders, the reminder time, and the Simple Todo inbox (below). |
+| `settings:own` | Its own settings: due reminders, the reminder time, the Simple Todo inbox (below), and start reminders (switched in Statuses, not listed in Orca's Settings). |
 | `workspace:read` | Reading your Orca projects (`project.list`), so a task's project matches one exactly. Reading their workspaces (`workspace.list`), to open one and to show what a project agent is doing. |
 | `workspace:write` | Opening a project's workspace when you press its button (`workspace.open`), and opening the board file (`editor.open`). |
-| `notifications:show` | Due reminders. |
+| `notifications:show` | Due and start reminders. |
 | `terminal:send`, `terminal:read` | **Send to a bot.** Orca's mail needs a sender, so the plugin opens a background terminal in the focused workspace and runs `orca-tasks send` in it (`terminal.create`). It then reads the terminal's output for errors (`terminal.read`) and closes it (`terminal.close`). This happens only when you press Send. |
 | `workspace:create`, `agent:launch` | **Send to the project.** It creates a workspace in the task's project with Claude Code or Codex, and the task as the agent's first prompt (`workspace.create`). This happens only when you press Send. |
 
@@ -188,6 +245,9 @@ orca-tasks list --view today --json         # due today or overdue, plus done to
 orca-tasks list --done-since -24h --json    # finished in the last day
 orca-tasks add "Reply to Alice about the budget" --due tomorrow --priority high \
   --project ops --source "chat:msg_123" --dedupe --json   # once per source
+orca-tasks add "Plan the offsite" --start mon --due fri --json   # planned to start Monday
+orca-tasks list --sort smart --json         # what to do first (see Smart order)
+orca-tasks list --not-started --json        # planned to start after the run date
 orca-tasks done t-k3m9x2pa --json
 orca-tasks hold t-k3m9x2pa --on "Bob's review" --json
 orca-tasks send t-k3m9x2pa --to Orca --dry-run           # what a bot would get
@@ -227,7 +287,7 @@ Everything is in `~/.orca-tasks/`:
 | `tasks.json.lock` | Held for a moment while something writes. |
 | `inbox.md` | Lines agents append; the plugin takes them in and empties it. |
 | `orca-projects.json` | Your Orca project names, for the CLI. |
-| `reminders.json` | Reminders already shown, so a restart does not repeat them. |
+| `reminders.json` | Due and start reminders already shown, so a restart does not repeat them. |
 | `send-prefs.json` | The send forms' last choices per project (never the instruction). |
 | `merge-dismissed.json` | Merge suggestions you dismissed. |
 | `ui-state.json` | What the panel and the board were showing. |

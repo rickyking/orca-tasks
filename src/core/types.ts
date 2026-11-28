@@ -90,6 +90,13 @@ export interface Task {
    *  Missing (or null) on tasks never dragged into place; those come first, in the usual order
    *  (due day, then priority). Only the panel and the board use it. Since 0.4.1. */
   rank?: number | null
+  /** The day work on it is planned to start, `YYYY-MM-DD` in local time, or null for none. Never
+   *  after the due day. In the file only on tasks that have one; read as null without it. Since
+   *  0.7.0. */
+  start?: string | null
+  /** A time of day on the start day, `HH:MM` in local time, or null. Only set when `start` is.
+   *  Since 0.7.0. */
+  start_time?: string | null
   /** Fields written by a newer version are kept as they are. */
   [extra: string]: unknown
 }
@@ -198,6 +205,10 @@ export interface NewTask {
   waiting_on?: string | null
   /** `HH:MM` on the due day. */
   due_time?: string | null
+  /** The planned start day, `YYYY-MM-DD`; not after `due`. */
+  start?: string | null
+  /** `HH:MM` on the start day. */
+  start_time?: string | null
   /** Its status, by id or name; default from done_at and waiting_on, else the first open one. */
   state?: string | null
 }
@@ -217,6 +228,10 @@ export interface TaskPatch {
   waiting_on?: string | null
   /** `HH:MM` on the due day, or null. Cleared when the due day is. */
   due_time?: string | null
+  /** The planned start day, or null to clear it; not after the due day. */
+  start?: string | null
+  /** `HH:MM` on the start day, or null. Cleared when the start day is. */
+  start_time?: string | null
   /** Its status, by id or name. Wins over done_at and waiting_on for which status it lands in;
    *  waiting_on still sets what a hold status waits on, done_at when a done one was completed. */
   state?: string
@@ -238,6 +253,13 @@ export interface TaskFilter {
   dueTo?: string
   /** true: only tasks without a due day; false: only tasks with one. */
   noDue?: boolean
+  /** Starting on or after this day (`YYYY-MM-DD`); tasks without a start day are left out. */
+  startFrom?: string
+  /** Starting on or before this day (`YYYY-MM-DD`); tasks without a start day are left out. */
+  startTo?: string
+  /** true: tasks that can be worked on (no start day, or one on or before today); false: tasks
+   *  whose start day is after today. */
+  started?: boolean
   project?: string
   /** Every tag listed must be on the task. */
   tags?: string[]

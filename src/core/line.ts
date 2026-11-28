@@ -9,7 +9,9 @@
 // `- [x]` adds the task already done. Since 0.3.0 a due may carry a time (`due:fri@15:30`,
 // `due:2026-01-31T09:00`), and `!u`, `!h`, `!m`, `!l` are short for the priorities. Quick add in
 // the panel and the board also reads `@today`, `@tomorrow`, `@tmr`, `@fri` and `@2026-01-31` as
-// the due day (`dueWords`); the inbox and the CLI keep `@` for projects only.
+// the due day (`dueWords`); the inbox and the CLI keep `@` for projects only. Since 0.7.0
+// `start:<day>` (`start:mon`, `start:2026-12-07@09:00`, any day `due:` takes) sets the planned
+// start day.
 
 import { DateInputError, parseDue } from './dates.ts'
 import type { NewTask, Priority, Task } from './types.ts'
@@ -56,6 +58,8 @@ export function parseLine(line: string, today: string, options: ParseOptions = {
   let due: string | null | undefined
   let dueTime: string | null | undefined
   let source: string | undefined
+  let start: string | null | undefined
+  let startTime: string | null | undefined
   for (const word of text.split(/\s+/)) {
     if (word === '') continue
     const lower = word.toLowerCase()
@@ -94,6 +98,16 @@ export function parseLine(line: string, today: string, options: ParseOptions = {
         // Not a day after all: keep it as part of the title.
       }
     }
+    if (lower.startsWith('start:') && word.length > 6) {
+      try {
+        const parsed = parseDue(word.slice(6), today)
+        start = parsed.day
+        startTime = parsed.time
+        continue
+      } catch (error) {
+        if (!(error instanceof DateInputError)) throw error
+      }
+    }
     if (lower.startsWith('source:') && word.length > 7) {
       source = word.slice(7)
       continue
@@ -108,6 +122,8 @@ export function parseLine(line: string, today: string, options: ParseOptions = {
   if (due !== undefined) parsed.due = due
   if (dueTime) parsed.due_time = dueTime
   if (source !== undefined) parsed.source = source
+  if (start !== undefined) parsed.start = start
+  if (startTime) parsed.start_time = startTime
   return parsed
 }
 
@@ -127,6 +143,7 @@ export function formatLine(task: Task): string {
   if (task.priority !== 'none') parts.push(`!${task.priority}`)
   if (task.project) parts.push(`@${task.project.replace(/\s+/g, '-')}`)
   for (const tag of task.tags) parts.push(`#${tag.replace(/\s+/g, '-')}`)
+  if (task.start) parts.push(`start:${task.start}${task.start_time ? `@${task.start_time}` : ''}`)
   if (task.due) parts.push(`due:${task.due}${task.due_time ? `@${task.due_time}` : ''}`)
   if (task.source && !/\s/.test(task.source)) parts.push(`source:${task.source}`)
   return parts.join(' ')

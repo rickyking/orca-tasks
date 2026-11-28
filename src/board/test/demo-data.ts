@@ -50,9 +50,10 @@ export function demoData(statuses: readonly StatusDef[]): { tasks: Task[]; bots:
       project: 'planning',
       notes: 'Comments due before the Thursday call.\n\n- [x] Read the draft\n- [ ] Check the estimates\n- [ ] Send comments to Alice'
     }),
-    make('t-notes001', { title: 'Write the release notes for 2.3', priority: 'medium', due: '2026-11-27', project: 'docs-site' }),
-    make('t-tls00001', { title: 'Renew the TLS certificate', due: '2026-11-30', tags: ['ops'] }),
+    make('t-notes001', { title: 'Write the release notes for 2.3', priority: 'medium', due: '2026-11-27', start: DEMO_TODAY, project: 'docs-site' }),
+    make('t-tls00001', { title: 'Renew the TLS certificate', due: '2026-11-30', start: '2026-11-27', tags: ['ops'] }),
     make('t-audit001', { title: 'Read the accessibility audit', tags: ['reading'] }),
+    make('t-launch01', { title: 'Plan the January launch', priority: 'high', start: '2026-12-07', start_time: '09:30', project: 'online-store', notes: 'After the December freeze. Draft the timeline, then book the review.' }),
     make('t-guide001', { title: 'Update the onboarding guide', project: 'docs-site' }),
     make('t-images01', { title: 'Move image uploads to the EU bucket', priority: 'high', due: '2026-11-25', due_time: '10:00', project: 'online-store' }, { state: 'in-progress' }),
     make('t-darkmd01', { title: 'Add dark mode to the settings screen', priority: 'medium', project: 'mobile-app' }, { state: 'in-progress' }),

@@ -21,7 +21,8 @@ import { checklist, checklistLabel, setChecklistItem } from '../core/checklist.t
 import { localDay, localTime } from '../core/dates.ts'
 import type { OrcaProject } from '../core/projects.ts'
 import { groupByProject } from '../core/projects.ts'
-import { botReplied, bySection as groupByStatus, dropOrder, DUE_FILTERS, dayLabel, dueLabel, matchesDue, orderSection, visibleStatuses, type DueFilter } from '../core/sections.ts'
+import { botReplied, bySection as groupByStatus, dropOrder, DUE_FILTERS, dayLabel, dueLabel, matchesDue, orderSection, startLabel, visibleStatuses, type DueFilter } from '../core/sections.ts'
+import { PANEL_SORTS, sortTasks, type SortMode } from '../core/order.ts'
 import { DEFAULT_STATUSES, defaultSendStatus, firstOfKind, KIND_LABELS, type StatusOp } from '../core/statuses.ts'
 import { activeHandoff, compareTasks, currentStatus, doneDay, isClosed, isOverdue, lastChat, lastWorkspace, viewCounts } from '../core/tasks.ts'
 import { PRIORITIES, STATUS_COLORS, STATUS_KINDS, type Handoff, type Priority, type ProjectAgent, type ProjectSend, type SendType, type StatusColor, type StatusDef, type StatusKind, type Task, type TaskPatch } from '../core/types.ts'
@@ -94,6 +95,9 @@ interface Saved {
   closed: Record<string, boolean>
   /** Each status's tasks grouped by project. */
   byProject: boolean
+  /** The order within each status, per view (the list, the board's columns): the person's own
+   *  (manual, dragged into place) or the smart order. */
+  sort: Record<ViewMode, SortMode>
 }
 
 const SURFACE = SIDEBAR ? 'sidebar' : 'board'
@@ -142,6 +146,9 @@ const state = {
   /** What the details pane shows now, so typing there is not redrawn under the cursor. */
   detailsKey: '',
   byProject: saved.byProject,
+  sort: saved.sort,
+  /** Start reminders on or off (the worker's setting), shown in Statuses; null until read. */
+  startReminders: null as boolean | null,
   /** Where the CLI and the data are, for the sidebar's "For agents". */
   paths: null as TaskPaths | null
 }
@@ -161,12 +168,22 @@ function savedFrom(value: unknown): Saved {
     filter: DUE_FILTERS.some((f) => f.id === raw.filter) ? (raw.filter as DueFilter) : 'all',
     project: typeof raw.project === 'string' ? raw.project : '',
     closed: raw.closed && typeof raw.closed === 'object' ? { ...raw.closed } : {},
-    byProject: raw.byProject === true
+    byProject: raw.byProject === true,
+    sort: { list: panelSort(raw.sort?.list), board: panelSort(raw.sort?.board) }
   }
 }
 
+function panelSort(value: unknown): SortMode {
+  return PANEL_SORTS.some((s) => s.id === value) ? (value as SortMode) : 'manual'
+}
+
+/** The order the view shown uses. */
+function sortMode(): SortMode {
+  return state.sort[SIDEBAR ? 'list' : state.view]
+}
+
 function snapshot(): Saved {
-  return { view: state.view, filter: state.filter, project: state.project, closed: state.closed, byProject: state.byProject }
+  return { view: state.view, filter: state.filter, project: state.project, closed: state.closed, byProject: state.byProject, sort: state.sort }
 }
 
 /** Remembers what is shown: in the frame's storage when it has one, and with the worker (an
@@ -278,6 +295,21 @@ async function moveTo(task: Task, target: string): Promise<void> {
 async function dropTask(task: Task, target: string, before: string | null): Promise<void> {
   const def = statusOf(target)
   if (!def) return
+  // The smart order is worked out, not placed: a drop there only changes the status, and the
+  // manual order stays as it was for when Manual order is chosen again.
+  if (sortMode() === 'smart') {
+    if (currentStatus(task, state.statuses).id === target) {
+      state.notice = { text: 'Smart order places the tasks itself. Choose Manual order to drag a task into place.', error: false }
+      render(true)
+      return
+    }
+    if (isGroupClosed(def)) {
+      state.closed = { ...state.closed, [def.id]: false }
+      persist()
+    }
+    await moveTo(task, target)
+    return
+  }
   // The whole section, also what a filter hides, in the order shown.
   const section = orderSection(state.tasks.filter((t) => currentStatus(t, state.statuses).id === target)).map((t) => t.id)
   const order = dropOrder(section, task.id, before)
@@ -294,6 +326,17 @@ async function dropTask(task: Task, target: string, before: string | null): Prom
   }
   render(true)
   await act(() => request('tasks.move', { id: task.id, state: moving ? target : null, order }))
+}
+
+/** Reads start reminders on or off from the worker, or switches them. */
+async function setStartReminders(on?: boolean): Promise<void> {
+  try {
+    const answer = await request('tasks.reminders', on === undefined ? {} : { start: on })
+    state.startReminders = answer.start
+  } catch (error) {
+    if (on !== undefined) state.notice = { text: message(error), error: true }
+  }
+  render()
 }
 
 function editStatuses(op: StatusOp): Promise<void> {
@@ -518,7 +561,9 @@ function scoped(): Task[] {
 
 function bySection(list: Task[]): Record<string, Task[]> {
   const groups = groupByStatus(list, state.statuses)
-  for (const id of Object.keys(groups)) groups[id] = orderSection(groups[id])
+  const mode = sortMode()
+  const time = nowTime()
+  for (const id of Object.keys(groups)) groups[id] = mode === 'smart' ? sortTasks(groups[id], 'smart', { today: state.today, time, statuses: state.statuses }) : orderSection(groups[id])
   return groups
 }
 
@@ -565,11 +610,12 @@ function buildFrame() {
     'button',
     {
       class: cx('btn sm', SIDEBAR && 'icon-only'),
-      title: 'Statuses: add, rename, recolour, reorder and delete them',
+      title: 'Statuses: add, rename, recolour, reorder and delete them; start reminders',
       'aria-label': 'Statuses',
       onclick: () => {
         state.settings = !state.settings
         render()
+        if (state.settings) void setStartReminders()
       }
     },
     icon('settings', 13),
@@ -611,6 +657,16 @@ function buildFrame() {
     { class: 'select', 'aria-label': 'Show', onchange: (e: Event) => setFilter((e.target as HTMLSelectElement).value as DueFilter) },
     DUE_FILTERS.map((f) => h('option', { value: f.id }, f.title))
   )
+  const sort = h(
+    'select',
+    {
+      class: 'select',
+      'aria-label': 'Order',
+      title: 'Manual: the order you drag tasks into. Smart: overdue first, then due today, then what can be started by priority, then what starts later',
+      onchange: (e: Event) => setSort((e.target as HTMLSelectElement).value as SortMode)
+    },
+    PANEL_SORTS.map((o) => h('option', { value: o.id }, o.title))
+  )
   const project = h('select', {
     class: 'select',
     'aria-label': 'Project',
@@ -622,7 +678,7 @@ function buildFrame() {
   })
   const quick = h('input', {
     class: 'input',
-    placeholder: SIDEBAR ? 'Add a task: Call Alice !high @ops #chat @fri' : 'Add a task: Call Alice !high @ops #chat @fri  (due:fri@15:30 for a time)',
+    placeholder: SIDEBAR ? 'Add a task: Call Alice !high @ops #chat @fri start:mon' : 'Add a task: Call Alice !high @ops #chat @fri  (due:fri@15:30 for a time, start:mon for a start day)',
     'aria-label': 'New task',
     onkeydown: (e: KeyboardEvent) => {
       if (e.key === 'Enter') {
@@ -643,7 +699,8 @@ function buildFrame() {
         { class: 'header' },
         h('div', { class: 'quick-add' }, quick),
         h('div', { class: 'header-row' }, filter, h('span', { class: 'spacer' }), boardButton, suggest, settings, help),
-        h('div', { class: 'header-row' }, stats, overdue, h('span', { class: 'spacer' }), h('label', { class: 'check-line' }, byProjectBox, 'Group by project')),
+        h('div', { class: 'header-row' }, stats, overdue),
+        h('div', { class: 'header-row' }, sort, h('label', { class: 'check-line' }, byProjectBox, 'Group by project')),
         notice
       )
     : h(
@@ -657,6 +714,7 @@ function buildFrame() {
       h('label', { class: 'search' }, icon('search'), search),
       filter,
       project,
+      sort,
       h('span', { class: 'spacer' }),
       stats,
       overdue,
@@ -669,7 +727,7 @@ function buildFrame() {
   )
   if (SIDEBAR) document.body.classList.add('sidebar')
   mountInto(root, h('div', { class: 'app' }, header, body))
-  return { stats, overdue, viewList, viewBoard, settings, suggest, help, search, filter, project, quick, notice, main, details, body, byProjectBox }
+  return { stats, overdue, viewList, viewBoard, settings, suggest, help, search, filter, sort, project, quick, notice, main, details, body, byProjectBox }
 }
 
 async function openBoard(): Promise<void> {
@@ -690,6 +748,13 @@ function setView(view: ViewMode): void {
 
 function setFilter(filter: DueFilter): void {
   state.filter = filter
+  persist()
+  render()
+}
+
+/** Manual or smart order for the view shown; the other view keeps its own. */
+function setSort(mode: SortMode): void {
+  state.sort = { ...state.sort, [SIDEBAR ? 'list' : state.view]: mode }
   persist()
   render()
 }
@@ -737,6 +802,7 @@ function render(forceDetails = false): void {
   els.suggest.className = cx('btn sm', SIDEBAR && 'icon-only', state.suggest && 'on')
   els.help.setAttribute('aria-expanded', String(state.help))
   els.filter.value = state.filter
+  els.sort.value = sortMode()
   renderProjectSelect()
   mountInto(
     els.notice,
@@ -766,7 +832,7 @@ function render(forceDetails = false): void {
   const focusedTask = active && els.main.contains(active) ? (active.closest<HTMLElement>('[data-id]')?.dataset.id ?? null) : null
   if (state.settings) {
     // Leave the settings alone while the person types a name there.
-    const typing = els.main.contains(document.activeElement) && (document.activeElement as HTMLElement).tagName === 'INPUT'
+    const typing = els.main.contains(document.activeElement) && (document.activeElement as HTMLElement).tagName === 'INPUT' && (document.activeElement as HTMLInputElement).type !== 'checkbox'
     if (!typing || !els.main.querySelector('.statuses')) mountInto(els.main, renderStatuses())
   } else if (!state.loaded) {
     mountInto(els.main, h('div', { class: 'blank' }, 'Loading tasks…'))
@@ -805,6 +871,13 @@ function dueChip(task: Task): HTMLElement | null {
   return h('span', { class: cx('chip', !task.done_at && overdue && 'overdue', today && 'today'), title: `Due ${task.due}${task.due_time ? ` ${task.due_time}` : ''}` }, icon('calendar', 12), dueLabel(task, state.today))
 }
 
+/** "starts Fri" while the start day is ahead (or today); nothing once it has passed. */
+function startChip(task: Task): HTMLElement | null {
+  const label = startLabel(task, state.today)
+  if (!label) return null
+  return h('span', { class: cx('chip start', task.start === state.today && 'today'), title: `Planned start ${task.start}${task.start_time ? ` ${task.start_time}` : ''}` }, icon('hourglass', 12), label)
+}
+
 function chips(task: Task, compact = false): HTMLElement {
   const bot = state.bots[task.id]
   const handoff = activeHandoff(task)
@@ -821,7 +894,7 @@ function chips(task: Task, compact = false): HTMLElement {
     const ws = state.workspaces[task.id]
     parts.push(h('span', { class: cx('chip bot', ws?.state === 'done' && 'answered'), title: `${workspace.agent} in workspace ${workspace.workspace_name}` }, icon('branch', 12), `${workspace.agent}${ws ? ` · ${workspaceStatusWords(ws)}` : ''}`))
   }
-  parts.push(dueChip(task))
+  parts.push(startChip(task), dueChip(task))
   if (list) {
     const all = checklist(task.notes)
     parts.push(h('span', { class: cx('chip plain', all.done === all.total && 'done-list'), title: 'Checklist' }, icon('checklist', 12), list))
@@ -1290,7 +1363,8 @@ function dragTask(el: HTMLElement, task: Task): void {
       const first = closedGroup ? (orderSection(state.tasks.filter((t) => currentStatus(t, state.statuses).id === status))[0]?.id ?? null) : null
       target = { status, before: closedGroup ? (first === task.id ? null : first) : before }
       zone.classList.add('drop')
-      if (!closedGroup) {
+      // In smart order a drop only changes the status, so no line shows where it would land.
+      if (!closedGroup && sortMode() !== 'smart') {
         if (items[at]) items[at].classList.add('insert-before')
         else items.at(-1)?.classList.add('insert-after')
       }
@@ -1456,6 +1530,7 @@ function fields(task: Task): HTMLElement {
     type: 'date',
     'aria-label': 'Due day',
     value: task.due ?? '',
+    min: task.start ?? undefined,
     onchange: (e: Event) => {
       const day = (e.target as HTMLInputElement).value || null
       void patch(task, { due: day, due_time: day ? task.due_time : null })
@@ -1468,6 +1543,25 @@ function fields(task: Task): HTMLElement {
     value: task.due_time ?? '',
     disabled: !task.due,
     onchange: (e: Event) => void patch(task, { due_time: (e.target as HTMLInputElement).value || null })
+  })
+  const startDate = h('input', {
+    class: 'input',
+    type: 'date',
+    'aria-label': 'Start day',
+    value: task.start ?? '',
+    max: task.due ?? undefined,
+    onchange: (e: Event) => {
+      const day = (e.target as HTMLInputElement).value || null
+      void patch(task, { start: day, start_time: day ? (task.start_time ?? null) : null })
+    }
+  })
+  const startTime = h('input', {
+    class: 'input',
+    type: 'time',
+    'aria-label': 'Start time',
+    value: task.start_time ?? '',
+    disabled: !task.start,
+    onchange: (e: Event) => void patch(task, { start_time: (e.target as HTMLInputElement).value || null })
   })
   const status = h(
     'select',
@@ -1535,13 +1629,21 @@ function fields(task: Task): HTMLElement {
     { class: 'fields' },
     h('span', { class: 'label' }, 'Status'),
     h('div', { class: 'field' }, status),
+    h('span', { class: 'label' }, 'Start'),
+    h(
+      'div',
+      { class: 'field' },
+      startDate,
+      startTime,
+      task.start ? h('button', { class: 'btn ghost sm icon-only', 'aria-label': 'Clear the start', title: 'Clear the start', onclick: () => void patch(task, { start: null, start_time: null }) }, icon('close', 12)) : null
+    ),
     h('span', { class: 'label' }, 'Due'),
     h(
       'div',
       { class: 'field' },
       date,
       time,
-      task.due ? h('button', { class: 'btn ghost sm', onclick: () => void patch(task, { due: null, due_time: null }) }, 'Clear') : null,
+      task.due ? h('button', { class: 'btn ghost sm icon-only', 'aria-label': 'Clear the due day', title: 'Clear the due day', onclick: () => void patch(task, { due: null, due_time: null }) }, icon('close', 12)) : null,
       isOverdue(task, state.today, nowTime()) ? h('span', { class: 'chip overdue' }, 'overdue') : null
     ),
     h('span', { class: 'label' }, 'Priority'),
@@ -2082,6 +2184,20 @@ function renderStatuses(): HTMLElement {
       h('button', { class: 'btn sm', onclick: add }, icon('plus', 12), 'Add')
     ),
     h('div', { class: 'hint' }, 'Deleting a status moves its tasks to the first other status of the same kind (else the first open one). At least one open, one on-hold and one done status stay.'),
+    h('h2', null, 'Reminders'),
+    h(
+      'label',
+      { class: 'check-line' },
+      h('input', {
+        type: 'checkbox',
+        'aria-label': 'Start reminders',
+        checked: state.startReminders !== false,
+        disabled: state.startReminders === null,
+        onchange: (e: Event) => void setStartReminders((e.target as HTMLInputElement).checked)
+      }),
+      'Remind me when a task\'s start day comes ("Ready to start")'
+    ),
+    h('div', { class: 'hint' }, 'At its start time, or at the reminder time on its start day. Due reminders and the reminder time are in Orca\'s Settings → Plugins → Agent Tasks.'),
     h(
       'div',
       null,

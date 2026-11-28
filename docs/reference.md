@@ -7,7 +7,7 @@ working on the plugin itself, [development.md](development.md).
 
 - [For agents: the CLI](#for-agents)
 - [Statuses](#statuses) · [Projects](#projects) · [Bots](#bots) · [Send to the project](#send-to-the-project) · [Merging](#merging) · [Suggest merges](#suggest-merges) · [The inbox](#the-inbox-simple-todos-format)
-- [The board](#the-board) · [Quick actions](#quick-actions) · [Shortcuts](#shortcuts) · [Dragging](#dragging) · [Reminders](#reminders)
+- [The board](#the-board) · [Quick actions](#quick-actions) · [Shortcuts](#shortcuts) · [Dragging](#dragging) · [Start days](#start-days) · [Order](#order) · [Reminders](#reminders)
 - [Data format](#data-format)
 
 ## For agents
@@ -32,6 +32,10 @@ orca-tasks list --view today --json             # due today or overdue, plus don
 orca-tasks list --due-to today --json           # open and due today or earlier
 orca-tasks list --due-from tomorrow --due-to +7d --json
 orca-tasks list --overdue --json                # open and past due (a time already past today counts)
+orca-tasks list --not-started --json            # planned to start after the run date
+orca-tasks list --started --json                # no start day, or one on or before the run date
+orca-tasks list --start-from today --start-to +7d --json
+orca-tasks list --sort smart --json             # what to do first (see Order below)
 orca-tasks list --no-due --json                 # the Inbox
 orca-tasks list --done-since today --json       # finished today (local midnight)
 orca-tasks list --done-since 2026-11-23T08:00:00+09:00 --json
@@ -52,6 +56,8 @@ orca-tasks add "Review Q4 plan" --source "https://tracker.example.com/tasks/abc"
 orca-tasks add "Ship v1 !urgent @orca #release due:fri@16:00" --parse --json
 orca-tasks add "Call Alice" --due tomorrow@9:30 --json   # or --due tomorrow --time 9:30am
 orca-tasks edit t-k3m9x2pa --time none --json   # keep the day, drop the time
+orca-tasks add "Plan the offsite" --start mon@9:30 --due fri --json   # planned to start Monday
+orca-tasks edit t-k3m9x2pa --start none --json  # no start day
 orca-tasks done t-k3m9x2pa --json               # completes it now; --at <time> to backdate
 orca-tasks undone t-k3m9x2pa --json
 orca-tasks hold t-k3m9x2pa --on "Bob's review" --json   # waiting on someone; again to change the text
@@ -98,7 +104,8 @@ printf -- '- [ ] Call the bank !high due:tomorrow\n' | orca-tasks import - --jso
 `orca-tasks help` lists every command and option. Days accept `YYYY-MM-DD`, `today`, `tomorrow`,
 `yesterday`, `+3d`, `-1d`, `+2w` and weekday names (the next one, not today); `none` clears.
 `--due` also takes a time after the day: `fri@15:30`, `2026-11-25T09:00`, `tomorrow 9am`; a day
-without a time clears the time. `--time` takes `15:30`, `9:05`, `9am`, `9:30pm`, `noon`, `none`.
+without a time clears the time. `--start` takes the same, for the planned start day and its time
+(see [Start days](#start-days)). `--time` takes `15:30`, `9:05`, `9am`, `9:30pm`, `noon`, `none`.
 Times for `--done-since` and `--at` accept ISO 8601, a day (its local midnight), `now`, `-30m`,
 `-24h`, `-7d`.
 
@@ -352,7 +359,9 @@ seconds, and every CLI command takes them in first, then the file is emptied.
 Markers are optional and may sit anywhere: `!urgent`, `!high`, `!medium`, `!low` (or `!u`, `!h`,
 `!m`, `!l`) for priority, `@name` for the project, `#name` for tags, `due:YYYY-MM-DD` (or
 `due:today`, `due:tomorrow`, `due:fri`, `due:+3d`, and a time: `due:fri@15:30`,
-`due:2026-01-31T09:00`). `source:<text-without-spaces>` sets the source. `- [x]` adds it as done.
+`due:2026-01-31T09:00`). `start:<day>` (the same words, with a time too: `start:mon@9:30`) sets
+the planned start day; a line whose start is after its due comes in without the start.
+`source:<text-without-spaces>` sets the source. `- [x]` adds it as done.
 
 This is the format of Simple Todo's `~/.simple-todo/inbox.md`. To keep existing agent
 instructions working without editing them, turn on **Also take in Simple Todo's agent inbox** in
@@ -370,19 +379,20 @@ files inside a workspace, and the plugin never writes into one.)
 
 - **List**: a group per status (its colour, name, a chevron, a count and "Show N more"); rows show
   the status dot (a menu of the statuses), the priority, on hold, the bot, the due chip (red when
-  overdue, amber today), checklist progress, the project (an Orca project opens its workspace)
-  and tags.
+  overdue, amber today), "starts Wed" while the start day is ahead (and "starts today" on it),
+  checklist progress, the project (an Orca project opens its workspace) and tags.
 - **Board**: a column per status. Drag a card to another column, or within its own.
-- **Details**: title, status, due day and time, priority, project, tags, what it waits on, notes
+- **Details**: title, status, start day and time, due day and time, priority, project, tags, what it waits on, notes
   with the checklist, the bot (the send form, its state and reply, Check the bot, Take back), the
   source link, the id, Put on hold and Delete. Fields save when you leave them.
 - **Statuses** (the header button): each status with its colour, name, kind and task count; drag
   it by its grip (or use the arrows) to put it elsewhere in the order, delete it (its tasks move to the first other status of its kind), or add one.
   Closed statuses are left out when the due filter shows only open work (Overdue, Upcoming, No
   due day).
-- **Header**: List / Board, search, Show (due filter), project filter, `open · high` counts and
-  the overdue toggle, Statuses, and quick add (it adds to the project filter's project when the
-  line names none).
+- **Header**: List / Board, search, Show (due filter), project filter, the order (Manual or
+  Smart, see [Order](#order)), `open · high` counts and the overdue toggle, Statuses, and quick
+  add (it adds to the project filter's project when the line names none; with Due today or
+  Upcoming shown it gives the task that day, unless the line has `start:`).
 
 ## Quick actions
 
@@ -529,8 +539,12 @@ The sidebar and the board are the same page (`src/board/`), so they drag the sam
   (`done_at`), to an on-hold one it goes on hold (`held_at`), and so on.
 - **Within a status**: drag it up or down to put the section in your order. Tasks you never
   dragged come first, in the usual order (due day, priority, age); the ones you placed follow in
-  your order. The order is kept on the tasks (`rank`) and shows in the sidebar and the board; the
-  CLI's `list` keeps its own order (due day, priority) and scripts using the CLI see no change.
+  your order. The order is kept on the tasks (`rank`) and shows in the sidebar and the board in
+  Manual order; the CLI's `list` keeps its own order (due day, priority) unless `--sort manual`,
+  and scripts using the CLI see no change.
+- **In smart order** a view works its order out itself, so a drag within a status places nothing
+  (the bar says to choose Manual order), and a drag to another status only changes the status, as
+  the status menu does. No insertion line shows. Your manual order is not touched.
 - **Statuses**: in Statuses, drag a status by its grip (⋮⋮) to another place in the order.
 - A press only becomes a drag after the pointer moves a few pixels, so a click still opens the
   task. Escape cancels a drag. Near the top or bottom of the list (or a column) it scrolls.
@@ -543,14 +557,80 @@ not arrive reliably (in 0.4.0 a dragged card did not land), while pointer events
 input there. The sidebar was an Orca components panel up to 0.4.0, which has no dragging at all;
 since 0.4.1 it is this page as an HTML panel.
 
+## Start days
+
+A task may have a planned start day (`start`, `YYYY-MM-DD`), with a time (`start_time`, `HH:MM`)
+or without. It is when you mean to begin, not a deadline.
+
+- **Never after the due day.** A start day after the due day, or the same day at a later time than
+  the due time, is refused, with a message that names both: `add` and `edit` (`--start`, and
+  `--due` on a task with a start), quick add, the details pane and `tasks.update`. The Start
+  picker stops at the due day and the Due picker starts at the start day. A merge keeps the
+  kept task's start day unless the merged due day comes before it; then the start is dropped. A
+  file written by 0.6 or a script may still hold a start after the due: it is read as it is, and
+  only a change to the start or the due is checked.
+- **Views.** Each open task is in one of today, upcoming and inbox. Today: due on or before the
+  run date (a start day does not change that). Upcoming: due after the run date, or no due day
+  and a start day after the run date. Inbox (the panel's "No due day"): no due day, and no start
+  day after the run date. So a task planned to start next week with no due day waits under
+  Upcoming with its "starts" chip, not in the Inbox. `--no-due` still means only "no due day".
+- **CLI.** `add --start <day>`, `edit --start <day|none>` (the words `--due` takes, with a time:
+  `--start mon@9:30`), `--parse` reads `start:<day>`; `list --start-from <day>`, `--start-to
+  <day>`, `--not-started` (start day after the run date) and `--started` (no start day, or one on
+  or before the run date: the tasks that can be worked on). JSON has `start` and `start_time` on
+  every task (null when none); text output says `start 2026-12-09 09:30`.
+- **The chip** ("starts Wed", "starts Dec 21 09:30", "starts today") shows on open and on-hold
+  tasks until the start day has passed; after that the task is simply one to work on.
+
+![A task's details with its Start day and time, and the list in smart order with "starts" chips](screenshots/start-details-dark.png)
+
+## Order
+
+Each status in the panel and the board is in one of two orders, chosen in the header (**Manual**
+or **Smart**), separately for the sidebar's list, the board's list and the board's columns
+(kept with what the view shows, in `ui-state.json`):
+
+- **Manual**: the order you dragged (see [Dragging](#dragging)).
+- **Smart**: worked out on the run date, for open tasks:
+  1. overdue, the oldest due first (a time already past on the run date counts);
+  2. due on the run date, by time (a day without a time last), then priority;
+  3. can be worked on (no start day, or one on or before the run date): by priority (urgent,
+     high, medium, low, none), then due day (none last), then start day (none last), then the
+     manual order, then the one added first;
+  4. starts after the run date: by start day and time, then priority, then due day, then the
+     manual order.
+
+  On-hold tasks (their own statuses): the one waiting longest first (`held_at`), then priority.
+  Closed: the most recently closed first. The README has a worked example.
+
+`orca-tasks list --sort smart|manual|due|start|priority` gives the same orders across statuses:
+open first, then on hold, then closed (`manual`: by status in your order of statuses, then as
+dragged). `due` is the default and what `list` has always printed: due day and time (none
+last), priority, age. `start`: start day and time (none last), then as `due`. `priority`:
+priority, then as `due`. Sorting never changes the tasks: switching between Manual and Smart
+leaves your manual order as it was.
+
 ## Reminders
 
-While the plugin is enabled its worker checks every few seconds for open tasks that came due: at
-their time, or at **Reminder time** (Settings → Plugins → Agent Tasks, default 9:00) on their day
-when they have none. Several at once make one notification. It keeps what it reminded about in
-`~/.orca-tasks/reminders.json`, so a restart does not repeat them; a new due day reminds again.
-Tasks that were already due when 0.3.0 first ran, and reminders more than 12 hours late (Orca was
-closed), are not sent. Turn **Due reminders** off to stop them.
+While the plugin is enabled its worker checks every few seconds:
+
+- **Due reminders**: open tasks that came due: at their time, or at **Reminder time** (Settings →
+  Plugins → Agent Tasks, default 9:00) on their day when they have none. Several at once make one
+  notification. Another due day reminds again. Turn **Due reminders** off to stop them.
+- **Start reminders** (since 0.7.0): "Ready to start: <title>" when an open task's start day
+  comes: at its start time, or at the same **Reminder time** when it has none. Once per task and
+  start day (a later start day reminds again; another time on the same day does not). None for
+  done, cancelled or on-hold tasks, and none for a task due on its start day while due reminders
+  are on: its due reminder comes at the same moment. Several at once make one notification. On
+  by default; switch them off in **Statuses** (⚙ in the panel, **Statuses** on the board), under
+  **Reminders**. The switch is the plugin setting `startReminders`, which Orca's Settings page
+  does not list: a setting declared in the manifest would make Orca ask every user to approve
+  the update again.
+- **Kept** in `~/.orca-tasks/reminders.json` (`sent` for due reminders, `started` for start
+  reminders), so a restart does not repeat them.
+- **When Orca is closed** (or the computer sleeps) at a reminder's time, it is shown when the
+  worker next runs, if that is at most 12 hours late; a reminder more than 12 hours late is
+  recorded and never shown. Tasks that were already due when 0.3.0 first ran were not sent.
 
 ## Data format
 
@@ -634,6 +714,7 @@ scripts, the panel always uses `~/.orca-tasks`):
 | `sources` | string[] | Only on a task others were merged into: every source it holds, its own `source` first. Since 0.5.0. |
 | `merged_into`, `merged_at` | string | Only on a task merged into another: the kept task's id, and when. Such a task is cancelled. Since 0.5.0. |
 | `merged_from` | string[] | Only on a kept task: the ids merged into it. Since 0.5.0. |
+| `start`, `start_time` | string | Only on tasks with a planned start day: `start` is a local calendar day, `YYYY-MM-DD`, never after `due`; `start_time` a local time on it, `HH:MM`, or null. A task without them has no start day. The CLI's JSON has both on every task, null when none. Since 0.7.0. |
 | `rank` | number | Only on tasks dragged into place: their place within their status (1 first). Tasks without it come first in the sidebar and the board; the CLI does not use it. Dropped when the task changes status another way. Since 0.4.1. |
 
 The file's `statuses` (since 0.4.0) lists the statuses in the order shown: `id` (lowercase
@@ -661,6 +742,11 @@ task is put in the first status of the kind they describe when its `state` no lo
 are only on the tasks they apply to, and the file's `last_merge` (what undoing the latest merge
 puts back) only after a merge. Older versions keep them as unknown fields. Every field that scripts
 using the CLI read keeps its meaning; a merged task reads as a closed (`done` status, no `done_at`) task.
+
+**0.7.0** adds no schema either: `start` and `start_time` are only on the tasks that have a start
+day, so a file without them is read and written as before, with no migration step. Versions up to
+0.6.6 keep them as unknown fields (and can move the due day before the start, which 0.7.0 reads as it
+is).
 
 `revision` goes up by one on every write, so a reader can tell cheaply whether anything changed.
 Fields this version does not know, on the file or on a task, are kept when it writes.

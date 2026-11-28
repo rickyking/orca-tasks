@@ -1043,6 +1043,81 @@ test('the back/forward diagnostics: off by default; switched on, the start line,
   }
 })
 
+test('order and start: manual or smart per view, a drop in smart order only moves the status, the Start field and chip, the start reminder switch', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
+  const { server, port } = await serve()
+  const browser = await Browser.open()
+  const base = `http://127.0.0.1:${port}`
+  const setSelect = (label: string, value: string) =>
+    browser.eval(`(() => { const s = document.querySelector('select[aria-label="${label}"]'); s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event('change')) })()`)
+  const setInput = (label: string, value: string) =>
+    browser.eval(`(() => { const s = document.querySelector('input[aria-label="${label}"]'); s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event('change')) })()`)
+  try {
+    await browser.load(`${base}/board`, 1280, 800)
+    assert.equal(await browser.eval(`document.querySelector('select[aria-label="Order"]').value`), 'manual', 'manual order to start with')
+    // Manual: drag "Review the Q4 plan" to the top of To Do.
+    await browser.drag(await browser.point('.row', 'Review the Q4 plan'), await browser.point('.row', 'Reply to Alice'))
+    assert.deepEqual((await browser.eval<Record<string, string[]>>(SECTIONS)).todo, ['t-plan', 't-alice', 't-memo'])
+
+    // Smart: due on the run date first, then by priority; the drag order is not used.
+    await setSelect('Order', 'smart')
+    await sleep(100)
+    assert.deepEqual((await browser.eval<Record<string, string[]>>(SECTIONS)).todo, ['t-alice', 't-memo', 't-plan'])
+    const moves = (await browser.eval<unknown[]>(CALLS('tasks.move'))).length
+    // Within its status: nothing moves, and the bar says how to place it.
+    await browser.drag(await browser.point('.row', 'Review the Q4 plan'), await browser.point('.row', 'Reply to Alice'))
+    assert.equal((await browser.eval<unknown[]>(CALLS('tasks.move'))).length, moves)
+    assert.match(await browser.eval<string>(`document.querySelector('.notice').textContent`), /Choose Manual order to drag a task into place/)
+    // To another status: the status changes, the order is not written.
+    await browser.drag(await browser.point('.row', 'Send the board memo'), await browser.point('.row', 'Load the sample data'))
+    assert.equal((await browser.eval<unknown[]>(CALLS('tasks.move'))).length, moves)
+    assert.deepEqual((await browser.eval<{ id: string; patch: unknown }[]>(CALLS('tasks.update'))).at(-1), { id: 't-memo', patch: { state: 'in-progress' } })
+
+    // Each view keeps its own order: the board's columns are still manual.
+    await browser.eval(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'Board').click()`)
+    await sleep(100)
+    assert.equal(await browser.eval(`document.querySelector('select[aria-label="Order"]').value`), 'manual')
+    await browser.eval(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'List').click()`)
+    await sleep(100)
+    assert.equal(await browser.eval(`document.querySelector('select[aria-label="Order"]').value`), 'smart')
+    // Back to manual: the dragged order is still there.
+    await setSelect('Order', 'manual')
+    await sleep(100)
+    assert.deepEqual((await browser.eval<Record<string, string[]>>(SECTIONS)).todo, ['t-plan', 't-alice'])
+
+    // The Start field: a day, then the chip on the row; a start after the due day is refused.
+    await browser.click(await browser.point('.row', 'Review the Q4 plan'))
+    await setInput('Start day', '2026-11-25')
+    await sleep(200)
+    assert.deepEqual((await browser.eval<{ id: string; patch: unknown }[]>(CALLS('tasks.update'))).at(-1), { id: 't-plan', patch: { start: '2026-11-25', start_time: null } })
+    assert.equal(await browser.eval(`document.querySelector('[data-id="t-plan"] .chip.start').textContent`), 'starts tomorrow')
+    // (The stand-in's clock stands still, so the task's updated_at does too: open it again to redraw.)
+    await browser.click(await browser.point('.row', 'Review the Q4 plan'))
+    assert.equal(await browser.eval(`document.querySelector('input[aria-label="Due day"]').min`), '2026-11-25', 'the due picker starts at the start day')
+    await setInput('Start time', '09:30')
+    await sleep(200)
+    assert.equal(await browser.eval(`document.querySelector('[data-id="t-plan"] .chip.start').textContent`), 'starts tomorrow 09:30')
+    await setInput('Start day', '2026-11-28')
+    await sleep(200)
+    assert.match(await browser.eval<string>(`document.querySelector('.notice.error').textContent`), /after the due day/)
+    assert.equal(await browser.eval(`window.__tasks.find((t) => t.id === 't-plan').start`), '2026-11-25')
+    await browser.eval(`document.querySelector('[aria-label="Clear the start"]').click()`)
+    await sleep(200)
+    assert.equal(await browser.eval(`!!document.querySelector('[data-id="t-plan"] .chip.start')`), false)
+
+    // Start reminders: in Statuses, on to start with; off goes to the worker.
+    await browser.eval(`document.querySelector('[aria-label="Statuses"]').click()`)
+    await sleep(200)
+    assert.equal(await browser.eval(`document.querySelector('input[aria-label="Start reminders"]').checked`), true)
+    await browser.eval(`document.querySelector('input[aria-label="Start reminders"]').click()`)
+    await sleep(200)
+    assert.deepEqual((await browser.eval<unknown[]>(CALLS('tasks.reminders'))).at(-1), { start: false })
+    assert.equal(await browser.eval(`document.querySelector('input[aria-label="Start reminders"]').checked`), false)
+  } finally {
+    await browser.close()
+    server.close()
+  }
+})
+
 // The README's screenshots and the plugin page's cover and screenshots, from the made-up tasks in
 // test/demo-data.ts (`?demo`) and a light and a dark theme (`?theme=`). Runs only when asked:
 // AGENT_TASKS_README_SHOTS=docs/screenshots npm run test:browser
@@ -1088,6 +1163,14 @@ test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome foun
       )
       await sleep(300)
       await save(`send-menu-${theme}`)
+      // The list in smart order, with the start chips, then a task's Start field.
+      await browser.load(`${base}/board?demo&theme=${theme}`, 1280, 800)
+      await browser.eval(`(() => { const s = document.querySelector('select[aria-label="Order"]'); s.value = 'smart'; s.dispatchEvent(new Event('change')) })()`)
+      await sleep(300)
+      await save(`smart-order-${theme}`)
+      await browser.click(await browser.point('.row', 'Plan the January launch'))
+      await sleep(300)
+      await save(`start-details-${theme}`)
     }
     // The plugin page's cover: the board, 16:10 at 1600×1000.
     await browser.load(`${base}/board?demo&theme=light`, 1600, 1000)

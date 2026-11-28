@@ -56,7 +56,8 @@ bin/orca-tasks          the CLI, run from a checkout
 docs/                   this file, the reference, the screenshots, and the flyer (flyer/)
 src/
 ├── core/               shared by everything: types, days and times, the Simple Todo line
-│                       format, pure task operations, statuses, checklists, sections, bots
+│                       format, pure task operations, statuses, checklists, sections, the
+│                       orders (order.ts: manual, smart...), reminders (reminders.ts), bots
 │                       (Orca's CLI), sending to a project, merging, what the send forms
 │                       send (send-input.ts), and the locked file store with its migration
 ├── cli.ts, cli-bin.ts  the CLI

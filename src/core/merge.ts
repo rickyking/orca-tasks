@@ -8,12 +8,13 @@
 // - their sources and tags (each once);
 // - their bot handoffs and project workspaces (history in time order);
 // - the earliest created date, the earliest due day (with its time) and the highest priority,
-//   unless the person chose otherwise.
+//   unless the person chose otherwise. It keeps its own start day, unless that would come after
+//   the merged due day; then it has none.
 // Each merged task moves to the first cancelled status (else the first done one) with
 // `merged_into` set to the keeper, so `orca-tasks get <old id>` and `add --dedupe` find the keeper.
 
 import { firstOfKind } from './statuses.ts'
-import { patchTask, sourcesOf, TaskInputError } from './tasks.ts'
+import { patchTask, sourcesOf, startProblem, TaskInputError } from './tasks.ts'
 import { PRIORITIES, type Priority, type ProjectSend, type StatusDef, type Task } from './types.ts'
 
 /** Which due day the keeper gets: the earliest of all, the keeper's own, none, or a day. */
@@ -112,7 +113,9 @@ export function mergeTasks(keeper: Task, others: readonly Task[], choices: Merge
   const tags = [...new Set(all.flatMap((t) => t.tags))]
   const sources = [...new Set(all.flatMap((t) => sourcesOf(t)))]
   // Title and status stay; patchTask checks the fields and keeps the status fields consistent.
-  const patched = patchTask(keeper, { notes: mergedNotes(keeper, others), due: due?.due ?? null, due_time: due?.due_time ?? null, priority, tags, source: keeper.source ?? sources[0] ?? null }, now, [], statuses)
+  // The keeper keeps its start day, unless it would come after the merged due.
+  const start = startProblem({ start: keeper.start ?? null, start_time: keeper.start_time ?? null, due: due?.due ?? null, due_time: due?.due_time ?? null }) ? { start: null, start_time: null } : {}
+  const patched = patchTask(keeper, { notes: mergedNotes(keeper, others), due: due?.due ?? null, due_time: due?.due_time ?? null, priority, tags, source: keeper.source ?? sources[0] ?? null, ...start }, now, [], statuses)
   const workspaces = sortedBySentAt(all.flatMap((t) => t.workspaces ?? []) as ProjectSend[])
   const merged: Task = {
     ...patched,

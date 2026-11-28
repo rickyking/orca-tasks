@@ -6,7 +6,7 @@
 // start collapsed, and are left out when the due filter shows only open work.
 
 import { addDays } from './dates.ts'
-import { activeHandoff, compareTasks, currentStatus, isClosed, isOverdue } from './tasks.ts'
+import { activeHandoff, compareTasks, currentStatus, isClosed, isOverdue, startsLater } from './tasks.ts'
 import type { StatusDef, Task } from './types.ts'
 
 /** The part of a bot's chat state sections need. */
@@ -71,7 +71,8 @@ export const DUE_FILTERS: readonly { id: DueFilter; title: string }[] = [
 ]
 
 /** Whether a task passes the due filter. "Due today" includes overdue ones and what was finished
- *  today; the others hide done tasks. */
+ *  today; the others hide done tasks. Upcoming and No due day are the CLI's `--view upcoming` and
+ *  `--view inbox`: a task without a due day whose start day is after today is upcoming. */
 export function matchesDue(task: Task, filter: DueFilter, today: string, time: string, doneDay: string | null): boolean {
   switch (filter) {
     case 'all':
@@ -81,9 +82,9 @@ export function matchesDue(task: Task, filter: DueFilter, today: string, time: s
     case 'overdue':
       return isOverdue(task, today, time)
     case 'upcoming':
-      return !isClosed(task) && task.due !== null && task.due > today
+      return !isClosed(task) && (task.due !== null ? task.due > today : startsLater(task, today))
     case 'nodue':
-      return !isClosed(task) && task.due === null
+      return !isClosed(task) && task.due === null && !startsLater(task, today)
   }
 }
 
@@ -103,4 +104,12 @@ export function dayLabel(day: string, today: string): string {
 export function dueLabel(task: Pick<Task, 'due' | 'due_time'>, today: string): string {
   if (!task.due) return ''
   return `${dayLabel(task.due, today)}${task.due_time ? ` ${task.due_time}` : ''}`
+}
+
+/** A task's start as a chip label ("starts Fri", "starts today 10:00"), or "" when it has none,
+ *  it is closed, or its start day has passed: by then it is simply a task to work on. */
+export function startLabel(task: Pick<Task, 'start' | 'start_time' | 'done_at' | 'closed_at'>, today: string): string {
+  if (!task.start || task.start < today || isClosed(task)) return ''
+  const day = dayLabel(task.start, today)
+  return `starts ${day === 'Today' || day === 'Tomorrow' ? day.toLowerCase() : day}${task.start_time ? ` ${task.start_time}` : ''}`
 }

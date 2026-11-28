@@ -2,7 +2,7 @@
 // panel shows. `run` does the work and answers an exit code, so tests call it in process;
 // src/cli-bin.ts is the program.
 
-import { DateInputError, localDay, parseDay, parseDue, parseInstant, parseTime } from './core/dates.ts'
+import { DateInputError, localDay, localTime, parseDay, parseDue, parseInstant, parseTime } from './core/dates.ts'
 import { BotError, botChoices, defaultBot, handoffBody, handoffSubject, listBots, mainBot, sendToBot, taskBotStatus, type Bot, type RunOrca } from './core/bots.ts'
 import { checklist } from './core/checklist.ts'
 import { keeperOf, type MergeChoices } from './core/merge.ts'
@@ -10,14 +10,15 @@ import { agentFromEnv, SuggestError, suggestMerges } from './core/suggest.ts'
 import { projectPrompt, projectTarget, workspaceName } from './core/project-send.ts'
 import { createWorkspaceWithCli } from './core/workspace-cli.ts'
 import { formatLine, parseLine } from './core/line.ts'
+import { sortTasks, SORTS, type SortMode } from './core/order.ts'
 import { canonicalProject, groupByProject, matchOrcaProject, summarizeProjects, type OrcaProject } from './core/projects.ts'
 import type { LoadedProjects } from './core/orca-projects.ts'
 import { defaultSendStatus, firstOfKind, KIND_LABELS, resolveStatus, StatusError, type StatusOp } from './core/statuses.ts'
 import { StoreError, TaskStore } from './core/store.ts'
-import { activeHandoff, findTask, isClosed, lastChat, TaskInputError, TaskNotFoundError } from './core/tasks.ts'
+import { activeHandoff, filterTasks, findTask, isClosed, lastChat, TaskInputError, TaskNotFoundError } from './core/tasks.ts'
 import { PRIORITIES, PROJECT_AGENTS, SEND_TYPES, type ProjectAgent, STATUS_COLORS, STATUS_KINDS, STATUSES, VIEWS, type NewTask, type SendType, type StatusColor, type StatusDef, type StatusKind, type TaskStatus, type Priority, type Task, type TaskFilter, type TaskPatch, type View } from './core/types.ts'
 
-export const VERSION = '0.6.6'
+export const VERSION = '0.7.0'
 
 export interface CliIo {
   stdout: (text: string) => void
@@ -80,15 +81,24 @@ List filters
   --due-from <day>         Due on or after <day>
   --due-to <day>           Due on or before <day>
   --overdue                Open and past due: before today, or today at a time already past
+  --start-from <day>       Planned to start on or after <day>
+  --start-to <day>         Planned to start on or before <day>
+  --not-started            Its start day is after the run date: not to be worked on yet
+  --started                No start day, or one on or before the run date: can be worked on
   --with-bot | --no-bot    Sent to a bot (and not taken back) / not
   --no-due | --has-due     Without / with a due day
-  --view <view>            today | upcoming | inbox | done, as in the panel
+  --view <view>            today | upcoming | inbox | done, as in the panel; a task without a due
+                           day whose start day is after the run date is upcoming, not inbox
   --project <name>         In that project
   --tag <tag>              Has the tag (repeat for several)
   --source <text>          Exactly this source
   --search <text>          Text in the title or notes
   --limit <n>              At most n tasks
   --group project          Group the tasks by project (JSON: {"groups":[...]})
+  --sort <order>           due (default): due day, priority, age | smart: overdue, due on the
+                           run date, then what can be worked on by priority, then what starts
+                           later (see the README) | manual: by status, in the order dragged in the panel
+                           | start: start day | priority. Open, then on hold, then closed
 
 Fields (add, edit)
   --title <text>           edit: the new title
@@ -96,13 +106,15 @@ Fields (add, edit)
   --due <day>              Due day, optionally with a time: fri, fri@15:30, 2026-11-25T09:00;
                            "none" clears
   --time <HH:MM>           A time on the due day (15:30, 9am); "none" leaves only the day
+  --start <day>            Planned start day, the same words as --due (mon, +3d, fri@09:00);
+                           "none" clears. Refused when it is after the due day
   --priority <p>           urgent | high | medium | low | none
   --project <name>         Project; "none" clears. A name that matches an Orca project
                            (any case, - or space) is stored as that project's exact name
   --tag <tag>              add: a tag (repeat); edit: replaces the tags (repeat)
   --add-tag / --remove-tag edit: one tag more / less (repeat)
   --source <text>          Where it came from: an issue URL, chat:<id>, issue:<id>...
-  --parse                  add: read !high @project #tag due:... markers out of the title
+  --parse                  add: read !high @project #tag due:... start:... markers out of the title
   --dedupe                 add: if a task with the same --source exists, return it instead (the
                            task it was merged into, when it was merged)
   --done                   add: add it already completed
@@ -179,6 +191,7 @@ const FIELD_OPTIONS: OptionSpec = {
   notes: 'value',
   due: 'value',
   time: 'value',
+  start: 'value',
   priority: 'value',
   project: 'value',
   tag: 'list',
@@ -197,6 +210,11 @@ const SPECS: Record<string, OptionSpec> = {
     'due-from': 'value',
     'due-to': 'value',
     overdue: 'flag',
+    'start-from': 'value',
+    'start-to': 'value',
+    'not-started': 'flag',
+    started: 'flag',
+    sort: 'value',
     'no-due': 'flag',
     'has-due': 'flag',
     view: 'value',
@@ -320,6 +338,7 @@ function describe(task: Task): string {
   // print as they did before statuses.
   const def = known.find((s) => s.id === task.state)
   if (def && known.length > 0 && firstOfKind(known, def.kind).id !== def.id) meta.push(`status ${def.name}`)
+  if (task.start) meta.push(`start ${task.start}${task.start_time ? ` ${task.start_time}` : ''}`)
   if (task.due) meta.push(`due ${task.due}${task.due_time ? ` ${task.due_time}` : ''}`)
   if (task.priority !== 'none') meta.push(`!${task.priority}`)
   if (task.project) meta.push(`@${task.project}`)
@@ -471,6 +490,15 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
           filter.overdue = true
           filter.statuses = ['open']
         }
+        const startFrom = str(options, 'start-from')
+        if (startFrom) filter.startFrom = parseDay(startFrom, today) ?? undefined
+        const startTo = str(options, 'start-to')
+        if (startTo) filter.startTo = parseDay(startTo, today) ?? undefined
+        if (options['not-started'] && options.started) throw new UsageError('give only one of --started, --not-started')
+        if (options['not-started']) filter.started = false
+        if (options.started) filter.started = true
+        const sortText = str(options, 'sort') ?? 'due'
+        if (!(SORTS as readonly string[]).includes(sortText)) throw new UsageError(`--sort must be one of ${SORTS.join(', ')}`)
         if (options['with-bot'] && options['no-bot']) throw new UsageError('give only one of --with-bot, --no-bot')
         if (options['with-bot']) filter.withBot = true
         if (options['no-bot']) filter.withBot = false
@@ -482,7 +510,9 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
         filter.tags = list(options, 'tag')
         filter.source = str(options, 'source')
         filter.text = str(options, 'search')
-        let tasks = await store.list(filter)
+        const file = await store.read()
+        const time = localTime(now())
+        let tasks = sortTasks(filterTasks(file.tasks, filter, today, time), sortText as SortMode, { today, time, statuses: known, all: file.tasks })
         const limit = str(options, 'limit')
         if (limit !== undefined) {
           const n = Number(limit)
@@ -901,6 +931,12 @@ function fieldsFrom(options: Parsed['options'], today: string, command: 'add' | 
   if (time !== undefined) {
     patch.due_time = parseTime(time)
     if (command === 'add' && patch.due_time !== null && !patch.due) throw new UsageError('--time needs a due day: --due <day> --time <HH:MM>, or --due fri@15:30')
+  }
+  const start = str(options, 'start')
+  if (start !== undefined) {
+    const parsed = parseDue(start, today)
+    patch.start = parsed.day
+    patch.start_time = parsed.time
   }
   const priority = str(options, 'priority')
   if (priority !== undefined) patch.priority = priorityOf(priority)

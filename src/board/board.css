@@ -26,6 +26,7 @@
   --orange: color-mix(in oklab, oklch(0.63 0.2 35) 80%, var(--fg));
   --blue: oklch(0.62 0.17 255);
   --green: oklch(0.64 0.15 150);
+  --teal: color-mix(in oklab, oklch(0.6 0.11 195) 85%, var(--fg));
   /* Status colours: the same names the panel and tasks.json use. */
   --st-gray: var(--muted-fg);
   --st-blue: var(--blue);
@@ -347,6 +348,13 @@ textarea {
 .chip.today {
   color: var(--amber);
   background: color-mix(in oklab, var(--amber) 14%, transparent);
+}
+.chip.start {
+  color: var(--teal);
+  background: color-mix(in oklab, var(--teal) 10%, transparent);
+}
+.chip.start.today {
+  background: color-mix(in oklab, var(--teal) 18%, transparent);
 }
 .chip.prio-urgent {
   color: var(--destructive);
@@ -741,10 +749,10 @@ body.dragging-task .quick {
   flex-wrap: wrap;
 }
 .field .input[type='date'] {
-  width: 140px;
+  width: 130px;
 }
 .field .input[type='time'] {
-  width: 100px;
+  width: 90px;
 }
 .field .select {
   flex: 1;

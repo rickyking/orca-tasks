@@ -87,8 +87,9 @@ test('add, list, complete: the loop an agent runs', async () => {
     { title: 'Reply to Alice', due: '2026-11-24', priority: 'high', project: 'ops', tags: ['chat'], source: 'chat:msg_1', notes: 'about the budget', done_at: null }
   )
   // Every documented field is there (0.3.0 added due_time and handoffs, 0.4.0 state, state_name
-  // and closed_at; the 0.2.0 ones are unchanged).
-  assert.deepEqual(Object.keys(task).sort(), ['closed_at', 'created_at', 'done_at', 'due', 'due_time', 'handoffs', 'held_at', 'id', 'notes', 'priority', 'project', 'source', 'state', 'state_name', 'status', 'tags', 'title', 'updated_at', 'waiting_on'])
+  // and closed_at, 0.7.0 start and start_time; the 0.2.0 ones are unchanged).
+  assert.deepEqual(Object.keys(task).sort(), ['closed_at', 'created_at', 'done_at', 'due', 'due_time', 'handoffs', 'held_at', 'id', 'notes', 'priority', 'project', 'source', 'start', 'start_time', 'state', 'state_name', 'status', 'tags', 'title', 'updated_at', 'waiting_on'])
+  assert.deepEqual([task.start, task.start_time], [null, null])
   assert.deepEqual({ status: task.status, state: task.state, state_name: task.state_name, closed_at: task.closed_at }, { status: 'open', state: 'todo', state_name: 'To Do', closed_at: null })
 
   const listed = await t.cli('list', '--json')
@@ -577,5 +578,59 @@ test('send --to-project: dry run shows the workspace and the prompt; a send runs
   assert.ok(created)
   assert.deepEqual(created.slice(2, 8), ['--project', 'online-store', '--name', `fix-the-login-bug-${task.id.slice(2, 6)}`, '--agent', 'claude'])
   assert.equal((await t.cli('get', task.id, '--json')).json.task.workspaces, undefined, 'nothing recorded when the create failed')
+  await t.done()
+})
+
+test('start days: add and edit --start, --parse start:, list filters and --sort, JSON, refused after the due day', async () => {
+  // The run date is Monday 7 December 2026.
+  const t = await setup(new Date(2026, 11, 7, 10))
+  const add = async (...args: string[]) => {
+    const r = await t.cli('add', ...args, '--json')
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    return r.json.task
+  }
+  const offsite = await add('Plan the offsite', '--priority', 'urgent', '--start', 'wed@9:30')
+  assert.deepEqual([offsite.start, offsite.start_time, offsite.due], ['2026-12-09', '09:30', null])
+  const parsed = await add('Order a laptop !high start:+1w', '--parse')
+  assert.deepEqual([parsed.title, parsed.start, parsed.start_time], ['Order a laptop', '2026-12-14', null])
+  const docs = await add('Update the docs', '--priority', 'high', '--start', '2026-12-01')
+  const blog = await add('Write the blog post', '--priority', 'high', '--due', 'fri')
+  const invoice = await add('Send the invoice', '--priority', 'low', '--due', '2026-12-03')
+  await add('Fix the login bug', '--priority', 'urgent')
+
+  // A start after the due day is refused, and says why.
+  const late = await t.cli('add', 'Backwards', '--start', 'fri', '--due', 'wed', '--json')
+  assert.equal(late.code, 2)
+  assert.match(late.json.error.message, /the start day \(2026-12-11\) is after the due day \(2026-12-09\)/)
+  const lateEdit = await t.cli('edit', blog.id, '--start', '+2w')
+  assert.equal(lateEdit.code, 2)
+  assert.match(lateEdit.stderr, /after the due day/)
+  const early = await t.cli('edit', offsite.id, '--due', 'tue')
+  assert.equal(early.code, 2, 'nor a due day before the start')
+
+  // Edit: set, move, clear.
+  const edited = await t.cli('edit', blog.id, '--start', 'tomorrow', '--json')
+  assert.deepEqual([edited.json.task.start, edited.json.task.start_time], ['2026-12-08', null])
+  const text = await t.cli('get', blog.id)
+  assert.match(text.stdout, /start 2026-12-08, due 2026-12-11/)
+  const cleared = await t.cli('edit', blog.id, '--start', 'none', '--json')
+  assert.deepEqual([cleared.json.task.start, cleared.json.task.start_time], [null, null])
+  assert.equal((await t.cli('edit', blog.id, '--start', 'soon')).code, 2)
+
+  const ids = async (...args: string[]) => (await t.cli('list', ...args, '--json')).json.tasks.map((x: { title: string }) => x.title)
+  assert.deepEqual(await ids('--not-started'), ['Plan the offsite', 'Order a laptop'])
+  assert.deepEqual(await ids('--started', '--sort', 'priority'), ['Fix the login bug', 'Write the blog post', 'Update the docs', 'Send the invoice'])
+  assert.deepEqual(await ids('--start-from', 'today', '--start-to', '+3d'), ['Plan the offsite'])
+  assert.deepEqual(await ids('--start-to', 'today'), ['Update the docs'])
+  assert.deepEqual(await ids('--view', 'upcoming'), ['Write the blog post', 'Plan the offsite', 'Order a laptop'], 'a future start without a due day is upcoming')
+  assert.deepEqual(await ids('--view', 'inbox'), ['Fix the login bug', 'Update the docs'])
+  assert.deepEqual(await ids('--sort', 'smart'), ['Send the invoice', 'Fix the login bug', 'Write the blog post', 'Update the docs', 'Plan the offsite', 'Order a laptop'])
+  assert.deepEqual(await ids('--sort', 'start'), ['Update the docs', 'Plan the offsite', 'Order a laptop', 'Send the invoice', 'Write the blog post', 'Fix the login bug'])
+  assert.deepEqual(await ids(), ['Send the invoice', 'Write the blog post', 'Plan the offsite', 'Fix the login bug', 'Order a laptop', 'Update the docs'], 'the default order is the due order it always was')
+  assert.equal((await t.cli('list', '--sort', 'random')).code, 2)
+  assert.equal((await t.cli('list', '--started', '--not-started')).code, 2)
+  const line = await t.cli('list', '--not-started', '--format', 'line')
+  assert.match(line.stdout, /- \[ \] Plan the offsite !urgent start:2026-12-09@09:30/)
+  assert.ok(invoice.id && docs.id)
   await t.done()
 })

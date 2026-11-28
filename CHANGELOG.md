@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.7.0
+
+**A planned start day, a smart order, and start reminders**
+
+No change to the access the plugin asks for: updating does not ask you to approve it again. The
+data keeps schema 3; `start` and `start_time` are only on tasks that have a start day.
+
+- **Start day.** A task can have a planned start day, with a time or without (`start`,
+  `start_time`). It may not come after the due day: the CLI, quick add, the details pane and the
+  worker refuse that and name both days. The details pane has a **Start** field (the same day and
+  time pickers as Due; each picker stops at the other's day). Rows and cards show "starts Wed"
+  while the start day is ahead, "starts today" on it, and nothing once it has passed.
+- **Views.** An open task with no due day and a start day after the run date is under Upcoming
+  (`--view upcoming`, the panel's Upcoming), not the Inbox (`--view inbox`, No due day). The Today
+  view is unchanged: due on or before the run date.
+- **CLI.** `add --start <day>`, `edit --start <day|none>` (the words `--due` takes, with a time:
+  `mon@9:30`); `--parse` and the inbox read `start:<day>` (an inbox line whose start is after its
+  due comes in without the start); `list --start-from`, `--start-to`, `--not-started`, `--started`;
+  `list --sort smart|manual|due|start|priority` (default `due`, the order `list` always had). JSON
+  has `start` and `start_time` on every task, null when none; `--format line` writes `start:`.
+- **Smart order.** Overdue (the oldest first), then due on the run date (by time), then what can
+  be worked on by priority, due day and start day, then what starts later by start day. On-hold
+  tasks by how long they have waited. The README explains it with a worked example. In the panel
+  and the board, **Manual** or **Smart** in the header, kept per view (the sidebar's list, the
+  board's list, the board's columns). Smart order never writes `rank`: Manual order stays as
+  dragged. In smart order a drag only changes the status.
+- **Start reminders.** "Ready to start: <title>" when an open task's start day comes, at its start
+  time or at the reminder time, once per task and start day, kept in `reminders.json` (`started`).
+  None for done, cancelled or on-hold tasks, nor for a task due that same day while due reminders
+  are on. Like due reminders, one more than 12 hours late (Orca closed) is recorded and not shown.
+  On by default; the switch is in **Statuses** → **Reminders**. It is a plugin setting
+  (`startReminders`) not declared in the manifest, because a declared setting makes Orca ask every
+  user to approve the update again.
+- Merging keeps the kept task's start day, unless the merged due day comes before it.
+- The status bar's tooltip counts the tasks that start on the run date; its text is unchanged.
+- The details pane's **Clear** buttons for the due and start days are ✕ icons, so a day and a time
+  fit on one line.
+- Tests: the field, the line format, the views and filters, the chip, every order (table-driven,
+  the README's example among them), the reminder rules, a 0.6.6 `tasks.json` read and written back
+  unchanged, the CLI flags, the worker's start reminders over a restart and the switch, and in
+  Chrome: Manual and Smart per view, a drop in smart order, the Start field and chip, the switch.
+
 ## 0.6.6
 
 **Navigation logging off by default; Cmd+[ for a mouse's back button**
