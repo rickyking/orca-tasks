@@ -43,9 +43,9 @@ within a couple of seconds, and when you tick one off the bot sees that too.
 - **Manual or smart order.** Within each status you drag tasks into your own order, or switch the
   view to the smart order (see [Smart order](#smart-order)). The sidebar's list, the board's list
   and the board's columns each keep their own choice, and your manual order stays as you left it.
-- **Full screen.** The board in a layout for a whole surface, from a narrow floating workspace to
-  a maximised one on a large monitor, with the details beside the list or under it. See
-  [Full screen](#full-screen).
+- **Floating workspace or main area.** The board lives in Orca's floating workspace
+  (recommended) or as a tab of a workspace, and fits either, from a narrow panel to a large
+  monitor. See [Where to open the board](#where-to-open-the-board).
 - **Reminders.** You get an Orca notification when an open task comes due, and "Ready to start"
   when its start day comes. The status bar shows `12 open · 3 high · 2 overdue`.
 - **Send to a bot.** Hand a task to the bot of its Orca project, the main bot "Orca", or any other.
@@ -118,42 +118,41 @@ the same order (open, then on hold, then closed); `list` without `--sort` keeps 
   is shown at once; one more than 12 hours late is missed: recorded in `reminders.json` and never
   shown. Due and start reminders work the same way here.
 
-## Full screen
+## Where to open the board
 
-**Open it** with ⤢ in the panel's header, or **Agent Tasks: Open Full Screen** in the command
-palette:
+The board opens in one of two places. **Board** in the panel's header opens it where you opened
+it last; **▾** beside it lists both:
 
-- **Floating workspace switched on in Orca and closed:** Orca opens it maximised. Orca lets a
-  plugin open the floating workspace but not choose its tab, so the board shows there once its tab
-  is there. To put it there once: open the floating workspace (Cmd+Option+A), press **+** in its
-  tab bar and choose **Open Agent Tasks board**. Leave that tab open: Open Full Screen comes back
-  to it rather than making another board file.
-- **Otherwise** (the floating workspace off, or open already): the board opens as an editor tab
-  of the focused workspace, as the **Board** button does.
+- **Floating workspace (recommended).** Orca's floating workspace, the panel it shows over any
+  workspace. The board stays there whichever workspace you are in. Orca lets a plugin show the
+  floating workspace but not open a file in it, so it shows it **full window** (Orca's
+  *maximise*; a plugin can show it no other way), and only while it is switched on in Orca and
+  closed. The palette has the same: **Agent Tasks: Open Board in the Floating Workspace**.
+- **Main area.** The board as a tab of the focused workspace, from a `.agenttasks` file saved at
+  its top (**Agent Tasks: Open Board in the Main Area**, Cmd+Shift+X).
 
-Then the boards switch to the full-screen layout: open ones at once, one that opens later when it
-starts. Each board takes each such request once, so one you have left stays left.
+**The first time**, in the floating workspace, press **+** and choose **Open Agent Tasks board**.
+It stays there; the panel says so when there is no board there yet. (When Orca's settings keep
+the floating workspace in a folder of your own, the panel cannot look there and gives the step
+each time.)
 
-**Leave it** with ⤡ in the board's toolbar (back to the usual layout); the floating workspace
-closes or shrinks with its own buttons, or Cmd+Option+A. ⤢ in the board's toolbar turns the
-layout on in any tab. The board remembers it, with its view, order and filters.
+**Name the tab.** Orca names that tab `untitled.agenttasks`, and a plugin cannot name it. Double-
+click the name on the tab (or right-click the tab, or the path above the board, and choose
+**Rename**), type `Agent Tasks` and press Enter; Orca keeps `.agenttasks`. The board shows this
+as a hint until you rename the tab or dismiss the hint.
 
-**The layout**, by the width the board has:
+**The board fits its surface**, from a narrow floating workspace to a maximised one:
 
 - One compact toolbar: the view, search, Show, project, Manual or Smart, the counts and the
-  buttons on one row; quick add joins it from 1280 px wide, else it has a row of its own.
+  buttons; quick add joins that row from 1440 px wide, else it has a row of its own.
 - From 900 px wide the details are docked beside the list or the board, a third of the width
   (340 to 480 px); narrower, they are stacked under them. Neither covers the other.
 - Board columns share the width, at least 220 px each (250 from 900 px, 290 from 1600 px); when
   they do not fit, the board scrolls sideways inside itself, never the page.
-- Every key works as elsewhere: Esc, Cmd+[ and Cmd+] back and forward, N for quick add, J/K, X.
 
-**The tab's name** is Orca's: **Open Agent Tasks board** makes an untitled file
-(`untitled.agenttasks`) in the folder of the workspace it is pressed in, and a plugin can set
-neither that name nor the tab's label or path. Keep one board tab open and come back to it with
-Open Full Screen or the **Board** button rather than making another.
+![▾ beside the panel's Board button: the floating workspace (recommended) and the main area, with the step for the first time](docs/screenshots/open-board-menu-light.png)
 
-![Full screen at the size of a maximised floating workspace: the board's columns in smart order, the details docked beside them](docs/screenshots/full-screen-light.png)
+![The board while its tab in the floating workspace is still called untitled.agenttasks: the hint says how to rename it](docs/screenshots/rename-hint-light.png)
 
 ## Requirements
 
@@ -181,10 +180,11 @@ Then:
 
 - **The panel**: the check icon in the right sidebar's activity bar, or **Cmd+Shift+U**
   (Ctrl+Shift+U on Windows and Linux) to show or hide the sidebar.
-- **The board**: **+** in the tab bar → **Open Agent Tasks board**. To reopen it with
-  **Cmd+Shift+X** (Ctrl+Shift+X) or the panel's **Board** button, save that tab as
-  `Agent Tasks.agenttasks` at the top of a workspace. The file stays empty, because the tasks come
-  from `~/.orca-tasks`. See [The board](docs/reference.md#the-board).
+- **The board**: in Orca's floating workspace (recommended), press **+** and choose **Open Agent
+  Tasks board**; the panel's **Board** button shows it from then on. Or, for the main area, save
+  that tab as `Agent Tasks.agenttasks` at the top of a workspace and open it with **Cmd+Shift+X**
+  (Ctrl+Shift+X). The file stays empty, because the tasks come from `~/.orca-tasks`. See
+  [Where to open the board](#where-to-open-the-board).
 - **The CLI**: see [For agents](#for-agents) below.
 
 ## Access it asks for, and why
@@ -198,13 +198,14 @@ plugin has a status bar item. The capabilities it asks for:
 | --- | --- |
 | `settings:own` | Its own settings: due reminders, the reminder time, the Simple Todo inbox (below), and start reminders (switched in Statuses, not listed in Orca's Settings). |
 | `workspace:read` | Reading your Orca projects (`project.list`), so a task's project matches one exactly. Reading their workspaces (`workspace.list`), to open one and to show what a project agent is doing. |
-| `workspace:write` | Opening a project's workspace when you press its button (`workspace.open`), opening the board file (`editor.open`), and opening Orca's floating workspace maximised for **Open Full Screen** (`commands.run` with `floatingWorkspace.maximize`). |
+| `workspace:write` | Opening a project's workspace when you press its button (`workspace.open`), opening the board file (`editor.open`), and showing Orca's floating workspace for the board (`commands.run` with `floatingWorkspace.maximize`). |
 | `notifications:show` | Due and start reminders. |
 | `terminal:send`, `terminal:read` | **Send to a bot.** Orca's mail needs a sender, so the plugin opens a background terminal in the focused workspace and runs `orca-tasks send` in it (`terminal.create`). It then reads the terminal's output for errors (`terminal.read`) and closes it (`terminal.close`). This happens only when you press Send. |
 | `workspace:create`, `agent:launch` | **Send to the project.** It creates a workspace in the task's project with Claude Code or Codex, and the task as the agent's first prompt (`workspace.create`). This happens only when you press Send. |
 
-**Updating to 0.7.0 asks you to approve the plugin again**, once: it adds the command **Agent
-Tasks: Open Full Screen**. The capabilities above are the same as in 0.6.6.
+**Updating to 0.7.1 asks you to approve the plugin again**, once: it adds the command **Agent
+Tasks: Open Board in the Floating Workspace** (0.7.0's **Open Full Screen** is gone). The
+capabilities above are the same as in 0.6.6.
 
 Besides the capabilities, the worker runs two programs on your machine:
 
@@ -308,8 +309,8 @@ statuses, bots, merging and the inbox.
 | Command (palette) | macOS | Windows and Linux |
 | --- | --- | --- |
 | **Agent Tasks: Show or Hide Sidebar** | Cmd+Shift+U | Ctrl+Shift+U |
-| **Agent Tasks: Open Board** | Cmd+Shift+X | Ctrl+Shift+X |
-| **Agent Tasks: Open Full Screen** | none (add one in Settings → Shortcuts) | none |
+| **Agent Tasks: Open Board in the Main Area** | Cmd+Shift+X | Ctrl+Shift+X |
+| **Agent Tasks: Open Board in the Floating Workspace** | none (add one in Settings → Shortcuts) | none |
 
 You can change them in Settings → **Shortcuts**, group **Plugins**. In the panel and on the board,
 J/K or the arrows move, Enter opens, X or Space ticks, P puts on hold, C cancels, N adds, Esc

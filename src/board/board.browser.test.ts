@@ -1118,7 +1118,7 @@ test('order and start: manual or smart per view, a drop in smart order only move
   }
 })
 
-test('full screen: stacked details at 700 px, docked at 1400, no sideways page scroll, keys work, remembered; the sidebar opens it', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
+test('the board layout follows its width: stacked details at 700 px, docked at 1400, no sideways page scroll, keys work', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
   const { server, port } = await serve()
   const browser = await Browser.open()
   const base = `http://127.0.0.1:${port}`
@@ -1131,11 +1131,8 @@ test('full screen: stacked details at 700 px, docked at 1400, no sideways page s
   const noSidewaysScroll = () => browser.eval<boolean>(`document.documentElement.scrollWidth <= window.innerWidth && document.body.scrollWidth <= window.innerWidth`)
   try {
     await browser.load(`${base}/board`, 700, 900)
-    assert.equal(await browser.eval(`document.querySelector('[data-full]').getAttribute('aria-label')`), 'Full screen')
-    await browser.eval(`document.querySelector('[data-full]').click()`)
-    await sleep(100)
-    assert.deepEqual(await browser.eval(`[document.documentElement.classList.contains('full'), document.documentElement.dataset.details, document.documentElement.hasAttribute('data-quick-inline')]`), [true, 'stacked', false])
-    assert.equal((await browser.eval<{ input: { set?: { full?: boolean } } }[]>(`window.__calls.filter((c) => c.name === 'tasks.uiState')`)).at(-1)?.input.set?.full, true, 'remembered with the view')
+    assert.deepEqual(await browser.eval(`[document.documentElement.classList.contains('adaptive'), document.documentElement.dataset.details, document.documentElement.hasAttribute('data-quick-inline')]`), [true, 'stacked', false])
+    assert.equal(await browser.eval(`!!document.querySelector('[data-full], [aria-label*="full screen" i]')`), false, 'no full-screen mode to switch')
 
     // Stacked: the list stays above the details, both showing.
     await browser.click(await browser.point('.row', 'Send the board memo'))
@@ -1164,41 +1161,76 @@ test('full screen: stacked details at 700 px, docked at 1400, no sideways page s
     await browser.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false })
     await sleep(200)
     await browser.click(await browser.point('.row', 'Send the board memo'))
-    assert.deepEqual(await browser.eval(`[document.documentElement.dataset.details, document.documentElement.hasAttribute('data-quick-inline')]`), ['docked', true])
+    assert.deepEqual(await browser.eval(`[document.documentElement.dataset.details, document.documentElement.hasAttribute('data-quick-inline')]`), ['docked', false])
     const wideMain = await rect('.main')
     const widePane = await rect('.details')
     assert.ok(widePane.left >= wideMain.right - 1 && Math.abs(widePane.right - widePane.left - 467) <= 2, `${widePane.left} ${widePane.right} ${wideMain.right}`)
     assert.equal(await noSidewaysScroll(), true)
 
-    // Leaving full screen: the usual layout again.
-    await browser.eval(`document.querySelector('[data-full]').click()`)
-    await sleep(100)
-    assert.equal(await browser.eval(`document.documentElement.classList.contains('full')`), false)
-
-    // Open Full Screen from the sidebar: the worker opens the floating workspace (or the tab) and
-    // says so; an open board switches to full screen when the worker tells it to.
+    // The sidebar keeps its own narrow layout.
     await browser.load(`${base}/sidebar`, 380, 900)
-    await browser.eval(`document.querySelector('[data-full]').click()`)
+    assert.equal(await browser.eval(`document.documentElement.classList.contains('adaptive')`), false)
+  } finally {
+    await browser.close()
+    server.close()
+  }
+})
+
+test('where the board opens: Board opens the place chosen last, ▾ lists the floating workspace (recommended) and the main area; the first-time step; the rename hint', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
+  const { server, port } = await serve()
+  const browser = await Browser.open()
+  const base = `http://127.0.0.1:${port}`
+  const notice = () => browser.eval<string>(`document.querySelector('.header-notice .notice')?.textContent ?? ''`)
+  try {
+    await browser.load(`${base}/sidebar`, 380, 900)
+    // The menu: the floating workspace first, marked recommended and chosen to start with.
+    await browser.eval(`document.querySelector('[aria-label="Where to open the board"]').click()`)
     await sleep(200)
-    assert.equal((await browser.eval<unknown[]>(CALLS('tasks.openFullScreen'))).length, 1)
-    assert.match(await browser.eval<string>(`document.querySelector('.notice').textContent`), /floating workspace, maximised/)
-    assert.equal(await browser.eval(`document.documentElement.classList.contains('full')`), false, 'the sidebar itself never goes full screen')
-    await browser.eval(`window.__fullScreen = 'none'`)
-    await browser.eval(`document.querySelector('[data-full]').click()`)
+    assert.deepEqual(
+      await browser.eval(`[...document.querySelectorAll('.place-menu .place-item')].map((b) => [b.dataset.place, b.querySelector('.menu-name').textContent, b.classList.contains('current')])`),
+      [['floating', 'Floating workspace (recommended)', true], ['main', 'Main area', false]]
+    )
+    assert.match(await browser.eval<string>(`document.querySelector('.place-menu .menu-hint').textContent`), /No board there yet\. In the floating workspace, press \+ and choose Open Agent Tasks board\./)
+    // First time: the floating workspace is shown, and the one step is in the bar.
+    await browser.eval(`document.querySelector('.place-menu [data-place="floating"]').click()`)
     await sleep(200)
-    assert.match(await browser.eval<string>(`document.querySelector('.notice').textContent`), /No workspace is open/)
-    assert.equal(await browser.eval(`document.querySelector('.notice').classList.contains('error')`), true, 'opening nothing reads as a failure')
-    await browser.load(`${base}/board`, 1000, 800)
-    assert.equal(await browser.eval(`document.documentElement.classList.contains('full')`), false)
-    await browser.eval(`window.orca.plugin.request('tasks.openFullScreen')`)
+    assert.equal((await browser.eval<unknown[]>(CALLS('tasks.openBoardFloating'))).length, 1)
+    assert.match(await notice(), /full window\. No board there yet\. In the floating workspace, press \+ and choose Open Agent Tasks board\. It stays there\./)
+    // A board there: shown again from Board, and said so.
+    await browser.eval(`window.__floating = { known: true, boards: ['untitled.agenttasks'] }`)
+    await browser.eval(`document.querySelector('[data-board-open]').click()`)
     await sleep(200)
-    assert.equal(await browser.eval(`document.documentElement.classList.contains('full')`), true)
-    // Left by hand, it stays left: each request is taken once.
-    await browser.eval(`document.querySelector('[data-full]').click()`)
+    assert.equal((await browser.eval<unknown[]>(CALLS('tasks.openBoardFloating'))).length, 2)
+    assert.match(await notice(), /The board is one of its tabs\./)
+    // Orca would not show it (open already, or switched off): said so.
+    await browser.eval(`window.__floatingShown = false`)
+    await browser.eval(`document.querySelector('[data-board-open]').click()`)
+    await sleep(200)
+    assert.match(await notice(), /did not open the floating workspace/)
+    // The main area, chosen in the menu, is what Board opens from then on.
+    await browser.eval(`document.querySelector('[aria-label="Where to open the board"]').click()`)
     await sleep(100)
-    const seen = await browser.eval<string>(`JSON.parse(localStorage.getItem('agent-tasks-board')).fullSeen`)
-    assert.ok(seen)
-    assert.equal(await browser.eval(`document.documentElement.classList.contains('full')`), false)
+    await browser.eval(`document.querySelector('.place-menu [data-place="main"]').click()`)
+    await sleep(200)
+    await browser.eval(`document.querySelector('[data-board-open]').click()`)
+    await sleep(200)
+    assert.equal((await browser.eval<unknown[]>(CALLS('tasks.openBoard'))).length, 2)
+    assert.equal((await browser.eval<unknown[]>(CALLS('tasks.openBoardFloating'))).length, 3)
+    assert.equal((await browser.eval<{ input: { set?: { place?: string } } }[]>(`window.__calls.filter((c) => c.name === 'tasks.uiState')`)).at(-1)?.input.set?.place, 'main', 'remembered')
+
+    // The board: the rename hint while the floating workspace's board is untitled, until dismissed.
+    await browser.load(`${base}/board`, 1280, 800)
+    assert.equal(await browser.eval(`!!document.querySelector('.rename-hint')`), false, 'no hint without an untitled board there')
+    await browser.load(`${base}/board?floating=${encodeURIComponent('Agent Tasks.agenttasks')}`, 1280, 800)
+    await sleep(100)
+    assert.equal(await browser.eval(`!!document.querySelector('.rename-hint')`), false, 'no hint for a board already named')
+    await browser.load(`${base}/board?floating=untitled.agenttasks`, 1280, 800)
+    await sleep(100)
+    assert.match(await browser.eval<string>(`document.querySelector('.rename-hint').textContent`), /tab in the floating workspace is called untitled\.agenttasks\. To name it Agent Tasks: double-click the name on the tab/)
+    await browser.eval(`document.querySelector('[aria-label="Dismiss the hint"]').click()`)
+    await sleep(100)
+    assert.equal(await browser.eval(`!!document.querySelector('.rename-hint')`), false)
+    assert.equal((await browser.eval<{ input: { set?: { hintDismissed?: boolean } } }[]>(`window.__calls.filter((c) => c.name === 'tasks.uiState')`)).at(-1)?.input.set?.hintDismissed, true, 'remembered')
   } finally {
     await browser.close()
     server.close()
@@ -1258,20 +1290,27 @@ test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome foun
       await browser.click(await browser.point('.row', 'Plan the January launch'))
       await sleep(300)
       await save(`start-details-${theme}`)
-      // Full screen: the board's columns with the details docked, at a maximised floating
-      // workspace's size; and the list with the details stacked, at a narrow one's.
+      // The board fills a large surface (a maximised floating workspace): columns, details
+      // docked; and a narrow one (a floating workspace beside other windows): details stacked.
       await browser.load(`${base}/board?demo&theme=${theme}`, 1600, 1000)
-      await browser.eval(`document.querySelector('[data-full]').click()`)
       await clickButton('', 'Board')
       await browser.eval(`(() => { const s = document.querySelector('select[aria-label="Order"]'); s.value = 'smart'; s.dispatchEvent(new Event('change')) })()`)
       await browser.click(await browser.point('.card', 'Plan the January launch'))
       await sleep(300)
-      await save(`full-screen-${theme}`)
+      await save(`board-wide-${theme}`)
       await browser.load(`${base}/board?demo&theme=${theme}`, 700, 900)
-      await browser.eval(`document.querySelector('[data-full]').click()`)
       await browser.click(await browser.point('.row', 'Write the release notes'))
       await sleep(300)
-      await save(`full-screen-narrow-${theme}`)
+      await save(`board-narrow-${theme}`)
+      // Where to open the board: ▾ beside the sidebar's Board button.
+      await browser.load(`${base}/sidebar?demo&theme=${theme}`, 380, 800)
+      await browser.eval(`document.querySelector('[aria-label="Where to open the board"]').click()`)
+      await sleep(300)
+      await save(`open-board-menu-${theme}`)
+      // The board while the floating workspace's board tab is still called untitled.agenttasks.
+      await browser.load(`${base}/board?demo&theme=${theme}&floating=untitled.agenttasks`, 1280, 800)
+      await sleep(300)
+      await save(`rename-hint-${theme}`)
     }
     // The plugin page's cover: the board, 16:10 at 1600×1000.
     await browser.load(`${base}/board?demo&theme=light`, 1600, 1000)

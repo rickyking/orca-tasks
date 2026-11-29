@@ -24,6 +24,7 @@ import { groupByProject } from '../core/projects.ts'
 import { botReplied, bySection as groupByStatus, dropOrder, DUE_FILTERS, dayLabel, dueLabel, matchesDue, orderSection, startLabel, visibleStatuses, type DueFilter } from '../core/sections.ts'
 import { PANEL_SORTS, sortTasks, type SortMode } from '../core/order.ts'
 import { fullLayout } from './layout.ts'
+import { FIRST_STEP, isUntitledBoard, renameHint, type BoardPlace, type FloatingBoards } from '../core/board-place.ts'
 import { DEFAULT_STATUSES, defaultSendStatus, firstOfKind, KIND_LABELS, type StatusOp } from '../core/statuses.ts'
 import { activeHandoff, compareTasks, currentStatus, doneDay, isClosed, isOverdue, lastChat, lastWorkspace, viewCounts } from '../core/tasks.ts'
 import { PRIORITIES, STATUS_COLORS, STATUS_KINDS, type Handoff, type Priority, type ProjectAgent, type ProjectSend, type SendType, type StatusColor, type StatusDef, type StatusKind, type Task, type TaskPatch } from '../core/types.ts'
@@ -99,11 +100,11 @@ interface Saved {
   /** The order within each status, per view (the list, the board's columns): the person's own
    *  (manual, dragged into place) or the smart order. */
   sort: Record<ViewMode, SortMode>
-  /** The board's full-screen layout (layout.ts); never in the sidebar. */
-  full: boolean
-  /** The latest Open Full Screen request this board took (the worker's `fullScreenAt`), so it
-   *  takes each one once. */
-  fullSeen: string
+  /** Where the sidebar's Board button opens the board: the floating workspace (recommended) or
+   *  the main area; the last one chosen. */
+  place: BoardPlace
+  /** The board's hint about renaming an untitled tab was dismissed. */
+  hintDismissed: boolean
 }
 
 const SURFACE = SIDEBAR ? 'sidebar' : 'board'
@@ -153,8 +154,10 @@ const state = {
   detailsKey: '',
   byProject: saved.byProject,
   sort: saved.sort,
-  full: saved.full,
-  fullSeen: saved.fullSeen,
+  place: saved.place,
+  hintDismissed: saved.hintDismissed,
+  /** What the floating workspace's folder holds (the worker's look), for the rename hint. */
+  floating: null as FloatingBoards | null,
   /** Start reminders on or off (the worker's setting), shown in Statuses; null until read. */
   startReminders: null as boolean | null,
   /** Where the CLI and the data are, for the sidebar's "For agents". */
@@ -178,8 +181,8 @@ function savedFrom(value: unknown): Saved {
     closed: raw.closed && typeof raw.closed === 'object' ? { ...raw.closed } : {},
     byProject: raw.byProject === true,
     sort: { list: panelSort(raw.sort?.list), board: panelSort(raw.sort?.board) },
-    full: raw.full === true && !SIDEBAR,
-    fullSeen: typeof raw.fullSeen === 'string' ? raw.fullSeen : ''
+    place: raw.place === 'main' ? 'main' : 'floating',
+    hintDismissed: raw.hintDismissed === true
   }
 }
 
@@ -198,7 +201,7 @@ function sortMode(): SortMode {
 }
 
 function snapshot(): Saved {
-  return { view: state.view, filter: state.filter, project: state.project, closed: state.closed, byProject: state.byProject, sort: state.sort, full: state.full, fullSeen: state.fullSeen }
+  return { view: state.view, filter: state.filter, project: state.project, closed: state.closed, byProject: state.byProject, sort: state.sort, place: state.place, hintDismissed: state.hintDismissed }
 }
 
 /** Remembers what is shown: in the frame's storage when it has one, and with the worker (an
@@ -222,16 +225,13 @@ async function restore(): Promise<void> {
     // No storage: ask the worker.
   }
   try {
-    const { state: kept, fullScreenAt } = await request('tasks.uiState', { surface: SURFACE })
-    // The frame's own storage wins; without it, what the worker kept.
-    if (kept && !local) {
-      Object.assign(state, savedFrom(kept))
-      // What the worker kept is where the history starts, not a step back from the defaults.
-      viewHistory.reset(shownView())
-    }
-    applyLayout()
+    if (local) return
+    const { state: kept } = await request('tasks.uiState', { surface: SURFACE })
+    if (!kept) return
+    Object.assign(state, savedFrom(kept))
+    // What the worker kept is where the history starts, not a step back from the defaults.
+    viewHistory.reset(shownView())
     render()
-    takeFullScreen(fullScreenAt)
   } catch {
     // An older worker: start from the defaults.
   }
@@ -650,19 +650,15 @@ function buildFrame() {
     SIDEBAR ? null : 'Suggest merges'
   )
   const help = h('button', { class: 'btn sm icon-only', title: 'Keyboard shortcuts (?)', 'aria-label': 'Keyboard shortcuts', 'aria-expanded': 'false', onclick: () => toggleHelp() }, '?')
-  const boardButton = h('button', { class: 'btn sm', title: 'Open the board in a tab', onclick: () => void openBoard() }, icon('board', 13), 'Board')
-  // The sidebar opens full screen (the floating workspace, or the board's tab); the board turns
-  // its full-screen layout on and off.
-  const fullButton = h(
+  // The sidebar's Board button: opens the board where it was opened last (the floating workspace
+  // to start with); ▾ beside it lists both places.
+  const boardOpen = h('button', { class: 'btn sm split-main', 'data-board-open': '', onclick: () => void openBoardIn(state.place) }, icon('board', 13), 'Board')
+  const boardPlaces = h(
     'button',
-    {
-      class: 'btn sm icon-only',
-      'data-full': '',
-      ...(SIDEBAR ? { title: 'Open full screen: the floating workspace maximised, else the board in a tab', 'aria-label': 'Open full screen' } : {}),
-      onclick: () => (SIDEBAR ? void showOpened(() => request('tasks.openFullScreen')) : setFull(!state.full))
-    },
-    icon('maximize', 13)
+    { class: 'btn sm icon-only split-more', 'aria-label': 'Where to open the board', 'aria-haspopup': 'menu', title: 'Where to open the board', onclick: (e: Event) => openPlaceMenu(e.currentTarget as HTMLElement) },
+    icon('chevron', 12)
   )
+  const boardButton = h('div', { class: 'split', role: 'group', 'aria-label': 'Open the board' }, boardOpen, boardPlaces)
   const byProjectBox = h('input', {
     type: 'checkbox',
     onchange: (e: Event) => {
@@ -727,7 +723,7 @@ function buildFrame() {
         'div',
         { class: 'header' },
         h('div', { class: 'quick-add' }, quick),
-        h('div', { class: 'header-row' }, filter, h('span', { class: 'spacer' }), boardButton, fullButton, suggest, settings, help),
+        h('div', { class: 'header-row' }, filter, h('span', { class: 'spacer' }), boardButton, suggest, settings, help),
         h('div', { class: 'header-row' }, stats, overdue),
         h('div', { class: 'header-row' }, sort, h('label', { class: 'check-line' }, byProjectBox, 'Group by project')),
         notice
@@ -749,19 +745,14 @@ function buildFrame() {
       overdue,
       suggest,
       settings,
-      help,
-      fullButton
+      help
     ),
     h('div', { class: 'quick-add' }, quick),
     notice
   )
   if (SIDEBAR) document.body.classList.add('sidebar')
   mountInto(root, h('div', { class: 'app' }, header, body))
-  return { stats, overdue, viewList, viewBoard, settings, suggest, help, fullButton, search, filter, sort, project, quick, notice, main, details, body, byProjectBox }
-}
-
-function openBoard(): Promise<void> {
-  return showOpened(() => request('tasks.openBoard'))
+  return { stats, overdue, viewList, viewBoard, settings, suggest, help, boardOpen, search, filter, sort, project, quick, notice, main, details, body, byProjectBox }
 }
 
 function setView(view: ViewMode): void {
@@ -776,54 +767,115 @@ function setFilter(filter: DueFilter): void {
   render()
 }
 
-/** The board's full-screen layout on or off, remembered as the view and the order are. */
-function setFull(on: boolean): void {
-  if (SIDEBAR || state.full === on) return
-  state.full = on
-  persist()
-  applyLayout()
-  render()
-}
-
-/** An Open Full Screen request (when it was made): taken once, so leaving full screen afterwards
- *  stays left. */
-function takeFullScreen(at: string | null | undefined): void {
-  if (SIDEBAR || !at || at <= state.fullSeen) return
-  state.fullSeen = at
-  if (state.full) persist()
-  else setFull(true)
-}
-
-/** Full screen's rules (layout.ts) for the board's width, as attributes and CSS variables on the
- *  page; written only when full screen is switched or the width changes. */
+/** The board's layout for its width (layout.ts), as attributes and CSS variables on the page;
+ *  written only when the width changes. The sidebar keeps its own narrow layout. */
 let lastLayout = ''
 function applyLayout(width = document.documentElement.clientWidth): void {
+  if (SIDEBAR) return
   const root = document.documentElement
-  root.classList.toggle('full', state.full)
-  const layout = state.full ? fullLayout(width) : null
+  root.classList.add('adaptive')
+  const layout = fullLayout(width)
   const key = JSON.stringify(layout)
   if (key === lastLayout) return
   lastLayout = key
-  root.dataset.details = layout?.details ?? ''
-  root.toggleAttribute('data-quick-inline', layout?.quickInline === true)
-  for (const [name, px] of [['--details-width', layout?.detailsWidth], ['--column-min', layout?.columnMin]] as const) {
+  root.dataset.details = layout.details
+  root.toggleAttribute('data-quick-inline', layout.quickInline)
+  for (const [name, px] of [['--details-width', layout.detailsWidth], ['--column-min', layout.columnMin]] as const) {
     if (px) root.style.setProperty(name, `${px}px`)
     else root.style.removeProperty(name)
   }
 }
 
-/** Opening the board (the Board button) or full screen (⤢ in the sidebar): what the worker says
- *  it did, in the bar at the top, unless it simply opened the board. */
-async function showOpened(work: () => Promise<{ message?: string; reason?: string; opened?: boolean; where?: string | null }>): Promise<void> {
+/** Opening the board: what the worker says it did, in the bar at the top, unless it simply opened
+ *  the board in the main area. */
+async function showOpened(work: () => Promise<{ message?: string; reason?: string; opened?: boolean; shown?: boolean }>): Promise<void> {
   try {
     const answer = await work()
-    const failed = answer.opened === false || answer.where === null
+    const failed = answer.opened === false || answer.shown === false
     const text = answer.message ?? (failed ? (answer.reason ?? 'Could not open the board.') : null)
-    state.notice = text ? { text, error: failed } : null
+    state.notice = text ? { text, error: false } : null
   } catch (error) {
     state.notice = { text: message(error), error: true }
   }
   render()
+}
+
+/** Opens the board in a place, and remembers it for the Board button. */
+function openBoardIn(place: BoardPlace): Promise<void> {
+  if (state.place !== place) {
+    state.place = place
+    persist()
+  }
+  return showOpened(() => (place === 'floating' ? request('tasks.openBoardFloating') : request('tasks.openBoard')))
+}
+
+/** ▾ beside the Board button: the two places, the recommended one first. */
+function openPlaceMenu(anchor: HTMLElement): void {
+  const item = (place: BoardPlace, name: string, note: string) =>
+    h(
+      'button',
+      {
+        class: cx('menu-item place-item', state.place === place && 'current'),
+        role: 'menuitem',
+        'data-place': place,
+        onclick: (e: Event) => {
+          e.stopPropagation()
+          closeMenu?.()
+          void openBoardIn(place)
+        }
+      },
+      icon(place === 'floating' ? 'float' : 'board', 14),
+      h('span', { class: 'menu-name' }, name),
+      h('span', { class: 'menu-note' }, note)
+    )
+  const status = h('div', { class: 'menu-hint' })
+  const floating = item('floating', 'Floating workspace (recommended)', "Shows Orca's floating workspace, full window")
+  const main = item('main', 'Main area', 'A tab of the focused workspace')
+  const { menu, place } = openMenu(anchor, 'Open the board in', [floating, status, main], { className: 'place-menu' })
+  request('tasks.boardPlaces').then(
+    ({ floating: there }) => {
+      if (!menu.isConnected) return
+      status.textContent = !there.known ? '' : there.boards.length > 0 ? 'The board is one of its tabs.' : `No board there yet. ${FIRST_STEP}`
+      place()
+    },
+    () => undefined
+  )
+}
+
+/** The hint for a board tab Orca named untitled…: shown in the board until dismissed. */
+function renameHintBox(): HTMLElement | null {
+  const name = state.floating?.boards.find(isUntitledBoard)
+  if (SIDEBAR || state.hintDismissed || !name) return null
+  return h(
+    'div',
+    { class: 'notice rename-hint', role: 'note' },
+    h('span', { style: { flex: '1' } }, renameHint(name)),
+    h(
+      'button',
+      {
+        class: 'btn ghost sm icon-only',
+        'aria-label': 'Dismiss the hint',
+        onclick: () => {
+          state.hintDismissed = true
+          persist()
+          render()
+        }
+      },
+      icon('close')
+    )
+  )
+}
+
+/** What the floating workspace's folder holds, for the rename hint. */
+function loadPlaces(): void {
+  if (SIDEBAR || state.hintDismissed) return
+  request('tasks.boardPlaces').then(
+    ({ floating }) => {
+      state.floating = floating
+      render()
+    },
+    () => undefined
+  )
 }
 
 /** Manual or smart order for the view shown; the other view keeps its own. */
@@ -880,13 +932,7 @@ function render(forceDetails = false): void {
   els.help.setAttribute('aria-expanded', String(state.help))
   els.filter.value = state.filter
   els.sort.value = sortMode()
-  if (!SIDEBAR && els.fullButton.dataset.full !== String(state.full)) {
-    els.fullButton.dataset.full = String(state.full)
-    els.fullButton.title = state.full ? 'Leave full screen' : 'Full screen: the board fills its tab, the details beside it'
-    els.fullButton.setAttribute('aria-label', state.full ? 'Leave full screen' : 'Full screen')
-    els.fullButton.className = cx('btn sm icon-only', state.full && 'on')
-    mountInto(els.fullButton, icon(state.full ? 'minimize' : 'maximize', 13))
-  }
+  els.boardOpen.title = state.place === 'floating' ? "Open the board in Orca's floating workspace (shows it full window)" : 'Open the board in the main area, as a tab of the focused workspace'
   renderProjectSelect()
   mountInto(
     els.notice,
@@ -908,6 +954,7 @@ function render(forceDetails = false): void {
           h('button', { class: 'btn ghost sm', onclick: () => ((state.picked = []), render()) }, 'Clear')
         )
       : null,
+    renameHintBox(),
     state.help ? shortcutsBox() : null,
     state.suggest ? suggestionsBox(state.suggest) : null
   )
@@ -2862,7 +2909,7 @@ document.addEventListener('keydown', (e) => {
 // ---- Start ----
 
 orca.plugin.on('tasks.changed', () => void load())
-orca.plugin.on('tasks.fullScreen', ({ at }) => takeFullScreen(at))
+loadPlaces()
 new ResizeObserver((entries) => applyLayout(entries[0]?.contentRect.width)).observe(document.documentElement)
 applyLayout()
 void restore()

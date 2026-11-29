@@ -15,11 +15,12 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import { watch, type FSWatcher } from 'node:fs'
 import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { homedir, platform } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseLine } from './core/line.ts'
 import { addDays, localDay, localTime } from './core/dates.ts'
+import { boardFiles, defaultFloatingFolder, floatingMessage, type FloatingBoards } from './core/board-place.ts'
 import { dueNotice, readReminderState, reminderRound, startNotice, type ReminderState } from './core/reminders.ts'
 import { defaultHome, TaskStore } from './core/store.ts'
 import { activeHandoff, filterTasks, isClosed, isOverdue, lastChat, lastWorkspace, startProblem, viewCounts } from './core/tasks.ts'
@@ -34,7 +35,7 @@ import { writeProjectsCache } from './core/orca-projects.ts'
 import { checkNavLog, NAV_LOG_PER_MINUTE, NAV_LOG_SETTING, navLine, navStartLine } from './core/nav-log.ts'
 import type { BotOffer, ProjectOffer, ProjectPrefs, SendPrefs, TaskPaths } from './protocol.ts'
 
-export const VERSION = '0.7.0'
+export const VERSION = '0.7.1'
 const TICK_MS = 2_000
 const STATUS_ITEM = 'today'
 const SIMPLE_TODO_SETTING = 'takeSimpleTodoInbox'
@@ -78,6 +79,8 @@ export interface WorkerOptions {
   installCli?: boolean
   /** Simple Todo's inbox; default ~/.simple-todo/inbox.md. */
   simpleTodoInbox?: string
+  /** The floating workspace's folder; default Orca's default one (board-place.ts). */
+  floatingFolder?: string | null
   /** Runs Orca's CLI (`orca bot list`, `orca orchestration send`...); default the real one. */
   runOrca?: RunOrca
   /** The agent Suggest merges runs (tests: a stand-in); default Claude Code. */
@@ -238,6 +241,7 @@ export function createWorker(options: WorkerOptions = {}) {
       await writeProjectsCache(home, { updated_at: now().toISOString(), from: 'host-api', projects: orcaProjects })
     }
     const simpleTodoInbox = options.simpleTodoInbox ?? join(homedir(), '.simple-todo', 'inbox.md')
+    const floatingFolder = options.floatingFolder !== undefined ? options.floatingFolder : defaultFloatingFolder(platform(), homedir(), process.env)
     const runOrca = options.runOrca ?? defaultRunOrca(process.env)
     let cliPath: string | null = null
     let lastKey = ''
@@ -461,8 +465,7 @@ export function createWorker(options: WorkerOptions = {}) {
       if (set) await changeUiState((all) => (all[surface] = set))
       const all = await readUiState()
       const state = all[surface]
-      const at = all.fullScreen?.at
-      return { state: state && typeof state === 'object' ? state : null, fullScreenAt: typeof at === 'string' ? at : null }
+      return { state: state && typeof state === 'object' ? state : null }
     })
 
     orca.panels.handle('tasks.setDone', async ({ id, done }) => {
@@ -826,36 +829,32 @@ export function createWorker(options: WorkerOptions = {}) {
 
     orca.panels.handle('tasks.openBoard', () => openBoard())
 
-    /** Asks the boards for full screen: open ones switch at once, and a board that opens later
-     *  switches once, when it sees a request newer than the last it took (ui-state.json's
-     *  `fullScreen.at`); leaving full screen afterwards is not undone. */
-    async function requestFullScreen(): Promise<void> {
-      const at = now().toISOString()
-      await changeUiState((all) => (all.fullScreen = { at })).catch((error: unknown) => orca.log(`full screen: ${errorText(error)}`))
-      orca.panels.post('tasks.fullScreen', { at })
-    }
-
-    /** Open Full Screen: the floating workspace maximised when Orca can open it so (it is switched
-     *  on in Orca's settings and not open yet), else the board as an editor tab. A plugin cannot
-     *  choose a tab of the floating workspace: the board shows there when its tab is there. */
-    async function openFullScreen(): Promise<{ where: 'floating' | 'tab' | null; message: string }> {
-      if (orca.host.has('commands.run')) {
-        const ran = await orca.host.call('commands.run', { action: 'floatingWorkspace.maximize' }).then(
-          () => true,
-          () => false
-        )
-        if (ran) {
-          await requestFullScreen()
-          return { where: 'floating', message: 'Opened the floating workspace, maximised. The board shows there once you add it: + in its tab bar, "Open Agent Tasks board".' }
-        }
+    /** The board files in the floating workspace's default folder, by name. */
+    async function floatingBoards(): Promise<FloatingBoards> {
+      if (!floatingFolder) return { known: false, boards: [] }
+      try {
+        return { known: true, boards: boardFiles(await readdir(floatingFolder)) }
+      } catch {
+        return { known: false, boards: [] }
       }
-      const tab = await openBoard()
-      if (!tab.opened) return { where: null, message: tab.reason ?? 'Could not open the board.' }
-      await requestFullScreen()
-      return { where: 'tab', message: 'Opened the Agent Tasks board, full screen.' }
     }
 
-    orca.panels.handle('tasks.openFullScreen', () => openFullScreen())
+    /** Shows Orca's floating workspace, where the board lives once its tab is added there. Orca
+     *  lets a plugin open it (full window, `floatingWorkspace.maximize`, only while it is switched
+     *  on and closed) but not open a file in it, so with no board there yet it says the one step. */
+    async function openBoardFloating(): Promise<{ shown: boolean; message: string; floating: FloatingBoards }> {
+      const shown = orca.host.has('commands.run')
+        ? await orca.host.call('commands.run', { action: 'floatingWorkspace.maximize' }).then(
+            () => true,
+            () => false
+          )
+        : false
+      const floating = await floatingBoards()
+      return { shown, message: floatingMessage(shown, floating), floating }
+    }
+
+    orca.panels.handle('tasks.openBoardFloating', () => openBoardFloating())
+    orca.panels.handle('tasks.boardPlaces', async () => ({ floating: await floatingBoards() }))
 
     orca.commands.register('agent-tasks.summary', async () => {
       const at = now()
@@ -867,7 +866,7 @@ export function createWorker(options: WorkerOptions = {}) {
       return result.opened ? 'Opened the Agent Tasks board.' : (result.reason ?? 'Could not open the board.')
     })
 
-    orca.commands.register('agent-tasks.openFullScreen', async () => (await openFullScreen()).message)
+    orca.commands.register('agent-tasks.openBoardFloating', async () => (await openBoardFloating()).message)
 
     await mkdir(home, { recursive: true })
     if (await store.migrate().catch((error: unknown) => {

@@ -2,6 +2,7 @@
 // defines `window.orca` with demo tasks and answers the board's requests with the same core code
 // the worker uses (no files, no Orca). Every request is recorded in `window.__calls`.
 
+import { floatingMessage, type FloatingBoards } from '../../core/board-place.ts'
 import { mergeTasks } from '../../core/merge.ts'
 import { dropOrder } from '../../core/sections.ts'
 import { jsonProblem } from '../../core/send-input.ts'
@@ -69,13 +70,20 @@ function changed(): void {
   setTimeout(() => (listeners.get('tasks.changed') ?? []).forEach((fn) => fn({ revision: 1, today: '2026-11-24' })), 0)
 }
 
+/** The floating workspace's folder as the tests set it (`window.__floating`, or `?floating=` with
+ *  board file names joined by commas): no board there unless they say. */
+function floatingNow(): FloatingBoards {
+  const named = new URLSearchParams(location.search).get('floating')
+  return (w.__floating as FloatingBoards | undefined) ?? { known: true, boards: named ? named.split(',') : [] }
+}
+
 const handlers: Record<string, (input: never) => unknown> = {
   'tasks.list': () => ({ tasks: tasks.map((t) => ({ ...t })), revision: 1, today: DEMO ? DEMO_TODAY : '2026-11-24', bots: demo?.bots ?? {}, workspaces: demo?.workspaces ?? {}, statuses }),
   'tasks.projects': () => ({ orca: DEMO ? DEMO_PROJECTS : PROJECTS, summary: [] }),
   'tasks.paths': () => ({ home: '/h', data: '/h/tasks.json', inbox: '/h/inbox.md', cli: '/h/bin/orca-tasks' }),
   'tasks.uiState': (input: { surface: string; set?: Record<string, unknown> }) => {
     if (input.set) uiState[input.surface] = input.set
-    return { state: uiState[input.surface] ?? null, fullScreenAt: (uiState.fullScreen?.at as string | undefined) ?? null }
+    return { state: uiState[input.surface] ?? null }
   },
   'tasks.update': (input: { id: string; patch: TaskPatch }) => {
     const at = find(input.id)
@@ -167,16 +175,14 @@ const handlers: Record<string, (input: never) => unknown> = {
     return { start: reminders.start }
   },
   'tasks.openBoard': () => ({ opened: false, reason: 'test' }),
-  // As the worker answers: `window.__fullScreen` is where Orca let it open ('floating' or 'tab'),
-  // or 'none'; open boards switch to full screen either way.
-  'tasks.openFullScreen': () => {
-    const where = (w.__fullScreen as string | undefined) ?? 'floating'
-    if (where === 'none') return { where: null, message: 'No workspace is open.' }
-    const at = new Date(Date.now() + calls.length).toISOString()
-    uiState.fullScreen = { at }
-    setTimeout(() => (listeners.get('tasks.fullScreen') ?? []).forEach((fn) => fn({ at })), 0)
-    return { where, message: where === 'floating' ? 'Opened the floating workspace, maximised.' : 'Opened the Agent Tasks board, full screen.' }
+  // As the worker answers, with the real wording: `window.__floating` is what the floating
+  // workspace's folder holds ({ known, boards }), `window.__floatingShown` whether Orca showed it.
+  'tasks.openBoardFloating': () => {
+    const floating = floatingNow()
+    const shown = w.__floatingShown !== false
+    return { shown, message: floatingMessage(shown, floating), floating }
   },
+  'tasks.boardPlaces': () => ({ floating: floatingNow() }),
   'tasks.navLog': () => ({ logged: true })
 }
 

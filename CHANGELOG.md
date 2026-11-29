@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.7.1
+
+**The board in the floating workspace; no full-screen mode**
+
+Updating asks you to approve the plugin again, once: it adds the command **Agent Tasks: Open Board
+in the Floating Workspace**, and 0.7.0's **Agent Tasks: Open Full Screen** is gone. The
+capabilities, the shortcuts and the settings are the same as in 0.7.0. No change to the data.
+
+- **Where to open the board.** The panel's **Board** button opens the board where it was opened
+  last, and **▾** beside it lists both places: **Floating workspace (recommended)** and **Main
+  area**. The palette has both: **Agent Tasks: Open Board in the Floating Workspace** and **Agent
+  Tasks: Open Board in the Main Area** (the command that was **Open Board**, still Cmd+Shift+X).
+- **Floating workspace.** Orca lets a plugin show its floating workspace but not open a file in
+  it, so the board button shows it full window (Orca's `floatingWorkspace.maximize`, the only way
+  a plugin can; it runs while the floating workspace is switched on and closed) and says what
+  happened. The worker looks for `.agenttasks` files in the floating workspace's default folder;
+  with none there yet, the bar gives the one step: **+** in the floating workspace, **Open Agent
+  Tasks board**. It never names a path.
+- **The tab's name.** Orca names a new board `untitled.agenttasks`, and a plugin cannot name it.
+  While the floating workspace holds a board of that name, the board shows a hint, until
+  dismissed: double-click the name on the tab (or right-click the tab, or the path above the
+  board, and choose **Rename**) and type `Agent Tasks`. Orca's **Rename tab** action renames only
+  terminal and agent tabs, so there is no button for it; and the plugin does not rename the file
+  itself, because Orca follows only its own renames with an open tab.
+- **No full-screen mode.** The ⤢ and ⤡ buttons, the full-screen request and the command are gone.
+  The board always fits the width it has: details docked from 900 px wide and stacked below,
+  one compact toolbar (quick add joins its row from 1440 px wide), columns that scroll inside
+  the board. The sidebar keeps its own layout.
+- Tests: the folder, board files, untitled names and messages (`src/core/board-place.test.ts`);
+  the worker's floating-workspace path with no board, with one, refused and in a folder of its
+  own, and the main area; in Chrome, the Board button and its menu (recommended first, the choice
+  remembered, the first-time step), the rename hint and its dismissal, and the layout at 700 and
+  1400 px.
+
 ## 0.7.0
 
 **A planned start day, a smart order, start reminders, and full screen**

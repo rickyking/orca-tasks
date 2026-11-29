@@ -50,11 +50,11 @@ const WORKSPACES = {
   truncated: false
 }
 
-async function start(options: { settings?: Record<string, boolean | string>; installCli?: boolean; home?: string; now?: () => Date; results?: Record<string, unknown>; capabilities?: string[]; suggestAgent?: { command?: string; timeoutMs?: number; env?: Record<string, string | undefined> } } = {}) {
+async function start(options: { settings?: Record<string, boolean | string>; floatingFolder?: string | null; installCli?: boolean; home?: string; now?: () => Date; results?: Record<string, unknown>; capabilities?: string[]; suggestAgent?: { command?: string; timeoutMs?: number; env?: Record<string, string | undefined> } } = {}) {
   const home = options.home ?? (await mkdtemp(join(tmpdir(), 'orca-tasks-worker-')))
   const simpleTodoInbox = join(home, 'simple-todo-inbox.md')
   const orcaCli = fakeOrca()
-  const handle = createWorker({ home, now: options.now ?? (() => NOW), timers: false, installCli: options.installCli ?? false, simpleTodoInbox, runOrca: orcaCli.runOrca, ...(options.suggestAgent ? { suggestAgent: options.suggestAgent } : {}) })
+  const handle = createWorker({ home, now: options.now ?? (() => NOW), timers: false, installCli: options.installCli ?? false, simpleTodoInbox, floatingFolder: options.floatingFolder ?? null, runOrca: orcaCli.runOrca, ...(options.suggestAgent ? { suggestAgent: options.suggestAgent } : {}) })
   const host = mockHost({
     ...(options.capabilities ? { capabilities: options.capabilities } : {}),
     settings: options.settings ?? {},
@@ -422,47 +422,60 @@ test('the Board button opens a board file in the focused workspace, and never wr
   await rm(folder, { recursive: true, force: true })
 })
 
-test('Open Full Screen: the floating workspace maximised when Orca can; else the board in a tab; the board remembers full screen', async () => {
+test('the board in the floating workspace: shown when Orca can; the first-time step without a board there; the main area as before', async () => {
+  const floatingFolder = await mkdtemp(join(tmpdir(), 'orca-tasks-floating-'))
   const folder = await mkdtemp(join(tmpdir(), 'orca-tasks-ws-'))
   await writeFile(join(folder, BOARD_FILE), '', 'utf8')
-  const context = { workspaceId: 'w-main', branch: 'main', displayName: 'main', terminals: [] }
-  const list = { workspaces: [{ id: 'w-main', kind: 'folder', name: 'main', projectId: 'p-web', path: folder, branch: null, hostId: 'local' }], truncated: false }
-  let floating = true
+  let floatingOn = true
   const t = await start({
+    floatingFolder,
     results: {
-      'workspace.readContext': context,
-      'workspace.list': list,
+      'workspace.readContext': { workspaceId: 'w-main', branch: 'main', displayName: 'main', terminals: [] },
+      'workspace.list': { workspaces: [{ id: 'w-main', kind: 'folder', name: 'main', projectId: 'p-web', path: folder, branch: null, hostId: 'local' }], truncated: false },
       'editor.open': { opened: true },
       // As Orca answers: the action runs while the floating workspace is switched on and closed.
       'commands.run': () => {
-        if (!floating) throw hostError('action_unavailable', 'floatingWorkspace.maximize cannot run in this view.')
+        if (!floatingOn) throw hostError('action_unavailable', 'floatingWorkspace.maximize cannot run in this view.')
         return { ran: true }
       }
     }
   })
-  // The floating workspace: maximised, and no editor tab opened in the main window.
-  assert.equal((await t.worker.request('tasks.openFullScreen')).where, 'floating')
+  // No board there yet: shown, with the one step.
+  const first = await t.worker.request('tasks.openBoardFloating')
+  assert.deepEqual([first.shown, first.floating], [true, { known: true, boards: [] }])
+  assert.match(first.message, /No board there yet\. In the floating workspace, press \+ and choose Open Agent Tasks board\. It stays there\./)
   assert.deepEqual(t.host.callsOf('commands.run'), [{ action: 'floatingWorkspace.maximize' }])
-  assert.equal(t.host.callsOf('editor.open').length, 0)
-  assert.match(String(await t.worker.command('agent-tasks.openFullScreen')), /floating workspace, maximised/)
-  // Not possible (switched off, or open already): the board's file in the focused workspace.
-  floating = false
-  assert.deepEqual(await t.worker.request('tasks.openFullScreen'), { where: 'tab', message: 'Opened the Agent Tasks board, full screen.' })
+  assert.equal(t.host.callsOf('editor.open').length, 0, 'nothing opens in the main area')
+  // A board there (as Orca's + makes it): shown, and said to be there; never a path.
+  await writeFile(join(floatingFolder, 'untitled.agenttasks'), '', 'utf8')
+  await writeFile(join(floatingFolder, 'notes.md'), '', 'utf8')
+  const again = await t.worker.request('tasks.openBoardFloating')
+  assert.deepEqual([again.shown, again.floating.boards], [true, ['untitled.agenttasks']])
+  assert.match(again.message, /The board is one of its tabs\./)
+  assert.ok(!again.message.includes(floatingFolder))
+  assert.deepEqual(await t.worker.request('tasks.boardPlaces'), { floating: { known: true, boards: ['untitled.agenttasks'] } })
+  assert.match(String(await t.worker.command('agent-tasks.openBoardFloating')), /floating workspace, full window/)
+  // Switched off, or open already: Orca refuses, and it says so.
+  floatingOn = false
+  const refused = await t.worker.request('tasks.openBoardFloating')
+  assert.equal(refused.shown, false)
+  assert.match(refused.message, /did not open the floating workspace/)
+  // The main area: the board file of the focused workspace, as before.
+  assert.deepEqual(await t.worker.request('tasks.openBoard'), { opened: true })
+  assert.equal(await t.worker.command('agent-tasks.openBoard'), 'Opened the Agent Tasks board.')
   assert.deepEqual(t.host.callsOf('editor.open').at(-1), { workspaceId: 'w-main', path: BOARD_FILE })
-  assert.equal(await t.worker.command('agent-tasks.openFullScreen'), 'Opened the Agent Tasks board, full screen.')
-  // Either way the boards are asked for full screen: open ones at once, others when they start.
-  const asked = (await t.worker.request('tasks.uiState', { surface: 'board' })).fullScreenAt
-  assert.equal(asked, NOW.toISOString())
-  assert.deepEqual(t.worker.posts.filter((p) => p.event === 'tasks.fullScreen').at(-1)?.payload, { at: asked })
-  // Neither: it says how to make the board, and asks no board for full screen.
-  const posts = t.worker.posts.length
-  await rm(join(folder, BOARD_FILE), { recursive: true, force: true })
-  const none = await t.worker.request('tasks.openFullScreen')
-  assert.equal(none.where, null)
-  assert.match(none.message, /Open Agent Tasks board/)
-  assert.equal(t.worker.posts.slice(posts).filter((p) => p.event === 'tasks.fullScreen').length, 0)
   await t.stop()
   await rm(folder, { recursive: true, force: true })
+  await rm(floatingFolder, { recursive: true, force: true })
+})
+
+test('the floating workspace in a folder Orca was told to use elsewhere: unknown, so the step is given without claiming none', async () => {
+  const t = await start({ floatingFolder: join(tmpdir(), 'orca-tasks-no-such-folder'), results: { 'commands.run': { ran: true } } })
+  const answer = await t.worker.request('tasks.openBoardFloating')
+  assert.deepEqual(answer.floating, { known: false, boards: [] })
+  assert.ok(!answer.message.includes('No board there yet'))
+  assert.match(answer.message, /press \+ and choose Open Agent Tasks board/)
+  await t.stop()
 })
 
 test('a handoff whose chat was not known yet gets it on the next look', async () => {
@@ -487,7 +500,7 @@ test('dragging reaches the file through tasks.move, and the sidebar and the boar
   const listed = (await t.worker.request('tasks.list')).tasks
   assert.deepEqual(listed.map((x) => [x.title, x.state, x.rank]), [['First', 'pending', 1], ['Second', 'pending', 2]])
 
-  assert.deepEqual(await t.worker.request('tasks.uiState', { surface: 'sidebar' }), { state: null, fullScreenAt: null })
+  assert.deepEqual(await t.worker.request('tasks.uiState', { surface: 'sidebar' }), { state: null })
   await t.worker.request('tasks.uiState', { surface: 'sidebar', set: { closed: { done: false }, filter: 'today' } })
   assert.deepEqual((await t.worker.request('tasks.uiState', { surface: 'sidebar' })).state, { closed: { done: false }, filter: 'today' })
   assert.equal((await t.worker.request('tasks.uiState', { surface: 'board' })).state, null, 'each surface has its own')

@@ -7,9 +7,10 @@ const CASES: { name: string; width: number; details: 'docked' | 'stacked'; detai
   { name: 'a narrow floating workspace', width: 700, details: 'stacked', detailsWidth: null, columnMin: 220, quickInline: false },
   { name: 'just below the dock width', width: DOCK_MIN - 1, details: 'stacked', detailsWidth: null, columnMin: 220, quickInline: false },
   { name: 'at the dock width: the details at their least', width: DOCK_MIN, details: 'docked', detailsWidth: DETAILS_MIN, columnMin: 250, quickInline: false },
-  { name: 'a laptop', width: 1280, details: 'docked', detailsWidth: 427, columnMin: 250, quickInline: true },
+  { name: 'a laptop', width: 1280, details: 'docked', detailsWidth: 427, columnMin: 250, quickInline: false },
   { name: 'a maximised floating workspace on a large monitor', width: 2560, details: 'docked', detailsWidth: DETAILS_MAX, columnMin: 290, quickInline: true },
-  { name: 'just below the inline width', width: INLINE_MIN - 1, details: 'docked', detailsWidth: 426, columnMin: 250, quickInline: false }
+  { name: 'just below the inline width', width: INLINE_MIN - 1, details: 'docked', detailsWidth: 480, columnMin: 250, quickInline: false },
+  { name: 'at the inline width', width: INLINE_MIN, details: 'docked', detailsWidth: 480, columnMin: 250, quickInline: true }
 ]
 
 for (const c of CASES) {

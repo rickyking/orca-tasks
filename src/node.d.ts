@@ -39,6 +39,7 @@ declare module 'node:fs' {
 declare module 'node:os' {
   export function homedir(): string
   export function tmpdir(): string
+  export function platform(): string
 }
 
 declare module 'node:path' {

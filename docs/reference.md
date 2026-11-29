@@ -372,10 +372,10 @@ you still use Simple Todo, or the two plugins race for the same file.
 
 The board is a custom editor for files ending in `.agenttasks`. Press **+** in the tab bar (or
 run it from the command palette) and choose **Open Agent Tasks board**: Orca opens an untitled
-`.agenttasks` tab with the board in it. The file stays empty; the tasks come from the worker. To
-reopen it from the sidebar's **Board** button, save that tab as `Agent Tasks.agenttasks` at the
-top of a workspace: the button opens it in the focused workspace. (Orca opens editor tabs only for
-files inside a workspace, and the plugin never writes into one.)
+`.agenttasks` tab with the board in it. The file stays empty; the tasks come from the worker.
+Where it lives, floating workspace (recommended) or main area, is under
+[Where to open the board](#where-to-open-the-board). (Orca opens editor tabs only for files
+inside a workspace, and the plugin never writes into one.)
 
 - **List**: a group per status (its colour, name, a chevron, a count and "Show N more"); rows show
   the status dot (a menu of the statuses), the priority, on hold, the bot, the due chip (red when
@@ -395,27 +395,46 @@ files inside a workspace, and the plugin never writes into one.)
   Upcoming shown it gives the task that view's day as its due day, unless the line names a due
   day or its `start:` comes after that day).
 
-### Full screen
+### Where to open the board
 
-A layout of the board for a whole surface (`src/board/layout.ts`), turned on and off with ⤢ and
-⤡ in its toolbar and remembered with the board's view, order and filters (`full` in
-`ui-state.json`). One compact toolbar; the details docked beside the list or the board from
-900 px wide (a third of the width, 340 to 480 px), stacked under them below that; board columns
-at least 220, 250 or 290 px wide that scroll sideways inside the board. The sidebar's ⤢ and the
-command **Agent Tasks: Open Full Screen** (`tasks.openFullScreen`) run Orca's
-`floatingWorkspace.maximize` (`commands.run`), which opens the floating workspace maximised while
-it is switched on and closed; otherwise they open the board's file in the focused workspace, as
-the Board button does. When either opened, they ask the boards for full screen: the worker keeps
-when (`fullScreen.at` in `ui-state.json`) and tells open boards (`tasks.fullScreen`); each board
-takes a request once (it keeps the last one it took as `fullSeen`), so a board that opens later
-starts in full screen and one the person left stays left.
+The sidebar's **Board** button opens the board where it was opened last (`place` in
+`ui-state.json`; the floating workspace to start with); **▾** beside it lists both places:
 
-What Orca lets a plugin do here: open the floating workspace maximised, but not open a file in it
+- **Floating workspace (recommended)**, also **Agent Tasks: Open Board in the Floating
+  Workspace** (`tasks.openBoardFloating`): runs Orca's `floatingWorkspace.maximize`
+  (`commands.run`), which shows the floating workspace full window while it is switched on and
+  closed, and is refused otherwise. The worker then looks for `.agenttasks` files in the floating
+  workspace's default folder (`<Orca's user data>/floating-workspace`: `~/Library/Application
+  Support/orca/` on macOS, `~/.config/orca/` on Linux; `tasks.boardPlaces`), and the bar says
+  what happened: shown, and the board is one of its tabs; shown, and no board there yet, with the
+  step (**+** → **Open Agent Tasks board**); or not shown (open already, or switched off). It
+  never names a path. When Orca's settings put the floating workspace in another folder, the
+  worker cannot tell, and gives the step each time.
+- **Main area**, also **Agent Tasks: Open Board in the Main Area** (`tasks.openBoard`,
+  Cmd+Shift+X): the board file at the top of the focused workspace (`Agent Tasks.agenttasks`, or
+  any `.agenttasks` file there), in an editor tab.
+
+**The tab's name.** While the floating workspace's folder holds a board file Orca named
+`untitled.agenttasks` (or `untitled-1.agenttasks`...), the board shows a hint, until dismissed
+(`hintDismissed`): double-click the name on the tab, or right-click the tab or the path above the
+board and choose **Rename**, then type `Agent Tasks` and press Enter (Orca selects the name
+without `.agenttasks` and keeps it). Orca's own **Rename tab** action (`tab.rename`, which a plugin
+can run with `commands.run`) renames only terminal and agent tabs, so the hint has no button for
+it. The plugin does not rename the file itself: Orca moves an open tab only when it renames the
+file; a file renamed outside Orca leaves its tab marked as renamed.
+
+**The board's layout** follows the width it has (`src/board/layout.ts`): one compact toolbar
+(quick add joins its row from 1440 px wide); the details docked beside the list or the board from
+900 px wide (a third of the width, 340 to 480 px), stacked under them below that; board columns at
+least 220, 250 or 290 px wide that scroll sideways inside the board. The sidebar keeps its own
+narrow layout.
+
+What Orca lets a plugin do here: show the floating workspace (full window), but not open a file in it
 or choose its tab (`editor.open` finds only the window's workspaces, and the floating one is not
 among them), and not name a new file (a `newFiles` contribution always makes `untitled<ext>`; the
 tab shows the file's name). The board's page learns only its own size, not where it is shown. So
 the board shows in the floating workspace once you add it there (**+** → **Open Agent Tasks
-board**), and Open Full Screen comes back to that tab.
+board**), and the Board button comes back to that tab.
 
 ## Quick actions
 
@@ -465,15 +484,17 @@ to In Progress.
 | Command (palette) | macOS | Windows and Linux |
 | --- | --- | --- |
 | **Agent Tasks: Show or Hide Sidebar** | Cmd+Shift+U | Ctrl+Shift+U |
-| **Agent Tasks: Open Board** | Cmd+Shift+X | Ctrl+Shift+X |
+| **Agent Tasks: Open Board in the Main Area** | Cmd+Shift+X | Ctrl+Shift+X |
 
 - **Show or Hide Sidebar** opens the right sidebar on the tab it showed last, or hides it when it
   is open; it is Orca's own **Toggle Right Sidebar** (Cmd+L / Ctrl+L) under a name of its own.
   Orca gives plugins no way to select their own panel, so it cannot switch the sidebar to Agent
   Tasks from another tab such as Files: pick the Agent Tasks tab once (its check icon in the
   sidebar's activity bar), and from then on the shortcut brings it back there.
-- **Open Board** opens the board file in the focused workspace, like the sidebar's **Board**
-  button (see [The board](#the-board)); without one it says how to make it.
+- **Open Board in the Main Area** opens the board file in the focused workspace, like **Main
+  area** under the sidebar's **Board** button (see
+  [Where to open the board](#where-to-open-the-board)); without one it says how to make it.
+  **Open Board in the Floating Workspace** has no shortcut; give it one there.
 - Neither chord is one of Orca's own shortcuts or the code editor's. To change or remove one:
   Settings → **Shortcuts**, group **Plugins** (or search for "Agent Tasks"); its **Conflicts**
   filter shows a chord bound twice.

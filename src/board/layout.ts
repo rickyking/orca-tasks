@@ -1,4 +1,4 @@
-// The full-screen layout of the board (since 0.7.0): what a surface of a given width gets, from a
+// The board's layout for its width (since 0.7.0): what a surface of a given width gets, from a
 // narrow floating workspace (about 700 px) to a maximised one on a large monitor. Pure, so the
 // rules are tested on their own; board.ts applies them as CSS variables and a data attribute.
 //
@@ -12,7 +12,7 @@
 /** Narrower than this, the details are stacked under the list or the board. */
 export const DOCK_MIN = 900
 /** From this wide, quick add joins the toolbar row. */
-export const INLINE_MIN = 1280
+export const INLINE_MIN = 1440
 export const DETAILS_MIN = 340
 export const DETAILS_MAX = 480
 

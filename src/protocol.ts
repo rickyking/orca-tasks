@@ -6,6 +6,7 @@ import type { WorkspaceStatus } from './core/project-send.ts'
 import type { OrcaProject, ProjectSummary } from './core/projects.ts'
 import type { NavLogInput } from './core/nav-log.ts'
 import type { BotSendInput, ProjectSendInput } from './core/send-input.ts'
+import type { FloatingBoards } from './core/board-place.ts'
 import type { SuggestResult } from './core/suggest.ts'
 import type { StatusOp } from './core/statuses.ts'
 import type { Handoff, ProjectAgent, ProjectSend, SendType, StatusDef, Task, TaskPatch, View } from './core/types.ts'
@@ -100,7 +101,7 @@ declare module 'orca' {
     'tasks.reminders': { input: { start?: boolean }; output: { start: boolean } }
     /** What the sidebar or the board was showing (open sections, filters, view), kept by the worker
      *  in `~/.orca-tasks/ui-state.json` because an isolated frame may not keep its own storage. */
-    'tasks.uiState': { input: { surface: 'sidebar' | 'board'; set?: Record<string, unknown> }; output: { state: Record<string, unknown> | null; fullScreenAt?: string | null } }
+    'tasks.uiState': { input: { surface: 'sidebar' | 'board'; set?: Record<string, unknown> }; output: { state: Record<string, unknown> | null } }
     'tasks.setDone': { input: { id: string; done: boolean }; output: { task: Task } }
     'tasks.delete': { input: { id: string }; output: { task: Task } }
     /** The person's Orca projects (from Orca's `project.list`), and every project with counts. */
@@ -149,12 +150,12 @@ declare module 'orca' {
     'tasks.takeBack': { input: { id: string }; output: { task: Task } }
     /** Opens the board (the center tab) in Orca's focused workspace. */
     'tasks.openBoard': { output: { opened: boolean; reason?: string } }
-    /** Full screen: turns the board's full-screen layout on (open boards switch at once, others
-     *  start in it), then opens Orca's floating workspace maximised (`floatingWorkspace.maximize`)
-     *  when Orca can, else the board as an editor tab of the focused workspace (as openBoard).
-     *  `where` says which (null: neither); `message` says it to the person. The floating workspace
-     *  shows the board only when its tab is there. */
-    'tasks.openFullScreen': { output: { where: 'floating' | 'tab' | null; message: string } }
+    /** Shows Orca's floating workspace (full window; Orca has no other way for a plugin to show
+     *  it), where the board lives once its tab is added there; `message` says what happened and,
+     *  with no board there yet, the one step to add it. */
+    'tasks.openBoardFloating': { output: { shown: boolean; message: string; floating: FloatingBoards } }
+    /** Whether the floating workspace's default folder holds board files, and their names. */
+    'tasks.boardPlaces': { output: { floating: FloatingBoards } }
     /** Writes what the page saw of events that could be a mouse's back or forward gesture to the
      *  plugin's log (core/nav-log.ts); nothing about tasks. */
     'tasks.navLog': { input: NavLogInput; output: { logged: boolean } }
@@ -163,8 +164,5 @@ declare module 'orca' {
     /** Posted to every open panel when the file changed, from the panel, an agent or the inbox,
      *  or when the day turned over, or when a bot's chat changed. */
     'tasks.changed': { revision: number; today: string }
-    /** Posted to every open panel when Open Full Screen asks the boards for full screen; `at` is
-     *  when (the same as `fullScreenAt` in `tasks.uiState`). */
-    'tasks.fullScreen': { at: string }
   }
 }
