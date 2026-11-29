@@ -1184,11 +1184,11 @@ html.adaptive .column {
 .split {
   display: inline-flex;
 }
-.split .split-main {
+.split-main {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
 }
-.split .split-more {
+.split-more {
   border-left: 0;
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;

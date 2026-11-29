@@ -2,7 +2,9 @@
 // person is told. Plain node:test.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { boardFiles, defaultFloatingFolder, FIRST_STEP, floatingMessage, isUntitledBoard, renameHint } from './board-place.ts'
+import { boardFiles, defaultFloatingFolder, floatingMessage, floatingStatus, isUntitledBoard, renameHint } from './board-place.ts'
+
+const FIRST_STEP = 'In the floating workspace, press + and choose Open Agent Tasks board. It stays there.'
 
 test('the floating workspace folder: Orca user data on macOS and Linux, unknown elsewhere', () => {
   assert.equal(defaultFloatingFolder('darwin', '/home/me', {}), '/home/me/Library/Application Support/orca/floating-workspace')
@@ -28,9 +30,9 @@ for (const [name, untitled] of UNTITLED) {
 }
 
 test('what the person is told after asking for the floating workspace', () => {
-  const none = { known: true, boards: [] }
-  const one = { known: true, boards: ['untitled.agenttasks'] }
-  const unknown = { known: false, boards: [] }
+  const none: string[] = []
+  const one = ['untitled.agenttasks']
+  const unknown = null
   assert.equal(floatingMessage(true, none), `Opened Orca's floating workspace, full window. No board there yet. ${FIRST_STEP}`)
   assert.equal(floatingMessage(true, one), "Opened Orca's floating workspace, full window. The board is one of its tabs.")
   assert.equal(floatingMessage(true, unknown), `Opened Orca's floating workspace, full window. ${FIRST_STEP}`, 'a folder moved in Orca settings: the step, without claiming there is no board')
@@ -38,6 +40,7 @@ test('what the person is told after asking for the floating workspace', () => {
   assert.doesNotMatch(floatingMessage(false, one), /press \+/)
   assert.match(floatingMessage(false, none), /press \+ and choose Open Agent Tasks board/)
   for (const text of [floatingMessage(true, none), floatingMessage(false, unknown)]) assert.doesNotMatch(text, /\/|Library|\.config/, 'never a path')
+  assert.deepEqual([floatingStatus(one), floatingStatus(none), floatingStatus(unknown)], ['The board is one of its tabs.', `No board there yet. ${FIRST_STEP}`, FIRST_STEP], 'the place menu says the same')
 })
 
 test('the rename hint names the tab and Orca\'s own ways to rename it', () => {

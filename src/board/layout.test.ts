@@ -1,7 +1,7 @@
-// The full-screen layout's rules, by surface width. Plain node:test.
+// The board's layout rules, by surface width. Plain node:test.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DETAILS_MAX, DETAILS_MIN, DOCK_MIN, fullLayout, INLINE_MIN } from './layout.ts'
+import { DETAILS_MAX, DETAILS_MIN, DOCK_MIN, boardLayout, INLINE_MIN } from './layout.ts'
 
 const CASES: { name: string; width: number; details: 'docked' | 'stacked'; detailsWidth: number | null; columnMin: number; quickInline: boolean }[] = [
   { name: 'a narrow floating workspace', width: 700, details: 'stacked', detailsWidth: null, columnMin: 220, quickInline: false },
@@ -14,14 +14,14 @@ const CASES: { name: string; width: number; details: 'docked' | 'stacked'; detai
 ]
 
 for (const c of CASES) {
-  test(`full-screen layout: ${c.name} (${c.width} px)`, () => {
-    assert.deepEqual(fullLayout(c.width), { details: c.details, detailsWidth: c.detailsWidth, columnMin: c.columnMin, quickInline: c.quickInline })
+  test(`board layout: ${c.name} (${c.width} px)`, () => {
+    assert.deepEqual(boardLayout(c.width), { details: c.details, detailsWidth: c.detailsWidth, columnMin: c.columnMin, quickInline: c.quickInline })
   })
 }
 
-test('full-screen layout: docked details always leave the list at least half the width', () => {
+test('board layout: docked details always leave the list at least half the width', () => {
   for (let width = DOCK_MIN; width <= 4000; width += 37) {
-    const layout = fullLayout(width)
+    const layout = boardLayout(width)
     const details = layout.detailsWidth ?? 0
     assert.ok(details >= DETAILS_MIN && details <= DETAILS_MAX)
     assert.ok(width - details >= width / 2, `${width}`)

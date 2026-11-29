@@ -16,7 +16,7 @@ export const INLINE_MIN = 1440
 export const DETAILS_MIN = 340
 export const DETAILS_MAX = 480
 
-export interface FullLayout {
+export interface BoardLayout {
   details: 'docked' | 'stacked'
   /** The docked details' width, in pixels; null when stacked. */
   detailsWidth: number | null
@@ -26,8 +26,8 @@ export interface FullLayout {
   quickInline: boolean
 }
 
-/** The full-screen layout for a surface `width` pixels wide. */
-export function fullLayout(width: number): FullLayout {
+/** The board's layout for a surface `width` pixels wide. */
+export function boardLayout(width: number): BoardLayout {
   const docked = width >= DOCK_MIN
   return {
     details: docked ? 'docked' : 'stacked',

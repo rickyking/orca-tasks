@@ -1197,7 +1197,7 @@ test('where the board opens: Board opens the place chosen last, ▾ lists the fl
     assert.equal((await browser.eval<unknown[]>(CALLS('tasks.openBoardFloating'))).length, 1)
     assert.match(await notice(), /full window\. No board there yet\. In the floating workspace, press \+ and choose Open Agent Tasks board\. It stays there\./)
     // A board there: shown again from Board, and said so.
-    await browser.eval(`window.__floating = { known: true, boards: ['untitled.agenttasks'] }`)
+    await browser.eval(`window.__floating = ['untitled.agenttasks']`)
     await browser.eval(`document.querySelector('[data-board-open]').click()`)
     await sleep(200)
     assert.equal((await browser.eval<unknown[]>(CALLS('tasks.openBoardFloating'))).length, 2)

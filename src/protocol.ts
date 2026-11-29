@@ -153,8 +153,8 @@ declare module 'orca' {
     /** Shows Orca's floating workspace (full window; Orca has no other way for a plugin to show
      *  it), where the board lives once its tab is added there; `message` says what happened and,
      *  with no board there yet, the one step to add it. */
-    'tasks.openBoardFloating': { output: { shown: boolean; message: string; floating: FloatingBoards } }
-    /** Whether the floating workspace's default folder holds board files, and their names. */
+    'tasks.openBoardFloating': { output: { opened: boolean; message: string; floating: FloatingBoards } }
+    /** The board files in the floating workspace's default folder, by name; null when unknown. */
     'tasks.boardPlaces': { output: { floating: FloatingBoards } }
     /** Writes what the page saw of events that could be a mouse's back or forward gesture to the
      *  plugin's log (core/nav-log.ts); nothing about tasks. */

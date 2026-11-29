@@ -23,8 +23,8 @@ import type { OrcaProject } from '../core/projects.ts'
 import { groupByProject } from '../core/projects.ts'
 import { botReplied, bySection as groupByStatus, dropOrder, DUE_FILTERS, dayLabel, dueLabel, matchesDue, orderSection, startLabel, visibleStatuses, type DueFilter } from '../core/sections.ts'
 import { PANEL_SORTS, sortTasks, type SortMode } from '../core/order.ts'
-import { fullLayout } from './layout.ts'
-import { FIRST_STEP, isUntitledBoard, renameHint, type BoardPlace, type FloatingBoards } from '../core/board-place.ts'
+import { boardLayout } from './layout.ts'
+import { floatingStatus, isUntitledBoard, renameHint, type BoardPlace, type FloatingBoards } from '../core/board-place.ts'
 import { DEFAULT_STATUSES, defaultSendStatus, firstOfKind, KIND_LABELS, type StatusOp } from '../core/statuses.ts'
 import { activeHandoff, compareTasks, currentStatus, doneDay, isClosed, isOverdue, lastChat, lastWorkspace, viewCounts } from '../core/tasks.ts'
 import { PRIORITIES, STATUS_COLORS, STATUS_KINDS, type Handoff, type Priority, type ProjectAgent, type ProjectSend, type SendType, type StatusColor, type StatusDef, type StatusKind, type Task, type TaskPatch } from '../core/types.ts'
@@ -771,10 +771,8 @@ function setFilter(filter: DueFilter): void {
  *  written only when the width changes. The sidebar keeps its own narrow layout. */
 let lastLayout = ''
 function applyLayout(width = document.documentElement.clientWidth): void {
-  if (SIDEBAR) return
   const root = document.documentElement
-  root.classList.add('adaptive')
-  const layout = fullLayout(width)
+  const layout = boardLayout(width)
   const key = JSON.stringify(layout)
   if (key === lastLayout) return
   lastLayout = key
@@ -786,27 +784,31 @@ function applyLayout(width = document.documentElement.clientWidth): void {
   }
 }
 
-/** Opening the board: what the worker says it did, in the bar at the top, unless it simply opened
- *  the board in the main area. */
-async function showOpened(work: () => Promise<{ message?: string; reason?: string; opened?: boolean; shown?: boolean }>): Promise<void> {
+/** What the floating workspace's folder holds, from any answer that says; the board shows the
+ *  rename hint when there is an untitled board there. */
+function setFloating(boards: FloatingBoards): void {
+  const hint = !state.hintDismissed && (boards ?? []).some(isUntitledBoard)
+  const had = !state.hintDismissed && (state.floating ?? []).some(isUntitledBoard)
+  state.floating = boards
+  if (hint || had) render()
+}
+
+/** Opens the board in a place, remembers it for the Board button, and says in the bar what Orca
+ *  did, unless it simply opened the board in the main area. */
+async function openBoardIn(place: BoardPlace): Promise<void> {
+  if (state.place !== place) {
+    state.place = place
+    persist()
+  }
   try {
-    const answer = await work()
-    const failed = answer.opened === false || answer.shown === false
-    const text = answer.message ?? (failed ? (answer.reason ?? 'Could not open the board.') : null)
+    const answer = place === 'floating' ? await request('tasks.openBoardFloating') : await request('tasks.openBoard')
+    if ('floating' in answer) setFloating(answer.floating)
+    const text = 'message' in answer ? answer.message : answer.opened ? null : (answer.reason ?? 'Could not open the board.')
     state.notice = text ? { text, error: false } : null
   } catch (error) {
     state.notice = { text: message(error), error: true }
   }
   render()
-}
-
-/** Opens the board in a place, and remembers it for the Board button. */
-function openBoardIn(place: BoardPlace): Promise<void> {
-  if (state.place !== place) {
-    state.place = place
-    persist()
-  }
-  return showOpened(() => (place === 'floating' ? request('tasks.openBoardFloating') : request('tasks.openBoard')))
 }
 
 /** ▾ beside the Board button: the two places, the recommended one first. */
@@ -833,9 +835,9 @@ function openPlaceMenu(anchor: HTMLElement): void {
   const main = item('main', 'Main area', 'A tab of the focused workspace')
   const { menu, place } = openMenu(anchor, 'Open the board in', [floating, status, main], { className: 'place-menu' })
   request('tasks.boardPlaces').then(
-    ({ floating: there }) => {
+    ({ floating: boards }) => {
       if (!menu.isConnected) return
-      status.textContent = !there.known ? '' : there.boards.length > 0 ? 'The board is one of its tabs.' : `No board there yet. ${FIRST_STEP}`
+      status.textContent = floatingStatus(boards)
       place()
     },
     () => undefined
@@ -844,8 +846,8 @@ function openPlaceMenu(anchor: HTMLElement): void {
 
 /** The hint for a board tab Orca named untitled…: shown in the board until dismissed. */
 function renameHintBox(): HTMLElement | null {
-  const name = state.floating?.boards.find(isUntitledBoard)
-  if (SIDEBAR || state.hintDismissed || !name) return null
+  const name = state.floating?.find(isUntitledBoard)
+  if (state.hintDismissed || !name) return null
   return h(
     'div',
     { class: 'notice rename-hint', role: 'note' },
@@ -863,18 +865,6 @@ function renameHintBox(): HTMLElement | null {
       },
       icon('close')
     )
-  )
-}
-
-/** What the floating workspace's folder holds, for the rename hint. */
-function loadPlaces(): void {
-  if (SIDEBAR || state.hintDismissed) return
-  request('tasks.boardPlaces').then(
-    ({ floating }) => {
-      state.floating = floating
-      render()
-    },
-    () => undefined
   )
 }
 
@@ -932,7 +922,7 @@ function render(forceDetails = false): void {
   els.help.setAttribute('aria-expanded', String(state.help))
   els.filter.value = state.filter
   els.sort.value = sortMode()
-  els.boardOpen.title = state.place === 'floating' ? "Open the board in Orca's floating workspace (shows it full window)" : 'Open the board in the main area, as a tab of the focused workspace'
+  if (SIDEBAR) els.boardOpen.title = state.place === 'floating' ? "Open the board in Orca's floating workspace (shows it full window)" : 'Open the board in the main area, as a tab of the focused workspace'
   renderProjectSelect()
   mountInto(
     els.notice,
@@ -2909,9 +2899,13 @@ document.addEventListener('keydown', (e) => {
 // ---- Start ----
 
 orca.plugin.on('tasks.changed', () => void load())
-loadPlaces()
-new ResizeObserver((entries) => applyLayout(entries[0]?.contentRect.width)).observe(document.documentElement)
-applyLayout()
+// The board: its layout follows its width, and it learns what the floating workspace holds.
+if (!SIDEBAR) {
+  document.documentElement.classList.add('adaptive')
+  applyLayout()
+  new ResizeObserver((entries) => applyLayout(entries[0]?.contentRect.width)).observe(document.documentElement)
+  if (!state.hintDismissed) request('tasks.boardPlaces').then(({ floating }) => setFloating(floating), () => undefined)
+}
 void restore()
 if (SIDEBAR) {
   request('tasks.paths').then(

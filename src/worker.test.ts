@@ -442,7 +442,7 @@ test('the board in the floating workspace: shown when Orca can; the first-time s
   })
   // No board there yet: shown, with the one step.
   const first = await t.worker.request('tasks.openBoardFloating')
-  assert.deepEqual([first.shown, first.floating], [true, { known: true, boards: [] }])
+  assert.deepEqual([first.opened, first.floating], [true, []])
   assert.match(first.message, /No board there yet\. In the floating workspace, press \+ and choose Open Agent Tasks board\. It stays there\./)
   assert.deepEqual(t.host.callsOf('commands.run'), [{ action: 'floatingWorkspace.maximize' }])
   assert.equal(t.host.callsOf('editor.open').length, 0, 'nothing opens in the main area')
@@ -450,15 +450,15 @@ test('the board in the floating workspace: shown when Orca can; the first-time s
   await writeFile(join(floatingFolder, 'untitled.agenttasks'), '', 'utf8')
   await writeFile(join(floatingFolder, 'notes.md'), '', 'utf8')
   const again = await t.worker.request('tasks.openBoardFloating')
-  assert.deepEqual([again.shown, again.floating.boards], [true, ['untitled.agenttasks']])
+  assert.deepEqual([again.opened, again.floating], [true, ['untitled.agenttasks']])
   assert.match(again.message, /The board is one of its tabs\./)
   assert.ok(!again.message.includes(floatingFolder))
-  assert.deepEqual(await t.worker.request('tasks.boardPlaces'), { floating: { known: true, boards: ['untitled.agenttasks'] } })
+  assert.deepEqual(await t.worker.request('tasks.boardPlaces'), { floating: ['untitled.agenttasks'] })
   assert.match(String(await t.worker.command('agent-tasks.openBoardFloating')), /floating workspace, full window/)
   // Switched off, or open already: Orca refuses, and it says so.
   floatingOn = false
   const refused = await t.worker.request('tasks.openBoardFloating')
-  assert.equal(refused.shown, false)
+  assert.equal(refused.opened, false)
   assert.match(refused.message, /did not open the floating workspace/)
   // The main area: the board file of the focused workspace, as before.
   assert.deepEqual(await t.worker.request('tasks.openBoard'), { opened: true })
@@ -472,7 +472,7 @@ test('the board in the floating workspace: shown when Orca can; the first-time s
 test('the floating workspace in a folder Orca was told to use elsewhere: unknown, so the step is given without claiming none', async () => {
   const t = await start({ floatingFolder: join(tmpdir(), 'orca-tasks-no-such-folder'), results: { 'commands.run': { ran: true } } })
   const answer = await t.worker.request('tasks.openBoardFloating')
-  assert.deepEqual(answer.floating, { known: false, boards: [] })
+  assert.equal(answer.floating, null)
   assert.ok(!answer.message.includes('No board there yet'))
   assert.match(answer.message, /press \+ and choose Open Agent Tasks board/)
   await t.stop()

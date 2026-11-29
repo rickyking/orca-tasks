@@ -70,11 +70,11 @@ function changed(): void {
   setTimeout(() => (listeners.get('tasks.changed') ?? []).forEach((fn) => fn({ revision: 1, today: '2026-11-24' })), 0)
 }
 
-/** The floating workspace's folder as the tests set it (`window.__floating`, or `?floating=` with
- *  board file names joined by commas): no board there unless they say. */
+/** The floating workspace's board files as the tests set them (`window.__floating`, or
+ *  `?floating=` with names joined by commas): none there unless they say. */
 function floatingNow(): FloatingBoards {
   const named = new URLSearchParams(location.search).get('floating')
-  return (w.__floating as FloatingBoards | undefined) ?? { known: true, boards: named ? named.split(',') : [] }
+  return w.__floating !== undefined ? (w.__floating as FloatingBoards) : named ? named.split(',') : []
 }
 
 const handlers: Record<string, (input: never) => unknown> = {
@@ -179,8 +179,8 @@ const handlers: Record<string, (input: never) => unknown> = {
   // workspace's folder holds ({ known, boards }), `window.__floatingShown` whether Orca showed it.
   'tasks.openBoardFloating': () => {
     const floating = floatingNow()
-    const shown = w.__floatingShown !== false
-    return { shown, message: floatingMessage(shown, floating), floating }
+    const opened = w.__floatingShown !== false
+    return { opened, message: floatingMessage(opened, floating), floating }
   },
   'tasks.boardPlaces': () => ({ floating: floatingNow() }),
   'tasks.navLog': () => ({ logged: true })
