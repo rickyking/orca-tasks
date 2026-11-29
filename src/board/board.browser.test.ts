@@ -1202,6 +1202,7 @@ test('where the board opens: Board opens the place chosen last, ▾ lists the fl
     await sleep(200)
     assert.equal((await browser.eval<unknown[]>(CALLS('tasks.openBoardFloating'))).length, 2)
     assert.match(await notice(), /The board is one of its tabs\./)
+    assert.equal(await browser.eval(`!!document.querySelector('.rename-hint')`), false, 'the rename hint is the board\'s, not the sidebar\'s')
     // Orca would not show it (open already, or switched off): said so.
     await browser.eval(`window.__floatingShown = false`)
     await browser.eval(`document.querySelector('[data-board-open]').click()`)
@@ -1215,6 +1216,7 @@ test('where the board opens: Board opens the place chosen last, ▾ lists the fl
     await browser.eval(`document.querySelector('[data-board-open]').click()`)
     await sleep(200)
     assert.equal((await browser.eval<unknown[]>(CALLS('tasks.openBoard'))).length, 2)
+    assert.equal(await browser.eval(`document.querySelector('.header-notice .notice').classList.contains('error')`), true, 'the main area could not open it: an error')
     assert.equal((await browser.eval<unknown[]>(CALLS('tasks.openBoardFloating'))).length, 3)
     assert.equal((await browser.eval<{ input: { set?: { place?: string } } }[]>(`window.__calls.filter((c) => c.name === 'tasks.uiState')`)).at(-1)?.input.set?.place, 'main', 'remembered')
 
@@ -1227,6 +1229,13 @@ test('where the board opens: Board opens the place chosen last, ▾ lists the fl
     await browser.load(`${base}/board?floating=untitled.agenttasks`, 1280, 800)
     await sleep(100)
     assert.match(await browser.eval<string>(`document.querySelector('.rename-hint').textContent`), /tab in the floating workspace is called untitled\.agenttasks\. To name it Agent Tasks: double-click the name on the tab/)
+    // Renamed in Orca: gone when the person comes back to the board.
+    await browser.eval(`window.__floating = ['Agent Tasks.agenttasks']; window.dispatchEvent(new Event('focus'))`)
+    await sleep(150)
+    assert.equal(await browser.eval(`!!document.querySelector('.rename-hint')`), false, 'renamed: no hint')
+    await browser.eval(`window.__floating = ['untitled.agenttasks']; window.dispatchEvent(new Event('focus'))`)
+    await sleep(150)
+    assert.equal(await browser.eval(`!!document.querySelector('.rename-hint')`), true)
     await browser.eval(`document.querySelector('[aria-label="Dismiss the hint"]').click()`)
     await sleep(100)
     assert.equal(await browser.eval(`!!document.querySelector('.rename-hint')`), false)

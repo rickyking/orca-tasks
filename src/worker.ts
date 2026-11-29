@@ -837,6 +837,8 @@ export function createWorker(options: WorkerOptions = {}) {
 
     /** The board files in the floating workspace's default folder, by name. */
     async function floatingBoards(): Promise<FloatingBoards> {
+      // A missing folder is unknown, not empty: Orca's settings may keep the floating workspace
+      // elsewhere, and then "no board there" would be wrong (the step is given either way).
       return floatingFolder ? readdir(floatingFolder).then(boardFiles, () => null) : null
     }
 

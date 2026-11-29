@@ -787,10 +787,15 @@ function applyLayout(width = document.documentElement.clientWidth): void {
 /** What the floating workspace's folder holds, from any answer that says; the board shows the
  *  rename hint when there is an untitled board there. */
 function setFloating(boards: FloatingBoards): void {
-  const hint = !state.hintDismissed && (boards ?? []).some(isUntitledBoard)
-  const had = !state.hintDismissed && (state.floating ?? []).some(isUntitledBoard)
+  const before = renameHintBox() !== null
   state.floating = boards
-  if (hint || had) render()
+  if (before || renameHintBox() !== null) render()
+}
+
+/** Asks the worker what the floating workspace holds, for the board's rename hint. */
+function lookAtFloating(): void {
+  if (SIDEBAR || state.hintDismissed) return
+  request('tasks.boardPlaces').then(({ floating }) => setFloating(floating), () => undefined)
 }
 
 /** Opens the board in a place, remembers it for the Board button, and says in the bar what Orca
@@ -804,7 +809,7 @@ async function openBoardIn(place: BoardPlace): Promise<void> {
     const answer = place === 'floating' ? await request('tasks.openBoardFloating') : await request('tasks.openBoard')
     if ('floating' in answer) setFloating(answer.floating)
     const text = 'message' in answer ? answer.message : answer.opened ? null : (answer.reason ?? 'Could not open the board.')
-    state.notice = text ? { text, error: false } : null
+    state.notice = text ? { text, error: !answer.opened } : null
   } catch (error) {
     state.notice = { text: message(error), error: true }
   }
@@ -847,7 +852,7 @@ function openPlaceMenu(anchor: HTMLElement): void {
 /** The hint for a board tab Orca named untitled…: shown in the board until dismissed. */
 function renameHintBox(): HTMLElement | null {
   const name = state.floating?.find(isUntitledBoard)
-  if (state.hintDismissed || !name) return null
+  if (SIDEBAR || state.hintDismissed || !name) return null
   return h(
     'div',
     { class: 'notice rename-hint', role: 'note' },
@@ -2899,14 +2904,18 @@ document.addEventListener('keydown', (e) => {
 // ---- Start ----
 
 orca.plugin.on('tasks.changed', () => void load())
-// The board: its layout follows its width, and it learns what the floating workspace holds.
+// The board: its layout follows its width, and it learns what the floating workspace holds once
+// what it was showing is back (a dismissed hint stays dismissed), and again when the person comes
+// back to it and every half minute while the hint shows, so renaming the tab takes it away.
 if (!SIDEBAR) {
   document.documentElement.classList.add('adaptive')
   applyLayout()
   new ResizeObserver((entries) => applyLayout(entries[0]?.contentRect.width)).observe(document.documentElement)
-  if (!state.hintDismissed) request('tasks.boardPlaces').then(({ floating }) => setFloating(floating), () => undefined)
+  window.addEventListener('focus', () => lookAtFloating())
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && lookAtFloating())
+  setInterval(() => renameHintBox() && lookAtFloating(), 30_000)
 }
-void restore()
+void restore().then(() => lookAtFloating())
 if (SIDEBAR) {
   request('tasks.paths').then(
     (paths) => {

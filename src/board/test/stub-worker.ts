@@ -175,8 +175,8 @@ const handlers: Record<string, (input: never) => unknown> = {
     return { start: reminders.start }
   },
   'tasks.openBoard': () => ({ opened: false, reason: 'test' }),
-  // As the worker answers, with the real wording: `window.__floating` is what the floating
-  // workspace's folder holds ({ known, boards }), `window.__floatingShown` whether Orca showed it.
+  // As the worker answers, with the real wording: `window.__floating` is the floating workspace's
+  // board files (names, or null when unknown), `window.__floatingShown` whether Orca showed it.
   'tasks.openBoardFloating': () => {
     const floating = floatingNow()
     const opened = w.__floatingShown !== false
