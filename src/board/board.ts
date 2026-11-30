@@ -1244,7 +1244,7 @@ function openTriage(task: Task, anchor: HTMLElement, armed: DateField | null = n
     }
   })
   /** What the menu was last drawn from: nothing to redraw while it is the same. */
-  let drawn: [Task, DateField | null, string] = [task, armed, state.today]
+  let drawn: [Task, DateField | null, string, StatusDef[]] = [task, armed, state.today, state.statuses]
   const self = {
     id,
     armed,
@@ -1254,16 +1254,18 @@ function openTriage(task: Task, anchor: HTMLElement, armed: DateField | null = n
         closeMenu?.()
         return
       }
-      if (drawn[0] === found && drawn[1] === self.armed && drawn[2] === state.today) return
-      // A date being typed in the menu stays as it is until it is a day.
+      if (drawn[0] === found && drawn[1] === self.armed && drawn[2] === state.today && drawn[3] === state.statuses) return
+      // A date field in use (typed in, its calendar open) is left alone; the next redraw after it
+      // shows the day it set.
       const active = document.activeElement as HTMLElement | null
-      if (active instanceof HTMLInputElement && menu.contains(active) && active.value !== (found[active.dataset.field as DateField] ?? '')) return
-      const focused = active && menu.contains(active) ? active.dataset.choice : undefined
-      drawn = [found, self.armed, state.today]
+      if (active?.classList.contains('menu-field') && menu.contains(active)) return
+      const inside = !!active && menu.contains(active)
+      drawn = [found, self.armed, state.today, state.statuses]
       holder.replaceChildren(...triageContent(found, self.armed))
       place()
-      if (focused) holder.querySelector<HTMLElement>(`[data-choice="${CSS.escape(focused)}"]`)?.focus()
-      if (!menu.contains(document.activeElement)) (menu.querySelector<HTMLElement>('.menu-item.current') ?? menu).focus()
+      // The keyboard stays where it was in the menu; focus outside it is left alone.
+      if (inside && active?.dataset.choice) holder.querySelector<HTMLElement>(`[data-choice="${CSS.escape(active.dataset.choice)}"]`)?.focus()
+      if (inside && !menu.contains(document.activeElement)) (menu.querySelector<HTMLElement>('.menu-item.current') ?? menu).focus()
     },
     pick: (field: DateField) => {
       const input = holder.querySelector<HTMLInputElement>(`input[data-field="${field}"]`)
@@ -1315,7 +1317,8 @@ function triageKeyOn(task: Task, step: TriageStep): void {
     return
   }
   const holder = taskEl(task.id)
-  const anchor = holder?.querySelector<HTMLElement>('.status-button') ?? els.details.querySelector<HTMLElement>('.status-button') ?? holder ?? els.main
+  const details = state.selected === task.id ? els.details.querySelector<HTMLElement>('.status-button') : null
+  const anchor = holder?.querySelector<HTMLElement>('.status-button') ?? details ?? holder ?? els.main
   openTriage(task, anchor, step.kind === 'arm' ? step.field : null)
 }
 
@@ -1404,8 +1407,9 @@ function triageContent(task: Task, armedField: DateField | null): HTMLElement[] 
       'data-choice': `${field}:pick`,
       onchange: (e: Event) => {
         const day = (e.target as HTMLInputElement).value
-        // A date typed digit by digit passes through years such as 0002: only a real day is set.
-        if (day === '' || isDay(day)) void setDay(task, field, day || null)
+        // A date typed digit by digit passes through years such as 0002, and a segment being
+        // retyped reads as empty: only a real day is set (Clear or 0 clears).
+        if (isDay(day)) void setDay(task, field, day)
       }
     })
     const clear = h(
@@ -1467,9 +1471,10 @@ function taskEl(id: string): HTMLElement | null {
   return els.main.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`)
 }
 
-/** The items the arrows move between: the menu's buttons that can be pressed, and its fields. */
+/** The items the arrows move between: the menu's buttons that can be pressed. Not its date fields,
+ *  where an arrow steps the day (Tab or S/D then P reach them). */
 function menuItems(menu: HTMLElement): HTMLElement[] {
-  return Array.from(menu.querySelectorAll<HTMLElement>('.menu-item:not(:disabled), .menu-field'))
+  return Array.from(menu.querySelectorAll<HTMLElement>('.menu-item:not(:disabled)'))
 }
 
 /** A menu under (or above) `anchor`: arrows move, Enter picks, Esc or a click elsewhere closes it.
@@ -1951,7 +1956,9 @@ function fields(task: Task): HTMLElement {
     value: task.due ?? '',
     min: task.start ?? undefined,
     onchange: (e: Event) => {
-      void patch(task, datePatch('due', (e.target as HTMLInputElement).value || null, task))
+      const day = (e.target as HTMLInputElement).value
+      // Only a real day (not year 0002 while it is typed); empty clears it.
+      if (day === '' || isDay(day)) void patch(task, datePatch('due', day || null, task))
     }
   })
   const time = h('input', {
@@ -1969,7 +1976,8 @@ function fields(task: Task): HTMLElement {
     value: task.start ?? '',
     max: task.due ?? undefined,
     onchange: (e: Event) => {
-      void patch(task, datePatch('start', (e.target as HTMLInputElement).value || null, task))
+      const day = (e.target as HTMLInputElement).value
+      if (day === '' || isDay(day)) void patch(task, datePatch('start', day || null, task))
     }
   })
   const startTime = h('input', {

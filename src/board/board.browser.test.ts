@@ -1310,6 +1310,23 @@ test('quick triage: the status menu sets priority, start and due and stays open;
     await browser.eval(`(() => { const i = document.querySelector('.triage-menu input[data-field="due"]'); i.value = '2026-12-31'; i.dispatchEvent(new Event('change')) })()`)
     await sleep(150)
     assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { due: '2026-12-31', due_time: null } })
+    // A field emptied while a segment is retyped clears nothing (Clear or 0 does).
+    const count = (await updates()).length
+    await browser.eval(`(() => { const i = document.querySelector('.triage-menu input[data-field="due"]'); i.value = ''; i.dispatchEvent(new Event('change')) })()`)
+    await sleep(150)
+    assert.equal((await updates()).length, count)
+    // The arrows move between the entries and never land in a date field, where they would step the day.
+    for (let i = 0; i < 30; i += 1) {
+      await browser.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 })
+      await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 })
+      assert.notEqual(await browser.eval(`document.activeElement?.tagName`), 'INPUT', `ArrowDown ${i + 1}`)
+    }
+    assert.equal((await updates()).length, count)
+    // A reload while a date field has the focus leaves the field (and its calendar) alone.
+    await browser.eval(`document.querySelector('.triage-menu input[data-field="start"]').focus()`)
+    await browser.eval(`orca.plugin.request('tasks.update', { id: 't-memo', patch: { notes: 'x' } })`)
+    await sleep(200)
+    assert.equal(await browser.eval(`document.activeElement?.dataset.field`), 'start')
     await key('Escape')
     assert.equal(await menuOpen(), false)
     // Clicking elsewhere closes it too.

@@ -630,7 +630,9 @@ one).
   opens beside the card.
 - **Keys in the menu.** 1 2 3 4 0 set the priority. S or D marks the start or due row ("press a
   key"); then 1 2 3 M W set that day, P focuses its date picker (Esc closes the browser's calendar,
-  then the menu), and 0 clears it. Each day is one S or D: S 1 then D W sets both. Esc unmarks a marked
+  then the menu), and 0 clears it. The arrow keys move between the entries and skip the date
+  pickers, where an arrow steps the day; Tab reaches them too. Emptying a picker clears nothing:
+  Clear or 0 does. Each day is one S or D: S 1 then D W sets both. Esc unmarks a marked
   row before it closes the menu. On a task with the menu closed, 1 2 3 4 0 set the priority
   directly, and S or D opens the menu with that row marked. None of these keys is taken by another of
   the panel's keys (see [Shortcuts](#shortcuts)), and they are the page's own: no Orca command, so
