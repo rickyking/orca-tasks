@@ -512,11 +512,14 @@ focus (click in it first), and Orca's Settings → Shortcuts does not list them.
 | X or Space | Done, or reopen, the task under the cursor (else the open one) |
 | P | Pending: the task under the cursor (else the open one) to your first on-hold status; on hold already, back to your first open status |
 | C | Cancelled: to your first cancelled status; cancelled already, reopened (your first open status) |
+| T | Open the triage menu of the task under the cursor (else the open one): status, priority, start, due. In the menu, T closes it |
+| 1 2 3 4 0 | Priority of that task: urgent, high, medium, low, none. In the triage menu too |
+| S or D, then 1 2 3 M W | Its start or due day: 1, 2 or 3 days after the run date, the Monday after it, or one week after it (the menu opens with that row marked and shows each date). P instead opens the date picker, 0 clears it. Esc unmarks the row |
 | N | Put the cursor in quick add (in the sidebar, / too) |
 | / | Search (the board) |
 | V | List or board (the board) |
 | Cmd+Enter (Ctrl+Enter) | In a field of the details (notes, title, tags): save it and stay. In a send form: send |
-| Esc | Close what is on top: the status menu, the shortcuts list, a send or merge form, the merge suggestions, the details, Statuses; then clear the picked tasks |
+| Esc | Close what is on top: the status (triage) menu, the shortcuts list, a send or merge form, the merge suggestions, the details, Statuses; then clear the picked tasks |
 | Mouse back button, Cmd+[ | Back: close what is on top, as Esc does (the details first, then a form or menu on top of them); then go back to the view before: the Show filter, the project, list or board (the board). A Logitech MX Master's thumb button, or any mouse's button 4 ("back"), whichever of its pointer, mouse or `auxclick` events arrive (one step per press); the Browser Back key, Cmd+[ (also in a field) and Cmd+Left (not in a field) too |
 | Mouse forward button, Cmd+] | Forward again: the view Back left, or the task it closed; Cmd+Right too (not in a field) |
 | ? | Show or hide the list of these keys |
@@ -593,14 +596,54 @@ The sidebar and the board are the same page (`src/board/`), so they drag the sam
 - **Statuses**: in Statuses, drag a status by its grip (⋮⋮) to another place in the order.
 - A press only becomes a drag after the pointer moves a few pixels, so a click still opens the
   task. Escape cancels a drag. Near the top or bottom of the list (or a column) it scrolls.
-- **Without dragging**: the coloured dot on each task opens a menu of the statuses (arrow keys
-  and Enter work in it); the details have a Status field.
+- **Without dragging**: the coloured dot on each task opens its triage menu, statuses first
+  (arrow keys and Enter work in it; see [Quick triage](#quick-triage)); the details have a Status
+  field.
 
 Dragging uses pointer events, not the browser's drag and drop (`draggable`, `dragstart`,
 `drop`): Orca shows the board and the sidebar in isolated frames, where that drag and drop does
 not arrive reliably (in 0.4.0 a dragged card did not land), while pointer events are plain mouse
 input there. The sidebar was an Orca components panel up to 0.4.0, which has no dragging at all;
 since 0.4.1 it is this page as an HTML panel.
+
+## Quick triage
+
+The coloured dot on a task opens one menu for what triage sets: its status, its priority, its
+start day and its due day. The dot is on each row in the sidebar and in the board's list, on each
+card on the board (in the floating workspace and in the main area alike), and beside the status
+in a task's open details. **T** opens the same menu for the task under the cursor (else the open
+one).
+
+| Row | Entries (key) |
+| --- | --- |
+| Status | Your statuses, the current one ticked. X beside your first done status, P beside your first on-hold one, C beside your first cancelled one (they toggle as on a task: reopened, or off hold) |
+| Priority | Urgent (1), High (2), Medium (3), Low (4), None (0); the current one marked, and named in the row's heading |
+| Start (S) | 1, 2 and 3 days after the run date (1, 2, 3), the Monday after it (M), one week after it (W); a date picker (P); Clear (0). The heading shows the start day it has, with its weekday |
+| Due (D) | The same choices for the due day |
+
+- **Exact dates.** Every one-click day is written with its weekday, `Tue 2026-12-01`, and its
+  tooltip says what it is ("1 week on"). From a Sunday, M is the next day; from a Monday, M and W
+  are both a week on: each key keeps its meaning.
+- **It stays open.** A change keeps the menu open and redraws it from the task as saved, so
+  priority, then start, then due takes one click each (four with the click that opens it). Esc, T
+  or a click elsewhere closes it; on the board, when it does not fit above or below the dot, it
+  opens beside the card.
+- **Keys in the menu.** 1 2 3 4 0 set the priority. S or D marks the start or due row ("press a
+  key"); then 1 2 3 M W set that day, P focuses its date picker (Esc closes the browser's calendar,
+  then the menu), and 0 clears it. Each day is one S or D: S 1 then D W sets both. Esc unmarks a marked
+  row before it closes the menu. On a task with the menu closed, 1 2 3 4 0 set the priority
+  directly, and S or D opens the menu with that row marked. None of these keys is taken by another of
+  the panel's keys (see [Shortcuts](#shortcuts)), and they are the page's own: no Orca command, so
+  nothing to approve.
+- **The start never after the due.** A start day after the due day, or a due day before the start,
+  is greyed out in the menu with the reason as its tooltip; by key, the bar says why and nothing
+  is saved. The date pickers stop at the other day.
+- **A day keeps its time.** A task due at 15:00 that moves to another day stays due at 15:00, as
+  in the details' Due field; Clear clears the time too.
+- **Same path as an edit.** Each change is the request the details pane sends (`tasks.update`):
+  the file, the CLI (`orca-tasks list --sort smart|manual|due|start|priority`, `get`), both
+  orders in the panel, the status bar and the due and start reminders see it at once. The CLI
+  sets the same fields with `orca-tasks edit <id> --priority high --start mon --due +1w`.
 
 ## Start days
 

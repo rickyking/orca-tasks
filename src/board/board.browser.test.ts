@@ -305,6 +305,12 @@ test('dragging in the sidebar and on the board, with a real mouse', { skip: chro
     const updates = await browser.eval<{ id: string; patch: { state: string } }[]>(CALLS('tasks.update'))
     assert.deepEqual(updates.at(-1), { id: 't-plan', patch: { state: 'pending' } })
     assert.ok((await browser.eval<Record<string, string[]>>(SECTIONS)).pending.includes('t-plan'))
+    // It stays open for the next change (quick triage); Esc closes it.
+    assert.equal(await browser.eval(`!!document.querySelector('.menu')`), true)
+    await browser.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    await sleep(80)
+    assert.equal(await browser.eval(`!!document.querySelector('.menu')`), false)
 
     await browser.shot('sidebar-after')
     // Statuses: drag Cancelled by its grip to the top.
@@ -1248,6 +1254,163 @@ test('where the board opens: Board opens the place chosen last, ▾ lists the fl
 
 // The README's screenshots and the plugin page's cover and screenshots, from the made-up tasks in
 // test/demo-data.ts (`?demo`) and a light and a dark theme (`?theme=`). Runs only when asked:
+test('quick triage: the status menu sets priority, start and due and stays open; in the sidebar, the open task and the board; the keys', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
+  const { server, port } = await serve()
+  const browser = await Browser.open()
+  const base = `http://127.0.0.1:${port}`
+  /** A key press with its real key code: letters, digits, Esc. */
+  const key = async (name: string) => {
+    const printable = name.length === 1
+    const code = !printable ? name : /\d/.test(name) ? `Digit${name}` : `Key${name.toUpperCase()}`
+    const vk = name === 'Escape' ? 27 : name.toUpperCase().charCodeAt(0)
+    await browser.send('Input.dispatchKeyEvent', { type: printable ? 'keyDown' : 'rawKeyDown', key: name, code, windowsVirtualKeyCode: vk, ...(printable ? { text: name } : {}) })
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code, windowsVirtualKeyCode: vk })
+    await sleep(100)
+  }
+  /** The middle of the first element matching `selector`. */
+  const at = (selector: string) =>
+    browser.eval<{ x: number; y: number }>(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) throw new Error('nothing matches ' + ${JSON.stringify(selector)}); el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } })()`)
+  const updates = () => browser.eval<{ id: string; patch: Record<string, unknown> }[]>(CALLS('tasks.update'))
+  const lastUpdate = async () => (await updates()).at(-1)
+  const menuOpen = () => browser.eval<boolean>(`!!document.querySelector('.triage-menu')`)
+  const task = (id: string) => browser.eval<Record<string, unknown>>(`(({ priority, start, due, state, due_time }) => ({ priority, start, due, state, due_time }))(window.__tasks.find((t) => t.id === ${JSON.stringify(id)}))`)
+  const armed = () => browser.eval<string | null>(`document.querySelector('.triage-row.armed')?.getAttribute('aria-label') ?? null`)
+  try {
+    // ---- The sidebar, with the mouse: priority, then start, then due, then status, one menu ----
+    await browser.load(`${base}/sidebar`, 380, 1000)
+    await browser.click(await at('[data-id="t-plan"] .status-button'))
+    assert.equal(await menuOpen(), true)
+    // Every one-click day shows its date and weekday (the stand-in's run date is Tue 2026-11-24).
+    assert.deepEqual(
+      await browser.eval(`[...document.querySelectorAll('.triage-row[aria-label="Due"] .pill')].map((b) => b.textContent)`),
+      ['1Wed 2026-11-25', '2Thu 2026-11-26', '3Fri 2026-11-27', 'MMon 2026-11-30', 'WTue 2026-12-01', '0Clear']
+    )
+    assert.equal(await browser.eval(`document.querySelector('.triage-row[aria-label="Due"] .triage-value').textContent`), 'Thu 2026-11-26', 'the due day it has, written out')
+    await browser.click(await browser.point('.triage-menu .pill', 'High'))
+    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { priority: 'high' } })
+    assert.equal(await menuOpen(), true, 'the menu stays open for the next change')
+    assert.equal(await browser.eval(`document.querySelector('[aria-label="Priority High"]').classList.contains('current')`), true)
+    // Start days after the due day (Thu 2026-11-26) cannot be picked, and say why.
+    assert.deepEqual(await browser.eval(`[...document.querySelectorAll('.triage-row[aria-label="Start"] .pill:disabled')].map((b) => b.getAttribute('aria-label'))`), ['Start Fri 2026-11-27', 'Start Mon 2026-11-30', 'Start Tue 2026-12-01', 'Clear the start'])
+    assert.match(await browser.eval<string>(`document.querySelector('[aria-label="Start Fri 2026-11-27"]').title`), /after the due day/)
+    await browser.click(await at('.triage-menu [aria-label="Start Wed 2026-11-25"]'))
+    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { start: '2026-11-25', start_time: null } })
+    await browser.click(await at('.triage-menu [aria-label="Due Tue 2026-12-01"]'))
+    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { due: '2026-12-01', due_time: null } })
+    await browser.click(await browser.point('.triage-menu .menu-item', 'In Progress'))
+    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { state: 'in-progress' } })
+    assert.equal(await menuOpen(), true, 'a status too keeps it open')
+    assert.deepEqual(await task('t-plan'), { priority: 'high', start: '2026-11-25', due: '2026-12-01', state: 'in-progress', due_time: null })
+    assert.equal(await browser.eval(`document.querySelector('.triage-row[aria-label="Start"] .triage-value').textContent`), 'Wed 2026-11-25')
+    await browser.shot('sidebar-triage')
+    // The row shows it at once: under In Progress, with its chips.
+    assert.ok((await browser.eval<Record<string, string[]>>(SECTIONS))['in-progress'].includes('t-plan'))
+    assert.match(await browser.eval<string>(`document.querySelector('.row[data-id="t-plan"]').textContent`), /! high/)
+    // The date picker: a day picked there is set like the others.
+    await browser.eval(`(() => { const i = document.querySelector('.triage-menu input[data-field="due"]'); i.value = '2026-12-31'; i.dispatchEvent(new Event('change')) })()`)
+    await sleep(150)
+    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { due: '2026-12-31', due_time: null } })
+    await key('Escape')
+    assert.equal(await menuOpen(), false)
+    // Clicking elsewhere closes it too.
+    await browser.click(await at('[data-id="t-plan"] .status-button'))
+    await browser.click({ x: 5, y: 995 })
+    assert.equal(await menuOpen(), false)
+
+    // ---- The open task: the dot beside its status opens the same menu ----
+    await browser.click(await browser.point('.row', 'Reply to Alice'))
+    await browser.click(await at('.details .status-button'))
+    assert.equal(await menuOpen(), true)
+    await browser.click(await at('.triage-menu [aria-label="Clear the due day"]'))
+    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { due: null, due_time: null } })
+    assert.equal(await browser.eval(`document.querySelector('.details [aria-label="Due day"]').value`), '', 'the details show it')
+    await browser.shot('sidebar-triage-details')
+    await key('Escape')
+    await browser.eval(`document.querySelector('[aria-label="Close details"]').click()`)
+    await sleep(100)
+
+    // ---- The keys ----
+    await browser.load(`${base}/sidebar`, 380, 1000)
+    await key('j')
+    assert.equal(await browser.eval(`document.querySelector('.row.cursor')?.dataset.id`), 't-alice')
+    const before = (await updates()).length
+    await key('2')
+    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { priority: 'high' } }, '2: high, without opening anything')
+    assert.equal(await menuOpen(), false)
+    await key('t')
+    assert.equal(await menuOpen(), true, 'T opens the menu')
+    await key('3')
+    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { priority: 'medium' } })
+    await key('d')
+    assert.equal(await armed(), 'Due', 'D arms the due row')
+    await key('w')
+    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { due: '2026-12-01', due_time: null } })
+    assert.equal(await armed(), null, 'one day per D')
+    await key('s')
+    await key('m')
+    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { start: '2026-11-30', start_time: null } })
+    await key('s')
+    await key('p')
+    assert.equal(await browser.eval(`document.activeElement?.dataset.field`), 'start', 'S P: the start date picker has the focus')
+    // Esc closes the browser's calendar first, where it opened, then the menu.
+    await key('Escape')
+    if (await menuOpen()) await key('Escape')
+    assert.equal(await menuOpen(), false)
+    assert.deepEqual((await updates()).length, before + 4)
+    // D on the task opens the menu with the due row armed; Esc disarms first, then closes.
+    await key('d')
+    assert.deepEqual([await menuOpen(), await armed()], [true, 'Due'])
+    await key('Escape')
+    assert.deepEqual([await menuOpen(), await armed()], [true, null])
+    await key('d')
+    await key('0')
+    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { due: null, due_time: null } })
+    // X, P and C in the menu, as on the task.
+    await key('p')
+    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { state: 'pending' } })
+    await key('p')
+    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { state: 'todo' } })
+    await key('x')
+    assert.deepEqual((await browser.eval<unknown[]>(CALLS('tasks.setDone'))).at(-1), { id: 't-alice', done: true })
+    assert.equal(await menuOpen(), true)
+    await key('t')
+    assert.equal(await menuOpen(), false, 'T closes it again')
+    assert.deepEqual(await task('t-alice'), { priority: 'medium', start: '2026-11-30', due: null, state: 'done', due_time: null })
+    // A start after the due day is refused before anything is sent, with the reason.
+    await key('j')
+    assert.equal(await browser.eval(`document.querySelector('.row.cursor')?.dataset.id`), 't-memo')
+    const sent = (await updates()).length
+    await key('s')
+    await key('w')
+    assert.equal((await updates()).length, sent)
+    assert.match(await browser.eval<string>(`document.querySelector('.notice.error').textContent`), /Not set: the start day \(2026-12-01\) is after the due day \(2026-11-25\)/)
+    await key('Escape')
+
+    // ---- The board: the card's dot ----
+    await browser.load(`${base}/board`, 1400, 800)
+    await key('v')
+    await browser.click(await at('.card[data-id="t-plan"] .status-button'))
+    assert.equal(await menuOpen(), true)
+    await browser.click(await browser.point('.triage-menu .pill', 'Urgent'))
+    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { priority: 'urgent' } })
+    await browser.click(await at('.triage-menu [aria-label="Due Mon 2026-11-30"]'))
+    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { due: '2026-11-30', due_time: null } })
+    assert.equal(await menuOpen(), true)
+    assert.ok(await browser.eval(`document.querySelector('.card[data-id="t-plan"]').classList.contains('menu-open')`), 'its card stays marked')
+    await browser.shot('board-triage')
+    // The board's keys: the cursor, then S 1.
+    await key('Escape')
+    await key('j')
+    const cursor = await browser.eval<string>(`document.querySelector('.card.cursor').dataset.id`)
+    await key('s')
+    await key('1')
+    assert.deepEqual(await lastUpdate(), { id: cursor, patch: { start: '2026-11-25', start_time: null } })
+  } finally {
+    await browser.close()
+    server.close()
+  }
+})
+
 // AGENT_TASKS_README_SHOTS=docs/screenshots npm run test:browser
 const README_SHOTS = process.env.AGENT_TASKS_README_SHOTS
 test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome found (set CHROME_BIN)' : !README_SHOTS ? 'set AGENT_TASKS_README_SHOTS=<folder> to take them' : false }, async () => {
@@ -1311,6 +1474,16 @@ test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome foun
       await browser.click(await browser.point('.row', 'Write the release notes'))
       await sleep(300)
       await save(`board-narrow-${theme}`)
+      // Quick triage: the status menu of a row in the sidebar, and of a card on the board.
+      await browser.load(`${base}/sidebar?demo&theme=${theme}`, 380, 900)
+      await browser.eval(`document.querySelector('[data-id="t-notes001"] .status-button').click()`)
+      await sleep(300)
+      await save(`triage-sidebar-${theme}`)
+      await browser.load(`${base}/board?demo&theme=${theme}`, 1400, 860)
+      await clickButton('', 'Board')
+      await browser.eval(`document.querySelector('.card[data-id="t-notes001"] .status-button').click()`)
+      await sleep(300)
+      await save(`triage-board-${theme}`)
       // Where to open the board: ▾ beside the sidebar's Board button.
       await browser.load(`${base}/sidebar?demo&theme=${theme}`, 380, 800)
       await browser.eval(`document.querySelector('[aria-label="Where to open the board"]').click()`)

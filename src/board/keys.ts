@@ -3,6 +3,9 @@
 // keybindings, so they work only while the panel or the board has the focus and need no access.
 // Pure functions, so the rules are tested without a browser (keys.test.ts).
 
+import type { Priority } from '../core/types.ts'
+import { PRIORITY_KEYS } from './triage.ts'
+
 /** Where the key was pressed. */
 export type KeyTarget =
   /** A text field, a select, a checkbox or a date: typing there is never a shortcut. */
@@ -40,7 +43,7 @@ export interface KeyPress {
 /** What is open, from the top down. */
 export interface KeyScreen {
   sidebar: boolean
-  /** A status menu (it handles its own keys first). */
+  /** A menu: the status menu (triage) or another (it handles its own keys first). */
   menu: boolean
   /** The shortcuts list. */
   help: boolean
@@ -79,6 +82,13 @@ export type KeyAction =
   | 'pending'
   /** C: to the first cancelled status, or reopened again. */
   | 'cancel'
+  /** T: the status menu (triage: status, priority, start, due) of the task. */
+  | 'triage'
+  /** S or D: that menu, its start or due row armed for the next key. */
+  | 'triage-start'
+  | 'triage-due'
+  /** 1 2 3 4 0: the task's priority (`priority` in the result). */
+  | 'priority'
   | 'quick-add'
   | 'search'
   | 'toggle-view'
@@ -99,6 +109,8 @@ export interface KeyResult {
   /** Leave the focused field first (a details field saves when it is left). */
   leave: boolean
   action: KeyAction
+  /** The priority a `priority` action sets. */
+  priority?: Priority
 }
 
 const NOTHING: KeyResult = { leave: false, action: 'none' }
@@ -153,6 +165,9 @@ export function keyAction(press: KeyPress, screen: KeyScreen): KeyResult {
   if (press.target === 'button' && (key === 'Enter' || key === ' ')) return NOTHING
   // The menu has its own keys; the others wait until it is closed.
   if (screen.menu) return NOTHING
+  // The priority keys: shift is allowed, for layouts whose digits need it.
+  const priority = PRIORITY_KEYS.find((p) => p.key === key)
+  if (priority) return { leave: false, action: 'priority', priority: priority.priority }
   switch (key) {
     case '?':
       return { leave: false, action: 'help' }
@@ -173,6 +188,12 @@ export function keyAction(press: KeyPress, screen: KeyScreen): KeyResult {
       return press.shift ? NOTHING : { leave: false, action: 'cancel' }
     case 'n':
       return press.shift ? NOTHING : { leave: false, action: 'quick-add' }
+    case 't':
+      return press.shift ? NOTHING : { leave: false, action: 'triage' }
+    case 's':
+      return press.shift ? NOTHING : { leave: false, action: 'triage-start' }
+    case 'd':
+      return press.shift ? NOTHING : { leave: false, action: 'triage-due' }
     case '/':
       // The sidebar has no search box: / goes to quick add there.
       return { leave: false, action: screen.sidebar ? 'quick-add' : 'search' }
@@ -200,6 +221,9 @@ export function shortcutList(sidebar: boolean): [string, string][] {
     ['X  or  Space', 'Done, or reopen'],
     ['P', 'Pending (your first on-hold status), or off hold again'],
     ['C', 'Cancelled (your first cancelled status), or reopen'],
+    ['T', 'Triage: the status menu, with priority, start and due (stays open; T or Esc closes it)'],
+    ['1 2 3 4 0', 'Priority: urgent, high, medium, low, none'],
+    ['S  or  D, then 1 2 3 M W', 'Start or due: 1, 2 or 3 days on, the Monday after, 1 week on (the menu shows each date); P picks a day, 0 clears'],
     [sidebar ? 'N  or  /' : 'N', 'Add a task (quick add)'],
     ...(sidebar ? [] : ([['/', 'Search'], ['V', 'List or board']] as [string, string][])),
     ['Cmd/Ctrl+Enter', 'Save the field (notes, title); in a send form, send'],

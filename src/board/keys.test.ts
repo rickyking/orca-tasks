@@ -111,3 +111,37 @@ test('the shortcuts list matches the surface', () => {
   assert.ok(board.includes('V') && !sidebar.includes('V'))
   assert.ok(sidebar.includes('N  or  /'))
 })
+
+test('triage keys on a task: T opens the menu, S and D open it on a date row, 1 2 3 4 0 set the priority', () => {
+  for (const target of ['page', 'task', 'button'] as const) {
+    assert.equal(act('t', { target }).action, 'triage', target)
+    assert.equal(act('s', { target }).action, 'triage-start', target)
+    assert.equal(act('d', { target }).action, 'triage-due', target)
+  }
+  assert.equal(act('T').action, 'triage', 'caps lock')
+  assert.equal(act('T', { shift: true }).action, 'none')
+  assert.deepEqual(act('1'), { leave: false, action: 'priority', priority: 'urgent' })
+  assert.deepEqual(act('2'), { leave: false, action: 'priority', priority: 'high' })
+  assert.deepEqual(act('3'), { leave: false, action: 'priority', priority: 'medium' })
+  assert.deepEqual(act('4'), { leave: false, action: 'priority', priority: 'low' })
+  assert.deepEqual(act('0', { target: 'task' }), { leave: false, action: 'priority', priority: 'none' })
+  assert.equal(act('1', { shift: true }).action, 'priority', 'a layout whose digits need Shift')
+  for (const key of ['5', '9', 'm', 'w']) assert.equal(act(key).action, 'none', key)
+  // Never while typing, with a modifier (Cmd+1, Cmd+S, Ctrl+D belong to Orca), or with a menu open
+  // (the triage menu reads these keys itself).
+  for (const key of ['t', 's', 'd', '1', '0']) {
+    assert.equal(act(key, { target: 'field', field: 'details' }, { details: true }).action, 'none', `${key} in a field`)
+    for (const mod of [{ meta: true }, { ctrl: true }, { alt: true }]) assert.equal(act(key, mod).action, 'none', `${key} ${JSON.stringify(mod)}`)
+    assert.equal(act(key, {}, { menu: true }).action, 'none', `${key} with the menu open`)
+  }
+})
+
+test('the triage keys collide with none of the panel\'s other keys: each still does what it does', () => {
+  const others: [string, string][] = [['j', 'next'], ['k', 'previous'], ['ArrowDown', 'next'], ['ArrowUp', 'previous'], ['Enter', 'open'], ['x', 'toggle-done'], [' ', 'toggle-done'], ['p', 'pending'], ['c', 'cancel'], ['n', 'quick-add'], ['/', 'search'], ['v', 'toggle-view'], ['?', 'help']]
+  for (const [key, action] of others) assert.equal(act(key).action, action, key)
+  assert.equal(act('Escape', {}, { details: true }).action, 'close-details')
+  assert.equal(act('[', { meta: true }).action, 'back')
+  assert.equal(act(']', { meta: true }).action, 'forward')
+  const keys = shortcutList(false).map(([k]) => k)
+  assert.ok(keys.includes('T') && keys.includes('1 2 3 4 0') && keys.some((k) => k.startsWith('S  or  D')), 'listed under ?')
+})

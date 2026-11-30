@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import type { OrcaRun } from './core/bots.ts'
 import { TaskStore } from './core/store.ts'
 import { botSendInput } from './core/send-input.ts'
+import { datePatch, dayChoices } from './board/triage.ts'
 import { stubAgent } from './core/test/stub-agent.ts'
 import { BOARD_FILE, VERSION, createWorker } from './worker.ts'
 
@@ -378,6 +379,28 @@ test('start reminders: "Ready to start" on the start day, once, kept over a rest
   await again.handle.tick()
   assert.equal(again.host.callsOf('notifications.show').length, 1)
   await again.stop()
+})
+
+test('quick triage: the menu\'s changes go through tasks.update; the list and the start reminder follow', async () => {
+  let clock = new Date(2026, 11, 30, 10, 0)
+  const t = await start({ now: () => clock })
+  const { task } = await t.worker.request('tasks.add', { text: 'Check the backups' })
+  // What the menu sends for 1, S 1 and D M from Wed 2026-12-30: the same request as the details pane.
+  const referenceDay = '2026-12-30'
+  const day = (key: string) => dayChoices(referenceDay).find((c) => c.key === key)!.day
+  await t.worker.request('tasks.update', { id: task.id, patch: { priority: 'urgent' } })
+  await t.worker.request('tasks.update', { id: task.id, patch: datePatch('start', day('1'), task) })
+  await t.worker.request('tasks.update', { id: task.id, patch: datePatch('due', day('m'), task) })
+  const { tasks } = await t.worker.request('tasks.list')
+  const saved = tasks.find((x) => x.id === task.id)!
+  assert.deepEqual([saved.priority, saved.start, saved.due], ['urgent', '2026-12-31', '2027-01-04'])
+  // Refused like any edit: a due day before the start.
+  await assert.rejects(t.worker.request('tasks.update', { id: task.id, patch: datePatch('due', referenceDay, saved) }), /after the due day/)
+  await t.handle.tick()
+  clock = new Date(2026, 11, 31, 9, 0)
+  await t.handle.tick()
+  assert.deepEqual(t.host.callsOf('notifications.show'), [{ title: 'Ready to start: Check the backups', body: 'Today · due 2027-01-04' }])
+  await t.stop()
 })
 
 test('quick add with start: the view gives its due day unless the start comes after it', async () => {

@@ -40,6 +40,11 @@ within a couple of seconds, and when you tick one off the bot sees that too.
   sits under Upcoming rather than the Inbox when it has no due day, and comes after the work you
   can do on the run date in the smart order (below). A start day may not come after the due day:
   the CLI, the panel and the board refuse it and say why.
+- **Quick triage.** The coloured dot on a task (its row, its card, or its open details) opens
+  one menu for its status, priority, start day and due day, with keys for each (T opens it on
+  the task under the cursor). It stays open, so priority, then start, then due is one click each.
+  Every one-click day shows its date and weekday (`Tue 2026-12-01`); a date picker and Clear are
+  beside them. See [Quick triage](docs/reference.md#quick-triage).
 - **Manual or smart order.** Within each status you drag tasks into your own order, or switch the
   view to the smart order (see [Smart order](#smart-order)). The sidebar's list, the board's list
   and the board's columns each keep their own choice, and your manual order stays as you left it.
@@ -65,6 +70,8 @@ within a couple of seconds, and when you tick one off the bot sees that too.
 ![Sending a task to the project's bot from its details](docs/screenshots/send-light.png)
 
 ![The send menu of ▷ on a task: its project's bot, Orca and the other bots, then its project and the other projects](docs/screenshots/send-menu-light.png)
+
+![The triage menu of a card on the board: its status, priority, start and due, each one-click day written with its weekday and its key beside it](docs/screenshots/triage-board-light.png)
 
 Everything is described in detail in the [reference](docs/reference.md).
 
@@ -203,9 +210,10 @@ plugin has a status bar item. The capabilities it asks for:
 | `terminal:send`, `terminal:read` | **Send to a bot.** Orca's mail needs a sender, so the plugin opens a background terminal in the focused workspace and runs `orca-tasks send` in it (`terminal.create`). It then reads the terminal's output for errors (`terminal.read`) and closes it (`terminal.close`). This happens only when you press Send. |
 | `workspace:create`, `agent:launch` | **Send to the project.** It creates a workspace in the task's project with Claude Code or Codex, and the task as the agent's first prompt (`workspace.create`). This happens only when you press Send. |
 
-**Updating to 0.7.1 asks you to approve the plugin again**, once: it adds the command **Agent
-Tasks: Open Board in the Floating Workspace** (0.7.0's **Open Full Screen** is gone). The
-capabilities above are the same as in 0.6.6.
+**Updating to 0.7.1 asked you to approve the plugin again**, once: it added the command **Agent
+Tasks: Open Board in the Floating Workspace** (0.7.0's **Open Full Screen** is gone). 0.8.0 adds
+no command, capability or setting, so it updates without asking. The capabilities above are the
+same as in 0.6.6.
 
 Besides the capabilities, the worker runs two programs on your machine:
 
@@ -313,7 +321,8 @@ statuses, bots, merging and the inbox.
 | **Agent Tasks: Open Board in the Floating Workspace** | none (add one in Settings → Shortcuts) | none |
 
 You can change them in Settings → **Shortcuts**, group **Plugins**. In the panel and on the board,
-J/K or the arrows move, Enter opens, X or Space ticks, P puts on hold, C cancels, N adds, Esc
+J/K or the arrows move, Enter opens, X or Space ticks, P puts on hold, C cancels, T opens the
+triage menu, 1 2 3 4 0 set the priority, S or D then 1 2 3 M W set the start or due day, N adds, Esc
 closes, Cmd+[ goes back (closes what is on top, then the view before), Cmd+] goes forward, and ?
 lists them all. See [Shortcuts](docs/reference.md#shortcuts).
 

@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.8.0
+
+**Quick triage: status, priority, start and due from one menu**
+
+Updating does not ask you to approve the plugin again: no command, capability, setting or
+keybinding is added to the manifest; the keys below are the panel's own. No change to the data:
+the menu sets the fields tasks already have (`priority`, `start`, `start_time`, `due`,
+`due_time`), and the file's format is that of 0.7.1.
+
+- **One menu where the status is set.** The coloured dot on a task (a row in the sidebar or the
+  board's list, a card on the board, and the status line of a task's open details) opens its
+  status menu, which also has **Priority** (Urgent, High, Medium, Low, None), **Start** and
+  **Due**. The current value of each shows in its row's heading.
+- **One-click days, written exactly.** Start and Due each offer 1, 2 and 3 days on, the Monday
+  after, and 1 week on, each written with its weekday (`Tue 2026-12-01`); a date picker and
+  **Clear** sit beside them. A start after the due day (or a due day before the start) is greyed
+  out with the reason; a day keeps its time, as in the details' fields.
+- **It stays open.** Each change redraws the menu from the task as saved, so priority, then start,
+  then due is one click each. Esc, T or a click elsewhere closes it. On the board, a menu that
+  fits neither below nor above its dot opens beside the card.
+- **Keys.** T opens the menu for the task under the cursor (else the open one). 1 2 3 4 0 set the
+  priority, with the menu open or not. S or D marks the start or due row (and opens the menu);
+  then 1 2 3 M W set the day, P opens the date picker, 0 clears it. X, P and C work in the menu as
+  on a task. Each key shows beside its entry in the menu and in the **?** list. None of them was
+  taken: J K, Enter, X, Space, P, C, N, /, V, ?, Esc, Cmd+[ and Cmd+] keep their meaning.
+- **Same path as an edit.** A change is the `tasks.update` request the details pane sends, so the
+  CLI, the manual and smart orders, the status bar and the due and start reminders see it at once.
+  The CLI already sets these on an existing task (`orca-tasks edit <id> --priority high --start
+  mon --due +1w`), so it is unchanged.
+- Tests: the one-click days across a month end, a year end, a leap day and daylight-saving
+  changes; the menu's key grammar; the keys beside the panel's other keys; what each choice sends;
+  a triage change read back through the CLI's five orders, the panel's orders and the start
+  reminders (`src/board/triage.test.ts`); the worker's reminder after `tasks.update`; in Chrome,
+  the menu in the sidebar, the open task and the board, by mouse and by key.
+
 ## 0.7.1
 
 **The board in the floating workspace; no full-screen mode**
