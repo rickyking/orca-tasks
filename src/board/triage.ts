@@ -13,36 +13,23 @@
 //   X P C       Done, Pending, Cancelled (as on a focused task), in the menu
 //   T           open the menu, or close it
 
-import { addDays } from '../core/dates.ts'
+import { addDays, dayWithWeekday, parseDay } from '../core/dates.ts'
 import { startProblem } from '../core/tasks.ts'
-import type { Priority, Task, TaskPatch } from '../core/types.ts'
+import { PRIORITIES, type Priority, type Task, type TaskPatch } from '../core/types.ts'
+
+export { dayWithWeekday }
 
 export type DateField = 'start' | 'due'
 
-/** The priority keys, in the order the menu shows them. */
-export const PRIORITY_KEYS: readonly { key: string; priority: Priority; label: string }[] = [
-  { key: '1', priority: 'urgent', label: 'Urgent' },
-  { key: '2', priority: 'high', label: 'High' },
-  { key: '3', priority: 'medium', label: 'Medium' },
-  { key: '4', priority: 'low', label: 'Low' },
-  { key: '0', priority: 'none', label: 'None' }
-]
+/** The priority keys, in the order the menu shows them: 1 for the most pressing, 0 for none. */
+export const PRIORITY_KEYS: readonly { key: string; priority: Priority; label: string }[] = PRIORITIES.map((priority, i) => ({
+  key: priority === 'none' ? '0' : String(i + 1),
+  priority,
+  label: priority[0].toUpperCase() + priority.slice(1)
+}))
 
 /** The key that arms each date row. */
 export const FIELD_KEYS: Record<DateField, string> = { start: 's', due: 'd' }
-
-const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-
-/** The weekday of a `YYYY-MM-DD` day, 0 for Sunday. */
-function weekday(day: string): number {
-  const [y, m, d] = day.split('-').map(Number)
-  return new Date(y, m - 1, d, 12).getDay()
-}
-
-/** A day written exactly, with its weekday: `Tue 2026-12-01`. */
-export function dayWithWeekday(day: string): string {
-  return `${WEEKDAY_NAMES[weekday(day)]} ${day}`
-}
 
 /** One of the one-click days. */
 export interface DayChoice {
@@ -57,12 +44,11 @@ export interface DayChoice {
  *  one week on. A Sunday's Monday is the next day and a Monday's is a week on; both stay listed,
  *  so each key always means the same thing. */
 export function dayChoices(referenceDay: string): DayChoice[] {
-  const toMonday = ((8 - weekday(referenceDay)) % 7) || 7
   return [
     { key: '1', day: addDays(referenceDay, 1), words: '1 day on' },
     { key: '2', day: addDays(referenceDay, 2), words: '2 days on' },
     { key: '3', day: addDays(referenceDay, 3), words: '3 days on' },
-    { key: 'm', day: addDays(referenceDay, toMonday), words: 'the Monday after' },
+    { key: 'm', day: parseDay('mon', referenceDay) as string, words: 'the Monday after' },
     { key: 'w', day: addDays(referenceDay, 7), words: '1 week on' }
   ]
 }
@@ -78,8 +64,11 @@ export type TriageStep =
   | { kind: 'status'; status: 'done' | 'hold' | 'cancelled' }
   | { kind: 'close' }
 
-/** What `key` does with the menu open; null for a key the menu leaves alone (arrows, Enter). */
-export function triageKey(key: string, armed: DateField | null): TriageStep | null {
+/** What `key` does with the menu open (or, for priority, arm and close, on a task with it closed:
+ *  keys.ts); null for a key the menu leaves alone (arrows, Enter). Shift with a letter is none of
+ *  these, as on the rest of the panel. */
+export function triageKey(key: string, armed: DateField | null, shift = false): TriageStep | null {
+  if (shift && /^[a-z]$/i.test(key)) return null
   const k = key.length === 1 ? key.toLowerCase() : key
   if (armed) {
     if (['1', '2', '3', 'm', 'w'].includes(k)) return { kind: 'day', field: armed, choice: k }
@@ -100,12 +89,12 @@ export function triageKey(key: string, armed: DateField | null): TriageStep | nu
   return null
 }
 
-type DateFields = Pick<Task, 'due' | 'due_time' | 'start' | 'start_time'>
+type DateFields = Pick<Task, 'due' | 'start' | 'start_time'> & { due_time?: string | null }
 
 /** The change setting `field` to `day` (null clears it) makes, as the details pane makes it: a day
  *  keeps the time it had, and clearing the day clears its time. */
 export function datePatch(field: DateField, day: string | null, task: DateFields): TaskPatch {
-  return field === 'due' ? { due: day, due_time: day ? task.due_time : null } : { start: day, start_time: day ? (task.start_time ?? null) : null }
+  return field === 'due' ? { due: day, due_time: day ? (task.due_time ?? null) : null } : { start: day, start_time: day ? (task.start_time ?? null) : null }
 }
 
 /** Why `day` cannot be the task's `field` (the start after the due), or null when it fits. */

@@ -78,6 +78,8 @@ test('the menu keys: priority, the date rows, statuses, close; other keys are le
   assert.deepEqual(triageKey('p', null), { kind: 'status', status: 'hold' })
   assert.deepEqual(triageKey('c', null), { kind: 'status', status: 'cancelled' })
   assert.deepEqual(triageKey('t', null), { kind: 'close' })
+  assert.equal(triageKey('S', null, true), null, 'Shift+S is not S, as on the rest of the panel')
+  assert.deepEqual(triageKey('1', null, true), { kind: 'priority', priority: 'urgent' }, 'a digit with Shift still counts')
   for (const key of ['j', 'k', 'm', 'w', '5', 'ArrowDown', 'ArrowLeft', 'Enter', ' ', 'Escape', 'Home']) assert.equal(triageKey(key, null), null, key)
 })
 

@@ -28,6 +28,17 @@ function noonOf(day: string): Date {
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12)
 }
 
+/** The weekday of a day, 0 for Sunday. */
+export function weekday(day: string): number {
+  return noonOf(day).getDay()
+}
+
+/** A day written exactly, with its weekday: `Tue 2026-12-01`. */
+export function dayWithWeekday(day: string): string {
+  const name = WEEKDAYS[weekday(day)]
+  return `${name[0].toUpperCase()}${name.slice(1, 3)} ${day}`
+}
+
 export function addDays(day: string, n: number): string {
   const date = noonOf(day)
   date.setDate(date.getDate() + n)
@@ -63,10 +74,9 @@ export function parseDay(text: string, today: string): string | null {
     const n = Number(rel[2]) * (rel[3] === 'w' ? 7 : 1) * (rel[1] === '-' ? -1 : 1)
     return addDays(today, n)
   }
-  const weekday = WEEKDAYS.findIndex((name) => value.length >= 3 && name.startsWith(value))
-  if (weekday >= 0) {
-    const current = noonOf(today).getDay()
-    const ahead = ((weekday - current + 7) % 7) || 7
+  const named = WEEKDAYS.findIndex((name) => value.length >= 3 && name.startsWith(value))
+  if (named >= 0) {
+    const ahead = ((named - weekday(today) + 7) % 7) || 7
     return addDays(today, ahead)
   }
   throw new DateInputError(`cannot read a day from "${text}" (use YYYY-MM-DD, today, tomorrow, +3d, fri)`)

@@ -114,18 +114,18 @@ test('the shortcuts list matches the surface', () => {
 
 test('triage keys on a task: T opens the menu, S and D open it on a date row, 1 2 3 4 0 set the priority', () => {
   for (const target of ['page', 'task', 'button'] as const) {
-    assert.equal(act('t', { target }).action, 'triage', target)
-    assert.equal(act('s', { target }).action, 'triage-start', target)
-    assert.equal(act('d', { target }).action, 'triage-due', target)
+    assert.deepEqual(act('t', { target }), { leave: false, action: 'triage', step: { kind: 'close' } }, target)
+    assert.deepEqual(act('s', { target }), { leave: false, action: 'triage', step: { kind: 'arm', field: 'start' } }, target)
+    assert.deepEqual(act('d', { target }), { leave: false, action: 'triage', step: { kind: 'arm', field: 'due' } }, target)
   }
   assert.equal(act('T').action, 'triage', 'caps lock')
-  assert.equal(act('T', { shift: true }).action, 'none')
-  assert.deepEqual(act('1'), { leave: false, action: 'priority', priority: 'urgent' })
-  assert.deepEqual(act('2'), { leave: false, action: 'priority', priority: 'high' })
-  assert.deepEqual(act('3'), { leave: false, action: 'priority', priority: 'medium' })
-  assert.deepEqual(act('4'), { leave: false, action: 'priority', priority: 'low' })
-  assert.deepEqual(act('0', { target: 'task' }), { leave: false, action: 'priority', priority: 'none' })
-  assert.equal(act('1', { shift: true }).action, 'priority', 'a layout whose digits need Shift')
+  for (const key of ['T', 'S', 'D']) assert.equal(act(key, { shift: true }).action, 'none', `Shift+${key}`)
+  assert.deepEqual(act('1'), { leave: false, action: 'triage', step: { kind: 'priority', priority: 'urgent' } })
+  assert.deepEqual(act('2').step, { kind: 'priority', priority: 'high' })
+  assert.deepEqual(act('3').step, { kind: 'priority', priority: 'medium' })
+  assert.deepEqual(act('4').step, { kind: 'priority', priority: 'low' })
+  assert.deepEqual(act('0', { target: 'task' }).step, { kind: 'priority', priority: 'none' })
+  assert.deepEqual(act('1', { shift: true }).step, { kind: 'priority', priority: 'urgent' }, 'a layout whose digits need Shift')
   for (const key of ['5', '9', 'm', 'w']) assert.equal(act(key).action, 'none', key)
   // Never while typing, with a modifier (Cmd+1, Cmd+S, Ctrl+D belong to Orca), or with a menu open
   // (the triage menu reads these keys itself).

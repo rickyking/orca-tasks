@@ -505,7 +505,7 @@ function menuSendToProject(task: Task, project: string): Promise<void> {
 
 /** Puts the keyboard back on a task's row or card (as drawn after the last render). */
 function focusTask(id: string): void {
-  ;(Array.from(els.main.querySelectorAll<HTMLElement>('[data-id]')).find((el) => el.dataset.id === id) ?? null)?.focus({ preventScroll: true })
+  taskEl(id)?.focus({ preventScroll: true })
 }
 
 async function openToProject(task: Task): Promise<void> {
@@ -1168,7 +1168,7 @@ function row(task: Task): HTMLElement {
   const el = h(
     'div',
     {
-      class: cx('row', isClosed(task) && 'done', state.selected === task.id && 'selected', state.cursor === task.id && 'cursor', state.picked.includes(task.id) && 'picked', triage?.id === task.id && 'menu-open'),
+      class: cx('row', isClosed(task) && 'done', state.selected === task.id && 'selected', state.cursor === task.id && 'cursor', state.picked.includes(task.id) && 'picked', menuTask === task.id && 'menu-open'),
       tabindex: '0',
       role: 'button',
       'data-id': task.id,
@@ -1226,82 +1226,74 @@ function kbd(key: string): HTMLElement {
  */
 function openTriage(task: Task, anchor: HTMLElement, armed: DateField | null = null): void {
   const id = task.id
-  const holder = h('div', { class: 'triage' })
-  const self = { id, armed, refill: () => undefined as void, pick: (_field: DateField) => undefined as void }
-  holder.append(...triageContent(task, self))
+  const holder = h('div', { class: 'triage' }, triageContent(task, armed))
   const { menu, place } = openMenu(anchor, `Triage ${task.title}: status, priority, start and due`, [holder], {
     className: 'triage-menu',
+    taskId: id,
     back: () => (anchor.isConnected ? anchor.focus() : focusTask(id)),
     onKey: (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || typingIn(document.activeElement)) return false
-      const step = triageKey(e.key, self.armed)
-      const found = state.tasks.find((t) => t.id === id)
+      if (e.metaKey || e.ctrlKey || e.altKey) return false
+      const step = triageKey(e.key, self.armed, e.shiftKey)
+      const found = step && state.tasks.find((t) => t.id === id)
       if (!step || !found) return false
       runTriage(found, step)
       return true
     },
     onClose: () => {
       if (triage === self) triage = null
-      els.main.querySelector(`[data-id="${CSS.escape(id)}"]`)?.classList.remove('menu-open')
     }
   })
-  self.refill = () => {
-    const found = state.tasks.find((t) => t.id === id)
-    if (!found || !menu.isConnected) {
-      closeMenu?.()
-      return
-    }
-    // A date being typed in the menu stays as it is until it is a day.
-    const active = document.activeElement as HTMLElement | null
-    if (active instanceof HTMLInputElement && menu.contains(active) && active.value !== (found[active.dataset.field as DateField] ?? '')) return
-    const focused = active && menu.contains(active) ? active.dataset.choice : undefined
-    holder.replaceChildren(...triageContent(found, self))
-    place()
-    if (focused) holder.querySelector<HTMLElement>(`[data-choice="${CSS.escape(focused)}"]`)?.focus()
-    if (!menu.contains(document.activeElement)) (menu.querySelector<HTMLElement>('.menu-item.current') ?? menu).focus()
-  }
-  self.pick = (field) => {
-    const input = holder.querySelector<HTMLInputElement>(`input[data-field="${field}"]`)
-    if (!input) return
-    input.focus()
-    try {
-      input.showPicker()
-    } catch {
-      // A frame of another origin may not open the picker; the focused field takes typing.
+  /** What the menu was last drawn from: nothing to redraw while it is the same. */
+  let drawn: [Task, DateField | null, string] = [task, armed, state.today]
+  const self = {
+    id,
+    armed,
+    refill: () => {
+      const found = state.tasks.find((t) => t.id === id)
+      if (!found || !menu.isConnected) {
+        closeMenu?.()
+        return
+      }
+      if (drawn[0] === found && drawn[1] === self.armed && drawn[2] === state.today) return
+      // A date being typed in the menu stays as it is until it is a day.
+      const active = document.activeElement as HTMLElement | null
+      if (active instanceof HTMLInputElement && menu.contains(active) && active.value !== (found[active.dataset.field as DateField] ?? '')) return
+      const focused = active && menu.contains(active) ? active.dataset.choice : undefined
+      drawn = [found, self.armed, state.today]
+      holder.replaceChildren(...triageContent(found, self.armed))
+      place()
+      if (focused) holder.querySelector<HTMLElement>(`[data-choice="${CSS.escape(focused)}"]`)?.focus()
+      if (!menu.contains(document.activeElement)) (menu.querySelector<HTMLElement>('.menu-item.current') ?? menu).focus()
+    },
+    pick: (field: DateField) => {
+      const input = holder.querySelector<HTMLInputElement>(`input[data-field="${field}"]`)
+      if (!input) return
+      input.focus()
+      try {
+        input.showPicker()
+      } catch {
+        // A frame of another origin may not open the picker; the focused field takes typing.
+      }
     }
   }
   triage = self
 }
 
-/** What T, S, D, a priority key or a key in the menu does to `task`. */
+/** What a key in the menu does to `task`. A day, a clear or the picker uses up S or D; the menu is
+ *  redrawn once (a change also redraws it as the task is shown again). */
 function runTriage(task: Task, step: TriageStep): void {
-  const disarm = () => {
-    if (triage) triage.armed = null
-  }
+  if (triage && (step.kind === 'arm' || step.kind === 'day' || step.kind === 'clear' || step.kind === 'pick')) triage.armed = step.kind === 'arm' ? step.field : null
   switch (step.kind) {
     case 'priority':
       void setPriority(task, step.priority)
       break
-    case 'arm':
-      if (triage) triage.armed = step.field
-      triage?.refill()
-      break
     case 'day': {
-      disarm()
       const choice = dayChoices(state.today).find((c) => c.key === step.choice)
       if (choice) void setDay(task, step.field, choice.day)
-      triage?.refill()
       break
     }
     case 'clear':
-      disarm()
       void setDay(task, step.field, null)
-      triage?.refill()
-      break
-    case 'pick':
-      disarm()
-      triage?.refill()
-      triage?.pick(step.field)
       break
     case 'status':
       statusKey(task, step.status)
@@ -1309,29 +1301,42 @@ function runTriage(task: Task, step: TriageStep): void {
     case 'close':
       closeMenu?.()
       focusTask(task.id)
-      break
+      return
   }
+  triage?.refill()
+  if (step.kind === 'pick') triage?.pick(step.field)
 }
 
-/** T, S or D on a task: its menu, at its dot (on its row or card, else in its details). */
-function openTriageFor(task: Task, armed: DateField | null): void {
-  const holder = Array.from(els.main.querySelectorAll<HTMLElement>('[data-id]')).find((el) => el.dataset.id === task.id)
+/** A triage key on a task with its menu closed: a priority at once; T, S or D opens the menu at
+ *  its dot (on its row or card, else in its details), S and D with their row armed. */
+function triageKeyOn(task: Task, step: TriageStep): void {
+  if (step.kind === 'priority') {
+    void setPriority(task, step.priority)
+    return
+  }
+  const holder = taskEl(task.id)
   const anchor = holder?.querySelector<HTMLElement>('.status-button') ?? els.details.querySelector<HTMLElement>('.status-button') ?? holder ?? els.main
-  openTriage(task, anchor, armed)
+  openTriage(task, anchor, step.kind === 'arm' ? step.field : null)
 }
 
 /** The menu's entries for `task`, as it is. */
-function triageContent(task: Task, open: { armed: DateField | null }): HTMLElement[] {
+function triageContent(task: Task, armedField: DateField | null): HTMLElement[] {
   const current = currentStatus(task, state.statuses).id
-  /** X, P and C go to the first status of their kind; the key shows beside that one. */
-  const keyOf = (def: StatusDef): string | null =>
-    def.id === firstOfKind(state.statuses, 'done').id ? 'x' : state.statuses.find((s) => s.kind === 'hold')?.id === def.id ? 'p' : state.statuses.find((s) => s.kind === 'cancelled')?.id === def.id ? 'c' : null
+  // X, P and C go to the first status of their kind (P and C as quick.ts's keyTarget finds it);
+  // the key shows beside that one.
+  const keys = new Map<string, string>([
+    [firstOfKind(state.statuses, 'done').id, 'x'],
+    ...(['hold', 'cancelled'] as const).flatMap((kind): [string, string][] => {
+      const def = state.statuses.find((s) => s.kind === kind)
+      return def ? [[def.id, kind === 'hold' ? 'p' : 'c']] : []
+    })
+  ])
   const stop = (action: () => void) => (e: Event) => {
     e.stopPropagation()
     action()
   }
   const statuses = state.statuses.map((def) => {
-    const key = keyOf(def)
+    const key = keys.get(def.id)
     return h(
       'button',
       {
@@ -1362,12 +1367,14 @@ function triageContent(task: Task, open: { armed: DateField | null }): HTMLEleme
       h('span', { class: `prio-${priority}` }, label)
     )
   )
+  const days = dayChoices(state.today)
   const dates = (['start', 'due'] as const).map((field) => {
     const name = field === 'start' ? 'Start' : 'Due'
     const value = task[field] ?? null
     const time = field === 'start' ? task.start_time : task.due_time
-    const armed = open.armed === field
-    const choices = dayChoices(state.today).map((c) => {
+    const armed = armedField === field
+    const choices = days.map((c) => {
+      const label = dayWithWeekday(c.day)
       const problem = dayProblem(field, c.day, task)
       return h(
         'button',
@@ -1375,14 +1382,14 @@ function triageContent(task: Task, open: { armed: DateField | null }): HTMLEleme
           class: cx('menu-item pill', value === c.day && 'current'),
           role: 'menuitemradio',
           'aria-checked': String(value === c.day),
-          'aria-label': `${name} ${dayWithWeekday(c.day)}`,
+          'aria-label': `${name} ${label}`,
           title: problem ? `${c.words}: ${problem}` : `${name}: ${c.words}`,
           disabled: problem !== null,
           'data-choice': `${field}:${c.key}`,
           onclick: stop(() => void setDay(task, field, c.day))
         },
         kbd(c.key),
-        dayWithWeekday(c.day)
+        label
       )
     })
     const picker = h('input', {
@@ -1448,6 +1455,16 @@ interface MenuOptions {
   onKey?: (e: KeyboardEvent) => boolean
   /** Called once it is closed, however that happened. */
   onClose?: () => void
+  /** The task it belongs to, when its anchor is not on that task's row or card (its details). */
+  taskId?: string
+}
+
+/** The task whose row or card a menu is open on: marked `menu-open`, also once redrawn. */
+let menuTask: string | null = null
+
+/** A task's row or card, as drawn after the last render. */
+function taskEl(id: string): HTMLElement | null {
+  return els.main.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`)
 }
 
 /** The items the arrows move between: the menu's buttons that can be pressed, and its fields. */
@@ -1494,14 +1511,13 @@ function openMenu(anchor: HTMLElement, label: string, items: HTMLElement[], opti
     if (!menu.contains(e.target as Node)) closeMenu?.()
   }
   const key = (e: KeyboardEvent) => {
-    if (e.isComposing) return
+    // A field in the menu (a date) keeps its own keys, except Esc.
+    if (e.isComposing || (e.key !== 'Escape' && typingIn(document.activeElement))) return
     if (options.onKey?.(e)) {
       e.preventDefault()
       e.stopPropagation()
       return
     }
-    // A field in the menu (a date) keeps its own keys, except Esc.
-    if (e.key !== 'Escape' && typingIn(document.activeElement)) return
     const list = menuItems(menu)
     const at = list.indexOf(document.activeElement as HTMLElement)
     if (e.key === 'Escape') {
@@ -1521,10 +1537,12 @@ function openMenu(anchor: HTMLElement, label: string, items: HTMLElement[], opti
   }
   setTimeout(() => window.addEventListener('pointerdown', away, true), 0)
   window.addEventListener('keydown', key, true)
-  anchor.closest('.row, .card')?.classList.add('menu-open')
+  menuTask = options.taskId ?? anchor.closest<HTMLElement>('.row, .card')?.dataset.id ?? null
+  if (menuTask) taskEl(menuTask)?.classList.add('menu-open')
   closeMenu = () => {
     menu.remove()
-    anchor.closest('.row, .card')?.classList.remove('menu-open')
+    if (menuTask) taskEl(menuTask)?.classList.remove('menu-open')
+    menuTask = null
     window.removeEventListener('pointerdown', away, true)
     window.removeEventListener('keydown', key, true)
     closeMenu = null
@@ -1811,7 +1829,7 @@ function card(task: Task): HTMLElement {
   const el = h(
     'div',
     {
-      class: cx('card', isClosed(task) && 'done', state.selected === task.id && 'selected', state.cursor === task.id && 'cursor', state.picked.includes(task.id) && 'picked', triage?.id === task.id && 'menu-open'),
+      class: cx('card', isClosed(task) && 'done', state.selected === task.id && 'selected', state.cursor === task.id && 'cursor', state.picked.includes(task.id) && 'picked', menuTask === task.id && 'menu-open'),
       tabindex: '0',
       'data-id': task.id,
       title: 'Drag to another column, or to another place in this one. Cmd- or Shift-click to pick it for a merge',
@@ -1933,8 +1951,7 @@ function fields(task: Task): HTMLElement {
     value: task.due ?? '',
     min: task.start ?? undefined,
     onchange: (e: Event) => {
-      const day = (e.target as HTMLInputElement).value || null
-      void patch(task, { due: day, due_time: day ? task.due_time : null })
+      void patch(task, datePatch('due', (e.target as HTMLInputElement).value || null, task))
     }
   })
   const time = h('input', {
@@ -1952,8 +1969,7 @@ function fields(task: Task): HTMLElement {
     value: task.start ?? '',
     max: task.due ?? undefined,
     onchange: (e: Event) => {
-      const day = (e.target as HTMLInputElement).value || null
-      void patch(task, { start: day, start_time: day ? (task.start_time ?? null) : null })
+      void patch(task, datePatch('start', (e.target as HTMLInputElement).value || null, task))
     }
   })
   const startTime = h('input', {
@@ -2036,7 +2052,7 @@ function fields(task: Task): HTMLElement {
       { class: 'field' },
       startDate,
       startTime,
-      task.start ? h('button', { class: 'btn ghost sm icon-only', 'aria-label': 'Clear the start', title: 'Clear the start', onclick: () => void patch(task, { start: null, start_time: null }) }, icon('close', 12)) : null
+      task.start ? h('button', { class: 'btn ghost sm icon-only', 'aria-label': 'Clear the start', title: 'Clear the start', onclick: () => void patch(task, datePatch('start', null, task)) }, icon('close', 12)) : null
     ),
     h('span', { class: 'label' }, 'Due'),
     h(
@@ -2044,7 +2060,7 @@ function fields(task: Task): HTMLElement {
       { class: 'field' },
       date,
       time,
-      task.due ? h('button', { class: 'btn ghost sm icon-only', 'aria-label': 'Clear the due day', title: 'Clear the due day', onclick: () => void patch(task, { due: null, due_time: null }) }, icon('close', 12)) : null,
+      task.due ? h('button', { class: 'btn ghost sm icon-only', 'aria-label': 'Clear the due day', title: 'Clear the due day', onclick: () => void patch(task, datePatch('due', null, task)) }, icon('close', 12)) : null,
       isOverdue(task, state.today, nowTime()) ? h('span', { class: 'chip overdue' }, 'overdue') : null
     ),
     h('span', { class: 'label' }, 'Priority'),
@@ -2797,7 +2813,7 @@ function shortcutsBox(): HTMLElement {
 
 /** Focuses the row or card of the cursor's task and brings it into view. */
 function showCursor(): void {
-  const el = state.cursor ? els.main.querySelector<HTMLElement>(`[data-id="${CSS.escape(state.cursor)}"]`) : null
+  const el = state.cursor ? taskEl(state.cursor) : null
   if (!el) return
   el.focus({ preventScroll: true })
   el.scrollIntoView({ block: 'nearest' })
@@ -2872,7 +2888,7 @@ function goForward(): void {
   if (view) showView(view)
 }
 
-function run(action: KeyAction): void {
+function run(action: KeyAction, step?: TriageStep): void {
   switch (action) {
     case 'close-menu':
       closeMenu?.()
@@ -2932,11 +2948,9 @@ function run(action: KeyAction): void {
       if (task) statusKey(task, action === 'toggle-done' ? 'done' : action === 'pending' ? 'hold' : 'cancelled')
       break
     }
-    case 'triage':
-    case 'triage-start':
-    case 'triage-due': {
+    case 'triage': {
       const task = keyTask()
-      if (task) openTriageFor(task, action === 'triage-start' ? 'start' : action === 'triage-due' ? 'due' : null)
+      if (task && step) triageKeyOn(task, step)
       break
     }
     case 'quick-add':
@@ -2964,7 +2978,6 @@ function run(action: KeyAction): void {
     case 'view-back':
     case 'view-forward':
     case 'save':
-    case 'priority':
     case 'none':
       break
   }
@@ -3167,7 +3180,7 @@ document.addEventListener('keydown', (e) => {
     if (holder?.dataset.id && els.main.contains(holder)) state.cursor = holder.dataset.id
   }
   if (e.key !== 'Escape') state.escArmed = false
-  const { leave, action, priority } = keyAction(
+  const { leave, action, step } = keyAction(
     { key: e.key, code: e.code, meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, target, field: target === 'field' && el ? fieldPlace(el) : undefined },
     keyScreen()
   )
@@ -3176,10 +3189,7 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault()
   // Leaving a details field saves it (its blur handler), before anything closes.
   if (leave) el?.blur()
-  if (action === 'priority' && priority) {
-    const task = keyTask()
-    if (task) void setPriority(task, priority)
-  } else run(action)
+  run(action, step)
 })
 
 // ---- Start ----

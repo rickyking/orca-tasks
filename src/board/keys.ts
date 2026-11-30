@@ -3,8 +3,7 @@
 // keybindings, so they work only while the panel or the board has the focus and need no access.
 // Pure functions, so the rules are tested without a browser (keys.test.ts).
 
-import type { Priority } from '../core/types.ts'
-import { PRIORITY_KEYS } from './triage.ts'
+import { triageKey, type TriageStep } from './triage.ts'
 
 /** Where the key was pressed. */
 export type KeyTarget =
@@ -82,13 +81,9 @@ export type KeyAction =
   | 'pending'
   /** C: to the first cancelled status, or reopened again. */
   | 'cancel'
-  /** T: the status menu (triage: status, priority, start, due) of the task. */
+  /** T, S, D, 1 2 3 4 0 on a task: its triage menu (status, priority, start, due), opened (with
+   *  the start or due row armed) or, for a priority key, applied at once (`step` in the result). */
   | 'triage'
-  /** S or D: that menu, its start or due row armed for the next key. */
-  | 'triage-start'
-  | 'triage-due'
-  /** 1 2 3 4 0: the task's priority (`priority` in the result). */
-  | 'priority'
   | 'quick-add'
   | 'search'
   | 'toggle-view'
@@ -109,8 +104,8 @@ export interface KeyResult {
   /** Leave the focused field first (a details field saves when it is left). */
   leave: boolean
   action: KeyAction
-  /** The priority a `priority` action sets. */
-  priority?: Priority
+  /** What a `triage` action does, in the menu's own terms (triage.ts). */
+  step?: TriageStep
 }
 
 const NOTHING: KeyResult = { leave: false, action: 'none' }
@@ -165,9 +160,10 @@ export function keyAction(press: KeyPress, screen: KeyScreen): KeyResult {
   if (press.target === 'button' && (key === 'Enter' || key === ' ')) return NOTHING
   // The menu has its own keys; the others wait until it is closed.
   if (screen.menu) return NOTHING
-  // The priority keys: shift is allowed, for layouts whose digits need it.
-  const priority = PRIORITY_KEYS.find((p) => p.key === key)
-  if (priority) return { leave: false, action: 'priority', priority: priority.priority }
+  // T, S, D and the priority keys read as they do in the triage menu (its X, P and C are the ones
+  // below). Shift is allowed with a digit, for layouts whose digits need it.
+  const step = triageKey(key, null, press.shift)
+  if (step && (step.kind === 'priority' || step.kind === 'arm' || step.kind === 'close')) return { leave: false, action: 'triage', step }
   switch (key) {
     case '?':
       return { leave: false, action: 'help' }
@@ -188,12 +184,6 @@ export function keyAction(press: KeyPress, screen: KeyScreen): KeyResult {
       return press.shift ? NOTHING : { leave: false, action: 'cancel' }
     case 'n':
       return press.shift ? NOTHING : { leave: false, action: 'quick-add' }
-    case 't':
-      return press.shift ? NOTHING : { leave: false, action: 'triage' }
-    case 's':
-      return press.shift ? NOTHING : { leave: false, action: 'triage-start' }
-    case 'd':
-      return press.shift ? NOTHING : { leave: false, action: 'triage-due' }
     case '/':
       // The sidebar has no search box: / goes to quick add there.
       return { leave: false, action: screen.sidebar ? 'quick-add' : 'search' }
