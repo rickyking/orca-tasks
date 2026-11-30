@@ -1327,6 +1327,14 @@ test('quick triage: the status menu sets priority, start and due and stays open;
     await browser.eval(`orca.plugin.request('tasks.update', { id: 't-memo', patch: { notes: 'x' } })`)
     await sleep(200)
     assert.equal(await browser.eval(`document.activeElement?.dataset.field`), 'start')
+    // A day picked there shows in the menu (and its choices check against it) once the field is left.
+    await browser.eval(`(() => { const i = document.activeElement; i.value = '2026-11-27'; i.dispatchEvent(new Event('change')) })()`)
+    await sleep(200)
+    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { start: '2026-11-27', start_time: null } })
+    await browser.eval(`document.activeElement.blur()`)
+    await sleep(100)
+    assert.equal(await browser.eval(`document.querySelector('.triage-row[aria-label="Start"] .triage-value').textContent`), 'Fri 2026-11-27')
+    assert.equal(await browser.eval(`document.querySelector('[aria-label="Start Fri 2026-11-27"]').classList.contains('current')`), true)
     await key('Escape')
     assert.equal(await menuOpen(), false)
     // Clicking elsewhere closes it too.

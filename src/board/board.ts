@@ -1213,6 +1213,11 @@ let closeMenu: (() => void) | null = null
 /** The open triage menu: its task, the date row S or D armed, and how to redraw it in place. */
 let triage: { id: string; armed: DateField | null; refill: () => void; pick: (field: DateField) => void } | null = null
 
+/** A pointer is pressed in the triage menu (a date field it leaves redraws after the click). */
+let pressing = false
+window.addEventListener('pointerdown', (e) => (pressing = !!(e.target as Element | null)?.closest?.('.triage-menu')), true)
+window.addEventListener('pointerup', () => setTimeout(() => (pressing = false), 0), true)
+
 /** A key shown beside a menu entry, to learn it there. */
 function kbd(key: string): HTMLElement {
   return h('kbd', { class: 'key', 'aria-hidden': 'true' }, key.toUpperCase())
@@ -1334,9 +1339,10 @@ function triageContent(task: Task, armedField: DateField | null): HTMLElement[] 
       return def ? [[def.id, kind === 'hold' ? 'p' : 'c']] : []
     })
   ])
-  const stop = (action: () => void) => (e: Event) => {
+  // Each choice acts on the task as saved when it is pressed, not as it was drawn.
+  const stop = (action: (saved: Task) => void) => (e: Event) => {
     e.stopPropagation()
-    action()
+    action(state.tasks.find((t) => t.id === task.id) ?? task)
   }
   const statuses = state.statuses.map((def) => {
     const key = keys.get(def.id)
@@ -1347,7 +1353,7 @@ function triageContent(task: Task, armedField: DateField | null): HTMLElement[] 
         role: 'menuitemradio',
         'aria-checked': String(def.id === current),
         'data-choice': `status:${def.id}`,
-        onclick: stop(() => void moveTo(task, def.id))
+        onclick: stop((saved) => void moveTo(saved, def.id))
       },
       h('span', { class: cx('dot', `c-${def.color}`) }),
       h('span', { class: 'menu-name' }, def.name),
@@ -1364,7 +1370,7 @@ function triageContent(task: Task, armedField: DateField | null): HTMLElement[] 
         'aria-checked': String(task.priority === priority),
         'aria-label': `Priority ${label}`,
         'data-choice': `priority:${priority}`,
-        onclick: stop(() => void setPriority(task, priority))
+        onclick: stop((saved) => void setPriority(saved, priority))
       },
       kbd(key),
       h('span', { class: `prio-${priority}` }, label)
@@ -1389,7 +1395,7 @@ function triageContent(task: Task, armedField: DateField | null): HTMLElement[] 
           title: problem ? `${c.words}: ${problem}` : `${name}: ${c.words}`,
           disabled: problem !== null,
           'data-choice': `${field}:${c.key}`,
-          onclick: stop(() => void setDay(task, field, c.day))
+          onclick: stop((saved) => void setDay(saved, field, c.day))
         },
         kbd(c.key),
         label
@@ -1409,7 +1415,14 @@ function triageContent(task: Task, armedField: DateField | null): HTMLElement[] 
         const day = (e.target as HTMLInputElement).value
         // A date typed digit by digit passes through years such as 0002, and a segment being
         // retyped reads as empty: only a real day is set (Clear or 0 clears).
-        if (isDay(day)) void setDay(task, field, day)
+        if (isDay(day)) void setDay(state.tasks.find((t) => t.id === task.id) ?? task, field, day)
+      },
+      // Redrawn once it is left (redraws skip a field in use): after the click that left it, when
+      // a pointer left it, so the pressed entry is not replaced under the pointer.
+      onblur: () => {
+        const redraw = () => setTimeout(() => triage?.refill(), 0)
+        if (pressing) window.addEventListener('pointerup', redraw, { once: true })
+        else redraw()
       }
     })
     const clear = h(
@@ -1420,7 +1433,7 @@ function triageContent(task: Task, armedField: DateField | null): HTMLElement[] 
         'aria-label': `Clear the ${field === 'start' ? 'start' : 'due day'}`,
         disabled: value === null,
         'data-choice': `${field}:clear`,
-        onclick: stop(() => void setDay(task, field, null))
+        onclick: stop((saved) => void setDay(saved, field, null))
       },
       kbd('0'),
       'Clear'
