@@ -1846,7 +1846,7 @@ test('the Triage with AI review by keys: move past decided rows, accept, edit wi
     assert.match(await row('t-plan'), /Deleted/)
 
     // U: Undo last triage, asked first; Esc says no, U again says yes.
-    assert.deepEqual(await keysOn('.triage-head kbd'), ['U', 'Esc'])
+    assert.deepEqual((await keysOn('.triage-head kbd')).slice(-2), ['U', 'Esc'])
     await key('u')
     assert.match(await browser.eval<string>(`document.querySelector('.run-question')?.textContent ?? ''`), /Undo last triage\?/)
     await key('Escape')
@@ -1889,6 +1889,125 @@ test('the Triage with AI review by keys: move past decided rows, accept, edit wi
     assert.equal(await focused(), 't-memo')
     await key('Escape')
     assert.equal(await browser.eval(`!!document.querySelector('.ai-triage')`), false)
+  } finally {
+    await browser.close()
+    server.close()
+  }
+})
+
+test('⌘Z in the Triage with AI review: each action taken back one at a time and redone, Accept all shown as one, a deleted task back exactly, never while typing; after coming back and on the board', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
+  const { server, port } = await serve()
+  const browser = await Browser.open()
+  const base = `http://127.0.0.1:${port}`
+  const VK: Record<string, number> = { Escape: 27, Enter: 13, ArrowDown: 40, Delete: 46 }
+  /** A key press with its real key code; `mods`: 2 Ctrl, 4 Cmd, 8 Shift. */
+  const key = async (name: string, mods = 0) => {
+    const printable = name.length === 1
+    const code = !printable ? name : `Key${name.toUpperCase()}`
+    const vk = VK[name] ?? name.toUpperCase().charCodeAt(0)
+    const text = printable && !(mods & 6) ? name : name === 'Enter' ? '\r' : null
+    await browser.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key: name, code, windowsVirtualKeyCode: vk, modifiers: mods, ...(text ? { text } : {}) })
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code, windowsVirtualKeyCode: vk, modifiers: mods })
+    await sleep(200)
+  }
+  const undo = () => key('z', 4)
+  const redo = () => key('z', 4 | 8)
+  const row = (id: string) => browser.eval<string>(`document.querySelector('.triage-row[data-id="${id}"]')?.textContent ?? ''`)
+  const task = (id: string) => browser.eval<Record<string, unknown> | null>(`window.__tasks.find((t) => t.id === '${id}') ?? null`)
+  const notice = () => browser.eval<string>(`document.querySelector('.notice')?.textContent ?? ''`)
+  const steps = () => browser.eval<unknown[]>(CALLS('tasks.undoTriageStep'))
+  try {
+    await browser.load(`${base}/sidebar?keep`, 420, 1100)
+    const before = { alice: await task('t-alice'), memo: await task('t-memo'), plan: await task('t-plan') }
+    const order = await browser.eval<string[]>(`window.__tasks.map((t) => t.id)`)
+    await browser.eval(`document.querySelector('.triage-ai').click()`)
+    await sleep(600)
+    // Three actions: accept, skip, done.
+    await key('j')
+    await key('a')
+    await key('s')
+    await key('x')
+    assert.match(await row('t-alice'), /✓ Accepted/)
+    assert.match(await row('t-memo'), /Skipped/)
+    assert.match(await row('t-plan'), /✓ Done/)
+    assert.match(await browser.eval<string>(`document.querySelector('.triage-head')?.textContent ?? ''`), /Undo(⌘Z|Ctrl\+Z)/, 'the Undo button shows its key')
+
+    // ⌘Z three times: the last first, each task and row as it was.
+    await undo()
+    assert.doesNotMatch(await row('t-plan'), /✓ Done/)
+    assert.deepEqual(await task('t-plan'), before.plan, 'Done taken back: the task exactly as it was')
+    assert.match(await notice(), /Undid: Done on "Review the Q4 plan"\.Redo/)
+    await undo()
+    assert.doesNotMatch(await row('t-memo'), /Skipped/, 'the skip taken back')
+    assert.match(await notice(), /Undid: Skip on "Send the board memo"/)
+    await undo()
+    assert.doesNotMatch(await row('t-alice'), /✓ Accepted/)
+    assert.deepEqual(await task('t-alice'), before.alice, 'the accept taken back, its notes line too')
+    assert.match(await notice(), /Undid: Accept on "Reply to Alice"/)
+    const calls = (await steps()).length
+    await undo()
+    assert.match(await notice(), /Nothing to undo/, 'nothing left: it says so')
+    assert.equal((await steps()).length, calls + 1)
+
+    // ⇧⌘Z: the last taken back first; Redo in the notice does the same.
+    await redo()
+    assert.match(await row('t-alice'), /✓ Accepted/)
+    assert.match(await notice(), /Redid: Accept on "Reply to Alice"\.Undo/)
+    await browser.eval(`[...document.querySelectorAll('.notice button')].find((b) => b.textContent.startsWith('Undo')).click()`)
+    await sleep(200)
+    assert.doesNotMatch(await row('t-alice'), /✓ Accepted/, 'Undo in the notice')
+    await key('y', 2)
+    assert.match(await row('t-alice'), /✓ Accepted/, 'Ctrl+Y redoes')
+
+    // Never while typing: in quick add, ⌘Z is the box's own.
+    await browser.eval(`document.querySelector('input[aria-label="New task"]').focus()`)
+    const typed = (await steps()).length
+    await undo()
+    assert.equal((await steps()).length, typed, 'no step taken back from a field')
+    assert.match(await row('t-alice'), /✓ Accepted/)
+    await key('Escape')
+    await browser.eval(`document.querySelector('.triage-row[data-id="t-plan"]').focus()`)
+
+    // A deleted task: back exactly, at its place.
+    await key('Delete')
+    await key('Delete')
+    assert.equal(await task('t-plan'), null)
+    await undo()
+    assert.deepEqual(await task('t-plan'), before.plan, 'back exactly: id, fields, notes')
+    assert.deepEqual(await browser.eval<string[]>(`window.__tasks.map((t) => t.id)`), order, 'at its place')
+    assert.doesNotMatch(await row('t-plan'), /Deleted/)
+
+    // Accept all shown is one action: one ⌘Z takes back the whole batch.
+    await key('A', 8)
+    await key('Enter')
+    assert.match(await row('t-memo'), /✓ Accepted/)
+    assert.match(await row('t-plan'), /✓ Accepted/)
+    await undo()
+    assert.match(await notice(), /Undid: Accept all shown \(2 tasks\)/)
+    assert.deepEqual([await task('t-memo'), await task('t-plan')], [before.memo, before.plan])
+    assert.match(await row('t-alice'), /✓ Accepted/, 'the action before it stays')
+
+    // Leaving and coming back: the history is kept, and the board reads the same one.
+    await browser.send('Page.navigate', { url: `${base}/sidebar?keep` })
+    await sleep(800)
+    assert.match(await browser.eval<string>(`document.querySelector('.triage-head')?.textContent ?? ''`), /Redo/, 'Redo is still offered after coming back')
+    await browser.send('Page.navigate', { url: `${base}/board?keep` })
+    await sleep(800)
+    assert.match(await row('t-alice'), /✓ Accepted/, 'the board reopens the same review')
+    await redo()
+    assert.match(await row('t-memo'), /✓ Accepted/, 'the batch redone on the board')
+    assert.match(await row('t-plan'), /✓ Accepted/)
+    await undo()
+    assert.doesNotMatch(await row('t-memo'), /✓ Accepted/, 'and taken back again')
+    await undo()
+    assert.doesNotMatch(await row('t-alice'), /✓ Accepted/, 'then the action before it, made in the sidebar')
+    assert.deepEqual(await browser.eval<Record<string, unknown>[]>(`window.__tasks.filter((t) => ['t-alice', 't-memo', 't-plan'].includes(t.id))`), [before.alice, before.memo, before.plan])
+    // Back in the sidebar: what the board took back can be redone there.
+    await browser.send('Page.navigate', { url: `${base}/sidebar?keep` })
+    await sleep(800)
+    await redo()
+    assert.match(await row('t-alice'), /✓ Accepted/, 'redone in the sidebar')
+    await browser.eval(`sessionStorage.clear()`)
   } finally {
     await browser.close()
     server.close()

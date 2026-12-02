@@ -144,3 +144,23 @@ test('the review\'s keys collide with none of the panel\'s other keys', () => {
   assert.equal(new Set(listed).size, listed.length)
   assert.ok(shortcutList(false).some(([k, what]) => k === 'Esc' && /AI triage review/.test(what)))
 })
+
+test('⌘Z and Ctrl+Z undo a review action, ⇧⌘Z, Ctrl+Shift+Z and Ctrl+Y redo it; in a field they stay the field\'s text undo', () => {
+  assert.equal(act('z', { meta: true }).action, 'undo-step')
+  assert.equal(act('z', { ctrl: true }).action, 'undo-step')
+  assert.equal(act('Z', { meta: true, shift: true }).action, 'redo-step')
+  assert.equal(act('z', { ctrl: true, shift: true }).action, 'redo-step')
+  assert.equal(act('y', { ctrl: true }).action, 'redo-step')
+  assert.equal(act('y', { meta: true }).action, 'none', 'Cmd+Y is not a redo')
+  assert.equal(act('z', { meta: true, alt: true }).action, 'none')
+  assert.equal(act('Ω', { meta: true, code: 'KeyZ' }).action, 'undo-step', 'by the physical key on another layout')
+  for (const field of ['box', 'details', 'form', 'other'] as const) {
+    assert.equal(act('z', { meta: true, target: 'field', field }).action, 'none', `⌘Z in a ${field} field is its text undo`)
+    assert.equal(act('z', { ctrl: true, shift: true, target: 'field', field }).action, 'none')
+  }
+  assert.equal(act('z', { meta: true }, { review: { ...ROWS, asking: 'undo' } }).action, 'none', 'a question waits for its answer')
+  assert.equal(act('z', { meta: true }, { review: { ...ROWS, confirming: true }, confirming: true }).action, 'none')
+  assert.equal(act('z', { meta: true }, { review: null }).action, 'none', 'not while the focus is in the details beside the review')
+  assert.equal(act('z', { meta: true }, { triage: false, review: null }).action, 'none', 'no review shown: the list has no ⌘Z')
+  assert.ok(reviewShortcutList().some(([k]) => k.startsWith('⌘Z')) && reviewShortcutList().some(([k]) => k.startsWith('⇧⌘Z')), 'listed under ?')
+})

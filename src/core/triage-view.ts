@@ -85,20 +85,47 @@ export interface TriageReview {
   edits: Record<string, TriageChanges>
   /** Why applying a row was refused, by task id (the row waits again). */
   failed: Record<string, string>
+  /** The actions taken in the review, the last one at the end, for ⌘Z to step back through. Missing in
+   *  runs kept by 0.9.3 (which drops it when it writes): nothing to step back through. */
+  history?: ReviewAction[]
+  /** The actions ⌘Z took back, the last one at the end, for ⇧⌘Z to take again. */
+  redo?: ReviewAction[]
+}
+
+/** One task to change in the file: a suggestion's changes, Done, or Delete. */
+export type TriageItem = { id: string; based_on?: string | null } & (
+  | { changes: TriageChanges; done?: never; delete?: never }
+  | { done: true; changes?: never; delete?: never }
+  | { delete: true; changes?: never; done?: never }
+)
+
+/** One action taken in the review (Accept, Accept as edited, Mark Cancelled, Done, Delete, Skip,
+ *  Restore, or Accept all shown as one), for ⌘Z: what it changed and the rows before and after. */
+export interface ReviewAction {
+  /** What it was, as the undo notice names it: `Done on "Pay the invoice"`. */
+  label: string
+  /** The tasks it changed in the file, as they were sent to apply; none for Skip and Restore. */
+  items: TriageItem[]
+  /** Each row it changed: before, and after. */
+  rows: Record<string, { before: TriageRowState; after: TriageRowState }>
 }
 
 /** A change to a review: the fields given replace those of the rows named; `null` clears a row's
- *  edit or failure. */
+ *  edit or failure. `action` adds an action to the history (and drops what Redo had);
+ *  `history` and `redo` replace those lists. */
 export interface ReviewPatch {
   open?: boolean
   rows?: Record<string, TriageRowState>
   edits?: Record<string, TriageChanges | null>
   failed?: Record<string, string | null>
+  action?: ReviewAction
+  history?: ReviewAction[]
+  redo?: ReviewAction[]
 }
 
 /** A review with nothing decided. */
 export function emptyReview(open: boolean): TriageReview {
-  return { open, rows: {}, edits: {}, failed: {} }
+  return { open, rows: {}, edits: {}, failed: {}, history: [], redo: [] }
 }
 
 /** A run's review, also for a run kept by 0.9.0 (none). */
@@ -116,7 +143,46 @@ export function patchReview(review: TriageReview, patch: ReviewPatch): TriageRev
     }
     return out
   }
-  return { open: patch.open ?? review.open, rows: merge(review.rows, patch.rows), edits: merge(review.edits, patch.edits), failed: merge(review.failed, patch.failed) }
+  const history = patch.history ?? review.history ?? []
+  return {
+    open: patch.open ?? review.open,
+    rows: merge(review.rows, patch.rows),
+    edits: merge(review.edits, patch.edits),
+    failed: merge(review.failed, patch.failed),
+    history: patch.action ? [...history, patch.action] : history,
+    redo: patch.action ? [] : (patch.redo ?? review.redo ?? [])
+  }
+}
+
+/** The action an apply took, for the history: the items applied, done or deleted (not those
+ *  refused), and their rows before and after; null when none was. */
+export function appliedAction(label: string, review: TriageReview, items: readonly TriageItem[], marks: ReviewPatch): ReviewAction | null {
+  const taken = items.filter((item) => marks.rows?.[item.id] !== undefined && isSettled(marks.rows[item.id]))
+  if (taken.length === 0) return null
+  return { label, items: taken, rows: Object.fromEntries(taken.map((item) => [item.id, { before: waitingState(review.rows[item.id]), after: marks.rows?.[item.id] as TriageRowState }])) }
+}
+
+/** The row state an action puts back: as it was, an editor closed (its edits stay). */
+function waitingState(row: TriageRowState | undefined): TriageRowState {
+  return !row || row === 'editing' ? 'pending' : row
+}
+
+/** The patch taking back `action` (⌘Z): its rows as they were, except those whose task could not
+ *  be put back (`kept`, changed since); it moves from the history to Redo, unless none of its
+ *  tasks could be put back. */
+export function undoPatch(review: TriageReview, action: ReviewAction, kept: readonly string[] = []): ReviewPatch {
+  const rows = Object.fromEntries(Object.entries(action.rows).filter(([id]) => !kept.includes(id)).map(([id, r]) => [id, r.before]))
+  const none = action.items.length > 0 && action.items.every((item) => kept.includes(item.id))
+  return { rows, history: (review.history ?? []).slice(0, -1), redo: none ? (review.redo ?? []) : [...(review.redo ?? []), action] }
+}
+
+/** The patch taking `action` again (⇧⌘Z) once its tasks are applied again (`marks`, from
+ *  markApplied; none for Skip and Restore): it moves from Redo back to the history. */
+export function redoPatch(review: TriageReview, action: ReviewAction, marks: ReviewPatch = {}): ReviewPatch {
+  const rows = action.items.length ? (marks.rows ?? {}) : Object.fromEntries(Object.entries(action.rows).map(([id, r]) => [id, r.after]))
+  // Taken again only when something of it applied (its tasks unchanged since): else it is dropped.
+  const taken = action.items.length === 0 || action.items.some((item) => isSettled(marks.rows?.[item.id]))
+  return { rows, failed: marks.failed, history: taken ? [...(review.history ?? []), action] : (review.history ?? []), redo: (review.redo ?? []).slice(0, -1) }
 }
 
 /** Whether a row is settled: its task was changed (accepted), marked done or deleted from the
@@ -137,10 +203,10 @@ export function markApplied(review: TriageReview, result: { applied: readonly { 
   return { rows, failed }
 }
 
-/** The patch for tasks put back by an undo: a settled row waits again (a skipped one stays
- *  skipped). */
+/** The patch for tasks put back by Undo last triage: a settled row waits again (a skipped one
+ *  stays skipped), and nothing is left to step back or forward through. */
 export function markRestored(review: TriageReview, ids: readonly string[]): ReviewPatch {
-  return { rows: Object.fromEntries(ids.filter((id) => isSettled(review.rows[id])).map((id) => [id, 'pending'])) }
+  return { rows: Object.fromEntries(ids.filter((id) => isSettled(review.rows[id])).map((id) => [id, 'pending'])), history: [], redo: [] }
 }
 
 /** Each task's updated_at by id, to tell whether a suggestion still fits. */

@@ -100,6 +100,12 @@ or the board. While Claude Code works, the panel shows how long it has taken; **
   and deleted from the run, in one step.
 - **Done** moves the task to Done at once, as `orca-tasks done` does, and the row shows ✓ Done;
   Undo last triage puts it back in the status it had.
+- **⌘Z (Ctrl+Z) undoes one action at a time**: an accept, an edit accepted, a skip or restore,
+  Done or a delete (a deleted task comes back with its id, fields, notes and place), and **Accept
+  all shown** as one. The row waits again and a notice says what was undone, with **Redo**
+  (⇧⌘Z, Ctrl+Shift+Z or Ctrl+Y). **Undo** and **Redo** also sit at the top of the review. The
+  steps are kept beside the run, so they survive leaving and coming back and are the same in the
+  sidebar, on the board and in the floating workspace. In a text field ⌘Z stays the field's own.
 - **Delete** asks once, in the row ("Delete …? Undo last triage puts it back."), then deletes the
   task as `orca-tasks rm` does. Claude Code may flag a task as **Looks safe to delete** (an empty
   test task, one its own text calls obsolete) with its reason; only your press deletes it.
@@ -127,6 +133,8 @@ or the board. While Claude Code works, the panel shows how long it has taken; **
   | Delete or ⌫ | Delete: asks once in the row; again or Enter deletes, Esc keeps it |
   | Shift+A | Accept all shown, after a confirm (Shift+A again or Enter) |
   | U | Undo last triage, after a confirm (U again or Enter) |
+  | ⌘Z or Ctrl+Z | Undo the last action in the review, one at a time |
+  | ⇧⌘Z, Ctrl+Shift+Z or Ctrl+Y | Redo it |
   | Esc | Answer No, leave the editor, or close the review |
 
   They work in the sidebar, on the board and in the floating workspace, also after you leave and

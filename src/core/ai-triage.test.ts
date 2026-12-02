@@ -427,3 +427,51 @@ test('done in a triage run: as orca-tasks done marks it, no line in the notes, u
     await t.stop()
   }
 })
+
+test('one action of a triage run undone at a time (⌘Z): its tasks back as they were, a deleted one at its place, the run\'s other changes kept for Undo last triage', async () => {
+  const t = await setup()
+  try {
+    const before = (await t.store.read()).tasks
+    t.tick()
+    await t.store.applyTriage('run-1', [{ id: t.report.id, changes: { priority: 'high' } }, { id: t.invoice.id, changes: { priority: 'low' } }], '2026-12-01')
+    t.tick()
+    await t.store.applyTriage('run-1', [{ id: t.review.id, done: true }], '2026-12-01')
+    t.tick()
+    await t.store.applyTriage('run-1', [{ id: t.cleanup.id, delete: true }], '2026-12-01')
+    // The last first: the deleted task back exactly, at its place.
+    const del = await t.store.undoTriageItems('run-1', [t.cleanup.id])
+    assert.deepEqual(del.restored.map((x) => x.id), [t.cleanup.id])
+    let tasksAfter = (await t.store.read()).tasks
+    assert.deepEqual(tasksAfter.map((x) => x.id), before.map((x) => x.id), 'back in its place')
+    assert.deepEqual(tasksAfter.find((x) => x.id === t.cleanup.id), before.find((x) => x.id === t.cleanup.id), 'back exactly')
+    assert.equal(tasksAfter.find((x) => x.id === t.review.id)?.state, 'done', 'the action before it stays')
+    // Then Done: back in To Do.
+    await t.store.undoTriageItems('run-1', [t.review.id])
+    tasksAfter = (await t.store.read()).tasks
+    assert.deepEqual(tasksAfter.find((x) => x.id === t.review.id), before.find((x) => x.id === t.review.id))
+    // The batch is left for Undo last triage, which puts back only what is still there.
+    assert.deepEqual((await t.store.read()).last_triage?.entries.map((e) => e.id), [t.report.id, t.invoice.id])
+    const all = await t.store.undoTriage()
+    assert.deepEqual(all.restored.map((x) => x.id).sort(), [t.report.id, t.invoice.id].sort())
+    assert.deepEqual((await t.store.read()).tasks, before, 'every task as it was')
+    // Nothing left of that run: a step of it is refused.
+    await assert.rejects(t.store.undoTriageItems('run-1', [t.report.id]), /undone already/)
+  } finally {
+    await t.stop()
+  }
+})
+
+test('a task changed since an action is kept as it is when that action is undone', async () => {
+  const t = await setup()
+  try {
+    t.tick()
+    await t.store.applyTriage('run-1', [{ id: t.report.id, changes: { priority: 'high' } }], '2026-12-01')
+    t.tick()
+    await t.store.update(t.report.id, { title: 'Write the yearly report' })
+    const out = await t.store.undoTriageItems('run-1', [t.report.id])
+    assert.deepEqual([out.restored, out.kept.map((k) => k.id)], [[], [t.report.id]])
+    assert.equal((await t.store.get(t.report.id)).title, 'Write the yearly report')
+  } finally {
+    await t.stop()
+  }
+})

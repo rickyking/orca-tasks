@@ -7,9 +7,9 @@ import { mergeTasks } from '../../core/merge.ts'
 import { dropOrder } from '../../core/sections.ts'
 import { jsonProblem } from '../../core/send-input.ts'
 import { applyStatusOp, DEFAULT_STATUSES, type StatusOp } from '../../core/statuses.ts'
-import { currentStatus, makeTask, patchTask, restateTask } from '../../core/tasks.ts'
-import { emptyReview, markApplied, markRestored, patchReview, reviewOf, triageNote, withTriageNote, type ReviewPatch, type TriageChanges, type TriageResult, type TriageReview } from '../../core/triage-view.ts'
-import type { StatusDef, Task, TaskPatch } from '../../core/types.ts'
+import { currentStatus, keepTriageEntry, makeTask, patchTask, restateTask, restoreEntries } from '../../core/tasks.ts'
+import { appliedAction, emptyReview, markApplied, markRestored, patchReview, redoPatch, reviewOf, triageNote, undoPatch, withTriageNote, type ReviewPatch, type TriageItem, type TriageResult, type TriageReview } from '../../core/triage-view.ts'
+import type { LastTriage, StatusDef, Task, TaskPatch } from '../../core/types.ts'
 import { DEMO_NOW, DEMO_PROJECTS, DEMO_TODAY, demoData } from './demo-data.ts'
 
 // `?demo`: the made-up task list of demo-data.ts, for screenshots, with the clock stopped at
@@ -58,7 +58,7 @@ const PROJECTS = [
 ]
 const calls: { name: string; input: unknown }[] = []
 /** The last accepted triage, as the store keeps it: each task as it was. */
-let lastTriage: { run: string; before: { task: Task; index?: number }[] } | null = null
+let lastTriage: LastTriage | null = null
 /** The run kept, as triage-suggestions.json holds it (with the person's review). */
 let triageFile: TriageResult | null = null
 /** The run going, as the worker holds it: it outlives the page. `until` is when it answers. */
@@ -111,6 +111,44 @@ async function finishRun(): Promise<TriageResult> {
 }
 
 /** Changes the review of the kept run, as the worker does (core/ai-triage.ts changeReview). */
+/** What TaskStore.applyTriage does to the tasks, without the file. */
+function applyItems(run: string, runDate: string, items: readonly TriageItem[]): { applied: Task[]; done: Task[]; deleted: Task[]; skipped: { id: string; reason: string }[] } {
+  const applied: Task[] = []
+  const done: Task[] = []
+  const deleted: Task[] = []
+  const skipped: { id: string; reason: string }[] = []
+  const entries = lastTriage?.run === run ? [...lastTriage.entries] : []
+  for (const item of items) {
+    const at = tasks.findIndex((t) => t.id === item.id)
+    const was = tasks[at]
+    try {
+      if (!was) throw new Error('it was deleted')
+      if (item.based_on && item.based_on !== was.updated_at) throw new Error('it changed after the suggestion was made; run triage again')
+      if (item.delete) {
+        tasks.splice(at, 1)
+        keepTriageEntry(entries, { id: was.id, at: '', before: was, deleted: true, index: at })
+        deleted.push(was)
+        continue
+      }
+      if (item.done) {
+        // As the store: a closed task is refused; no line in the notes.
+        if (currentStatus(was, statuses).kind !== 'open' && currentStatus(was, statuses).kind !== 'hold') throw new Error('it is closed already')
+        const when = stamp()
+        tasks[at] = patchTask(was, { done_at: when.toISOString() }, when, [], statuses)
+        done.push(tasks[at])
+      } else {
+        tasks[at] = patchTask(was, { ...item.changes, notes: withTriageNote(was.notes, triageNote(item.changes, statuses, runDate)) }, stamp(), [], statuses)
+        applied.push(tasks[at])
+      }
+      keepTriageEntry(entries, { id: was.id, at: tasks[at].updated_at, before: was })
+    } catch (error) {
+      skipped.push({ id: item.id, reason: (error as Error).message })
+    }
+  }
+  if (applied.length || done.length || deleted.length) lastTriage = { run, entries }
+  return { applied, done, deleted, skipped }
+}
+
 function changeReview(run: string, patch: (review: TriageReview) => ReviewPatch): TriageReview | null {
   if (!triageFile || triageFile.run !== run) return null
   const review = reviewOf(triageFile)
@@ -290,61 +328,57 @@ const handlers: Record<string, (input: never) => unknown> = {
     keep()
     return { cancelled: running }
   },
-  // What TaskStore.applyTriage does, without the file: each as an edit, a line in the notes.
-  'tasks.applyTriage': (input: { run: string; runDate: string; items: { id: string; changes?: TriageChanges; based_on?: string; done?: true; delete?: true }[] }) => {
-    const applied: Task[] = []
-    const done: Task[] = []
-    const deleted: Task[] = []
-    const skipped: { id: string; reason: string }[] = []
-    const before = lastTriage?.run === input.run ? [...lastTriage.before] : []
-    for (const item of input.items) {
-      const at = find(item.id)
-      const was = tasks[at]
-      try {
-        if (item.delete) {
-          tasks.splice(at, 1)
-          deleted.push(was)
-        } else if (item.done) {
-          // As the store: a closed task is refused; no line in the notes.
-          if (currentStatus(was, statuses).kind !== 'open' && currentStatus(was, statuses).kind !== 'hold') throw new Error('it is closed already')
-          const when = stamp()
-          tasks[at] = patchTask(was, { done_at: when.toISOString() }, when, [], statuses)
-          done.push(tasks[at])
-        } else {
-          const changes = item.changes ?? {}
-          tasks[at] = patchTask(was, { ...changes, notes: withTriageNote(was.notes, triageNote(changes, statuses, input.runDate)) }, stamp(), [], statuses)
-          applied.push(tasks[at])
-        }
-        const earlier = before.findIndex((b) => b.task.id === item.id)
-        if (earlier === -1) before.push({ task: was, ...(item.delete ? { index: at } : {}) })
-        else if (item.delete) before.push({ task: before.splice(earlier, 1)[0].task, index: at })
-      } catch (error) {
-        skipped.push({ id: item.id, reason: (error as Error).message })
-      }
-    }
-    if (applied.length || done.length || deleted.length) lastTriage = { run: input.run, before }
-    changeReview(input.run, (review) => markApplied(review, { applied, done, deleted, skipped }))
+  // What TaskStore.applyTriage does, without the file: each as an edit, a line in the notes; the
+  // review's history as the worker keeps it.
+  'tasks.applyTriage': (input: { run: string; runDate: string; items: TriageItem[]; label?: string }) => {
+    const result = applyItems(input.run, input.runDate, input.items)
+    changeReview(input.run, (review) => {
+      const marks = markApplied(review, result)
+      const action = input.label ? appliedAction(input.label, review, input.items, marks) : null
+      return action ? { ...marks, action } : marks
+    })
     keep()
     changed()
-    return { applied, done, deleted, skipped }
+    return result
   },
-  // As TaskStore.undoTriage: deleted tasks back at their place, lowest first, then the others.
+  // As TaskStore.undoTriage, with the store's own restoring.
   'tasks.undoTriage': () => {
     if (!lastTriage) throw new Error('there is no AI triage to undo')
     const run = lastTriage.run
-    const restored: Task[] = []
-    // The last deleted first, as the store does.
-    const back = lastTriage.before.flatMap((b) => (b.index === undefined ? [] : [{ task: b.task, index: b.index }])).reverse()
-    for (const b of back) {
-      tasks.splice(Math.min(b.index, tasks.length), 0, b.task)
-      restored.push(b.task)
-    }
-    for (const b of lastTriage.before) if (b.index === undefined) restored.push((tasks[find(b.task.id)] = b.task))
+    const file = { tasks, statuses } as Parameters<typeof restoreEntries>[0]
+    const { restored, kept } = restoreEntries(file, lastTriage.entries)
     lastTriage = null
     changeReview(run, (review) => markRestored(review, restored.map((t) => t.id)))
     keep()
     changed()
-    return { run, restored, kept: [] }
+    return { run, restored, kept }
+  },
+  // As the worker's ⌘Z and ⇧⌘Z: one action of the review's history.
+  'tasks.undoTriageStep': (input: { run: string }) => {
+    const action = triageFile?.run === input.run ? reviewOf(triageFile).history?.at(-1) : undefined
+    if (!action) throw new Error('Nothing to undo in this review.')
+    let restored: Task[] = []
+    let kept: { id: string; reason: string }[] = []
+    if (action.items.length) {
+      if (!lastTriage || lastTriage.run !== input.run) throw new Error('those changes were undone already')
+      const ids = action.items.map((i) => i.id)
+      ;({ restored, kept } = restoreEntries({ tasks, statuses } as Parameters<typeof restoreEntries>[0], lastTriage.entries.filter((e) => ids.includes(e.id))))
+      const rest = lastTriage.entries.filter((e) => !ids.includes(e.id))
+      lastTriage = rest.length ? { run: input.run, entries: rest } : null
+    }
+    const review = changeReview(input.run, (r) => undoPatch(r, action, kept.map((k) => k.id)))
+    keep()
+    changed()
+    return { action, restored, kept, review }
+  },
+  'tasks.redoTriageStep': (input: { run: string; runDate: string }) => {
+    const action = triageFile?.run === input.run ? reviewOf(triageFile).redo?.at(-1) : undefined
+    if (!action) throw new Error('Nothing to redo in this review.')
+    const result = action.items.length ? applyItems(input.run, input.runDate, action.items) : null
+    const review = changeReview(input.run, (r) => redoPatch(r, action, result ? markApplied(r, result) : undefined))
+    keep()
+    changed()
+    return { action, skipped: result?.skipped ?? [], review }
   },
   'tasks.reminders': (input: { start?: boolean }) => {
     if (typeof input.start === 'boolean') reminders.start = input.start
@@ -374,7 +408,10 @@ w.orca = {
       calls.push({ name, input })
       const handler = handlers[name]
       if (!handler) throw new Error(`no stub for ${name}`)
-      return handler(input as never)
+      // As Orca does: the worker gets a copy of the input and the page a copy of the answer, so
+      // neither changes what the other holds.
+      const copy = <T>(value: T): T => (value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T))
+      return copy(await handler(copy(input) as never))
     },
     on: (event: string, fn: (payload: unknown) => void) => {
       listeners.set(event, [...(listeners.get(event) ?? []), fn])

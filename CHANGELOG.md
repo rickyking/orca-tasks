@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.9.4
+
+**⌘Z in the Triage with AI review**
+
+Updating does not ask you to approve the plugin again: the manifest changes only its version. The
+task file keeps its format. `triage-suggestions.json`'s review gets `history` and `redo` (the
+actions to step through), which 0.9.3 reads and drops when it next writes the review.
+
+- **One action at a time.** ⌘Z on macOS, Ctrl+Z elsewhere, takes back the last action in the
+  review: Accept, Accept as edited, Mark Cancelled, Done, Delete, Skip or Restore. Its tasks go
+  back exactly as they were (a deleted task with its id, fields, notes and history, at its place)
+  and its rows wait again. Press it again to step further back.
+- **Accept all shown is one step**: one ⌘Z takes back the whole batch. **Undo last triage** (U)
+  still takes back the whole run.
+- **Redo.** ⇧⌘Z, Ctrl+Shift+Z or Ctrl+Y takes the action again; anything else done in the review
+  drops what Redo had. A task changed since an action stays as it is when it is undone, and the
+  notice says so.
+- **The notice** says what was undone ("Undid: Done on "Pay the invoice"."), with Redo (or, after a
+  redo, Undo). **Undo** and **Redo** buttons with their keys sit at the top of the review, and ?,
+  the README and the reference list the keys.
+- **Not while typing**: in a text field or the date picker ⌘Z stays the field's own undo; it
+  does nothing while a question waits (Delete, Accept all, Undo last triage) or while the focus is
+  in the details beside the review.
+- **Kept beside the run**, so the steps survive leaving the panel and coming back, and the
+  sidebar, the board and the floating workspace step through the same list. The tasks go back
+  through the store, under its lock, from the copies Undo last triage uses.
+- **The main list has no ⌘Z.** The status menu's changes are not recorded anywhere to step back
+  through; that needs a history of those changes kept by the worker (each change with the task as
+  it was before, shared by every surface).
+- Tests: the history's rules (an apply as one action, undo and redo moving it, a task changed
+  since, Undo last triage clearing it, a 0.9.3 review); the store taking back one action at a time,
+  a deleted task back exactly at its place; the worker stepping back and forward through every kind
+  of action; the keys, and never in a field; in Chrome, the whole of it in the sidebar, after
+  coming back, and on the board. The stand-in worker copies requests and answers as Orca does.
+
 ## 0.9.3
 
 **Keys for the Triage with AI review, and Done on every row**

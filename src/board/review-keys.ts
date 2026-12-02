@@ -145,6 +145,8 @@ export function reviewShortcutList(): [string, string][] {
     ['Delete  or  ⌫', 'Delete the task: asks once in the row; again or Enter deletes, Esc keeps it'],
     ['Shift+A', 'Accept all shown, after a confirm (Shift+A again or Enter)'],
     ['U', 'Undo last triage, after a confirm (U again or Enter)'],
+    ['⌘Z  or  Ctrl+Z', 'Undo the last action in the review (accept, edit accepted, skip or restore, done, delete; Accept all shown is one), one at a time'],
+    ['⇧⌘Z  or  Ctrl+Shift+Z, Ctrl+Y', 'Redo what ⌘Z took back'],
     ['Esc', 'Answer No, leave the editor, or close the review']
   ]
 }

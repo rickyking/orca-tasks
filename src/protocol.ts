@@ -8,7 +8,7 @@ import type { NavLogInput } from './core/nav-log.ts'
 import type { BotSendInput, ProjectSendInput } from './core/send-input.ts'
 import type { FloatingBoards } from './core/board-place.ts'
 import type { SuggestResult } from './core/suggest.ts'
-import type { ReviewPatch, TriageResult, TriageReview } from './core/triage-view.ts'
+import type { ReviewAction, ReviewPatch, TriageResult, TriageReview } from './core/triage-view.ts'
 import type { TriageItem } from './core/store.ts'
 import type { StatusOp } from './core/statuses.ts'
 import type { Handoff, ProjectAgent, ProjectSend, SendType, StatusDef, Task, TaskPatch, View } from './core/types.ts'
@@ -176,9 +176,16 @@ declare module 'orca' {
      *  person pressed Done on (`done`) and deletes those they pressed Delete on (`delete`), in one
      *  write. */
     'tasks.applyTriage': {
-      input: { run: string; runDate: string; items: TriageItem[] }
+      /** `label`: the action as the review's history names it, for ⌘Z (none from the CLI). */
+      input: { run: string; runDate: string; items: TriageItem[]; label?: string }
       output: { applied: Task[]; done: Task[]; deleted: Task[]; skipped: { id: string; reason: string }[] }
     }
+    /** ⌘Z in the review: takes back the last action of the run's history (its tasks put back as
+     *  they were, its rows as they were); answers it, the tasks kept (changed since), and the
+     *  review as kept. */
+    'tasks.undoTriageStep': { input: { run: string }; output: { action: ReviewAction; restored: Task[]; kept: { id: string; reason: string }[]; review: TriageReview | null } }
+    /** ⇧⌘Z in the review: takes the action ⌘Z took back again. */
+    'tasks.redoTriageStep': { input: { run: string; runDate: string }; output: { action: ReviewAction; skipped: { id: string; reason: string }[]; review: TriageReview | null } }
     /** Undoes the latest accepted triage, except tasks changed since. */
     'tasks.undoTriage': { output: { run: string; restored: Task[]; kept: { id: string; reason: string }[] } }
     /** Reads the chat the task was sent to, now. */

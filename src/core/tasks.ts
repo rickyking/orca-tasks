@@ -4,7 +4,7 @@
 import { dayTime, isDay, isTime, localDay } from './dates.ts'
 import { canonicalProject, type OrcaProject } from './projects.ts'
 import { DEFAULT_STATUSES, firstOfKind, isClosedKind, resolveStatus } from './statuses.ts'
-import { PRIORITIES, PROJECT_AGENTS, SCHEMA, SEND_TYPES, type Handoff, type ProjectAgent, type ProjectSend, type NewTask, type TaskStatus, type Priority, type SendType, type StatusDef, type Task, type TaskFile, type TaskFilter, type TaskPatch, type View } from './types.ts'
+import { PRIORITIES, PROJECT_AGENTS, SCHEMA, SEND_TYPES, type Handoff, type ProjectAgent, type ProjectSend, type NewTask, type TaskStatus, type Priority, type SendType, type StatusDef, type Task, type LastTriage, type TaskFile, type TaskFilter, type TaskPatch, type View } from './types.ts'
 
 export class TaskInputError extends Error {
   readonly code = 'invalid_params'
@@ -557,4 +557,44 @@ export function findTask(tasks: readonly Task[], idOrPrefix: string): Task {
 
 export class TaskNotFoundError extends Error {
   readonly code = 'not_found'
+}
+
+/** Puts the tasks of `entries` (of the last accepted triage) back as they were before it, each
+ *  deleted one at its place, except a task deleted or changed since (named in `kept`). */
+export function restoreEntries(file: TaskFile, entries: LastTriage['entries']): { restored: Task[]; kept: { id: string; reason: string }[] } {
+  const statuses = file.statuses ?? DEFAULT_STATUSES
+  const restored: Task[] = []
+  const kept: { id: string; reason: string }[] = []
+  // Deleted tasks go back first, the last deleted first: each `index` is its place in the list as
+  // the deletions before it left it, so undoing them in reverse puts each where it was.
+  for (const entry of entries.filter((e) => e.deleted).reverse()) {
+    const before = normalizeTask(entry.before, statuses)
+    if (file.tasks.some((t) => t.id === entry.id)) kept.push({ id: entry.id, reason: 'a task with its id is in the list again' })
+    else if (!before) kept.push({ id: entry.id, reason: 'its earlier copy could not be read' })
+    else {
+      file.tasks.splice(Math.min(entry.index ?? file.tasks.length, file.tasks.length), 0, before)
+      restored.push(before)
+    }
+  }
+  for (const entry of entries.filter((e) => !e.deleted)) {
+    const at = file.tasks.findIndex((t) => t.id === entry.id)
+    if (at === -1) kept.push({ id: entry.id, reason: 'deleted since' })
+    else if (file.tasks[at].updated_at !== entry.at) kept.push({ id: entry.id, reason: `"${file.tasks[at].title}" changed since; edit it by hand` })
+    else {
+      const before = normalizeTask(entry.before, statuses)
+      if (!before) kept.push({ id: entry.id, reason: 'its earlier copy could not be read' })
+      else restored.push((file.tasks[at] = before))
+    }
+  }
+  return { restored, kept }
+}
+
+/** Adds what undo puts back for a task changed in triage to `entries`: its copy from before the
+ *  run's first change to it. A deleted task's entry goes last, so the entries keep the order the
+ *  deletions were made in. */
+export function keepTriageEntry(entries: LastTriage['entries'], entry: LastTriage['entries'][number]): void {
+  const earlier = entries.findIndex((e) => e.id === entry.id)
+  if (earlier === -1) entries.push(entry)
+  else if (entry.deleted) entries.push({ ...entry, before: entries.splice(earlier, 1)[0].before })
+  else entries[earlier] = { ...entry, before: entries[earlier].before }
 }

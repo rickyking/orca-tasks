@@ -441,6 +441,8 @@ shows what it suggests for you to review. Nothing changes until you accept.
   | Delete or Backspace (⌫) | Ask "Delete …?" in the row; Delete, Backspace or Enter again deletes, Esc keeps it |
   | Shift+A | **Accept all shown**, after a question in the review (Shift+A again or Enter: yes; Esc: no) |
   | U | **Undo last triage**, after a question (U again or Enter: yes; Esc: no) |
+  | ⌘Z (Ctrl+Z) | Undo the last action in the review (since 0.9.4): see below |
+  | ⇧⌘Z (Ctrl+Shift+Z, Ctrl+Y) | Redo what ⌘Z took back |
   | Esc | No to a question, then out of the editor, then close the review as **Close** does |
 
   The keys are the same in the sidebar, on the board and in the floating workspace, and work on a
@@ -448,6 +450,26 @@ shows what it suggests for you to review. Nothing changes until you accept.
   meaning; with a task's details open beside it, the panel's task keys (X, P, C, T, S, D, the
   priority keys) act on that task while the focus is in its details. Clicking a row or its button
   gives it the ring. `apply-triage` has `--done` for the same move from a terminal.
+- **⌘Z, one action at a time** (since 0.9.4). Each action taken in the review is one step: **Accept**,
+  **Accept as edited**, **Mark Cancelled**, **Done**, **Delete**, **Skip**, **Restore**, and
+  **Accept all shown** (one step for the whole batch). ⌘Z (Ctrl+Z) takes back the last one: its
+  tasks go back exactly as they were (a deleted task with its id, fields, notes and history, at
+  its place in the list), its rows as they were (an edit's changes stay for the next accept), and
+  the notice says what was undone, with **Redo**. Pressing it again steps further back. ⇧⌘Z
+  (Ctrl+Shift+Z, Ctrl+Y) takes it again; anything else done in the review drops what Redo had.
+  **Undo** and **Redo** at the top of the review do the same. A task changed since an action
+  (by hand, an agent, another panel) stays as it is, and the notice says so. **Undo last triage**
+  still takes back the whole run, and leaves nothing to step through. ⌘Z does nothing while a
+  question waits (Delete, Accept all, Undo last triage), and in a text field or the date picker
+  it stays the field's own undo.
+  - The steps are kept beside the run in `triage-suggestions.json` (`review.history` and
+    `review.redo`), so they survive leaving the panel and coming back, and the sidebar, the board
+    and the floating workspace step through the same list. The tasks go back through the store,
+    under its lock, from the copies `last_triage` keeps; a step undone leaves `last_triage` with
+    the run's other changes. 0.9.3 reads both files as before (it drops the history when it next
+    writes the review).
+  - The main list has no ⌘Z: the status menu's changes are not recorded anywhere to step back
+    through.
 - **What Claude Code gets**, run as for Suggest merges (`claude --print`, no tools, no MCP servers,
   no saved session, from the temp folder, the prompt on standard input), and only this: the run
   date with its weekday; a calendar of the 42 days from it, each with its weekday; for each task

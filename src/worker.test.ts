@@ -853,6 +853,53 @@ test('AI triage comes back: the run goes on without its panel, a panel that come
   await rm(agentDir, { recursive: true, force: true })
 })
 
+test('⌘Z in the review: each action taken back one at a time (Accept all shown as one), redone, the history kept beside the run for every surface', async () => {
+  const agentDir = await mkdtemp(join(tmpdir(), 'orca-tasks-agent-'))
+  const command = await stubAgent(agentDir)
+  const env: Record<string, string | undefined> = { ...process.env, STUB_MODE: 'echo', STUB_ANSWER: '{"suggestions":[]}' }
+  const t = await start({ suggestAgent: { command, env, timeoutMs: 5000 } })
+  const a = (await t.worker.request('tasks.add', { text: 'Send the slides to Ana' })).task
+  const b = (await t.worker.request('tasks.add', { text: 'Pay the hosting invoice' })).task
+  const c = (await t.worker.request('tasks.add', { text: 'test' })).task
+  env.STUB_ANSWER = JSON.stringify({ suggestions: [{ id: a.id, priority: 'high', reason: 'Soon wanted', confidence: 0.7 }, { id: b.id, priority: 'low', reason: 'Small', confidence: 0.6 }, { id: c.id, delete: 'An empty test task.', reason: 'Test', confidence: 0.8 }] })
+  const run = await t.worker.request('tasks.suggestTriage', { state: 'todo' })
+  const before = (await t.worker.request('tasks.list')).tasks
+  const item = (id: string) => ({ id, changes: run.suggestions.find((s) => s.id === id)?.changes ?? {}, based_on: run.suggestions.find((s) => s.id === id)?.based_on })
+  // Accept all shown (two tasks, one action), a skip, then a delete.
+  await t.worker.request('tasks.applyTriage', { run: run.run, runDate: run.run_date, items: [item(a.id), item(b.id)], label: 'Accept all shown (2 tasks)' })
+  await t.worker.request('tasks.triageReview', { run: run.run, patch: { rows: { [c.id]: 'skipped' }, action: { label: 'Skip on "test"', items: [], rows: { [c.id]: { before: 'pending', after: 'skipped' } } } } })
+  await t.worker.request('tasks.triageReview', { run: run.run, patch: { rows: { [c.id]: 'pending' }, action: { label: 'Restore on "test"', items: [], rows: { [c.id]: { before: 'skipped', after: 'pending' } } } } })
+  await t.worker.request('tasks.applyTriage', { run: run.run, runDate: run.run_date, items: [{ id: c.id, delete: true, based_on: c.updated_at }], label: 'Delete on "test"' })
+  const history = async () => (await t.worker.request('tasks.triageState')).last?.review?.history?.map((x) => x.label)
+  assert.deepEqual(await history(), ['Accept all shown (2 tasks)', 'Skip on "test"', 'Restore on "test"', 'Delete on "test"'], 'kept beside the run: the sidebar, the board and the floating workspace read the same')
+  // ⌘Z: the delete first; the task back exactly, at its place.
+  const one = await t.worker.request('tasks.undoTriageStep', { run: run.run })
+  assert.deepEqual([one.action.label, one.restored.map((x) => x.id)], ['Delete on "test"', [c.id]])
+  assert.deepEqual((await t.worker.request('tasks.list')).tasks.filter((x) => x.id !== a.id && x.id !== b.id), before.filter((x) => x.id !== a.id && x.id !== b.id))
+  assert.equal(one.review?.rows[c.id], 'pending')
+  // Then the restore and the skip (rows only), then the batch in one step.
+  assert.equal((await t.worker.request('tasks.undoTriageStep', { run: run.run })).review?.rows[c.id], 'skipped')
+  assert.equal((await t.worker.request('tasks.undoTriageStep', { run: run.run })).review?.rows[c.id], 'pending')
+  const batch = await t.worker.request('tasks.undoTriageStep', { run: run.run })
+  assert.deepEqual(batch.restored.map((x) => x.id).sort(), [a.id, b.id].sort())
+  assert.deepEqual((await t.worker.request('tasks.list')).tasks, before, 'every task as it was before the run')
+  assert.deepEqual([batch.review?.rows[a.id], batch.review?.rows[b.id], batch.review?.history], ['pending', 'pending', []])
+  await assert.rejects(t.worker.request('tasks.undoTriageStep', { run: run.run }), /Nothing to undo/)
+  // ⇧⌘Z: the batch again as one, then the skip.
+  const again = await t.worker.request('tasks.redoTriageStep', { run: run.run, runDate: run.run_date })
+  assert.equal(again.action.label, 'Accept all shown (2 tasks)')
+  const listed = (await t.worker.request('tasks.list')).tasks
+  assert.deepEqual([listed.find((x) => x.id === a.id)?.priority, listed.find((x) => x.id === b.id)?.priority], ['high', 'low'])
+  assert.equal((await t.worker.request('tasks.redoTriageStep', { run: run.run, runDate: run.run_date })).review?.rows[c.id], 'skipped')
+  // Undo last triage takes back the rest of the run and leaves nothing to step through.
+  await t.worker.request('tasks.undoTriage')
+  const review = (await t.worker.request('tasks.triageState')).last?.review
+  assert.deepEqual([review?.history, review?.redo], [[], []])
+  assert.deepEqual((await t.worker.request('tasks.list')).tasks, before)
+  await t.stop()
+  await rm(agentDir, { recursive: true, force: true })
+})
+
 test('AI triage done: the panel\'s Done marks the task done, the review shows it done, undo reopens it and the row waits again', async () => {
   const agentDir = await mkdtemp(join(tmpdir(), 'orca-tasks-agent-'))
   const command = await stubAgent(agentDir)

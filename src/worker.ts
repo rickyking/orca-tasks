@@ -31,7 +31,7 @@ import { botSendArgs, checkBotSend, checkProjectSend, initialChat, rememberedCha
 import { projectPrompt, projectTarget, workspaceName, workspaceStatus, type WorkspaceStatus } from './core/project-send.ts'
 import type { MergeChoices } from './core/merge.ts'
 import { agentFromEnv, dismissSuggestion, SuggestError, suggestMerges, type SuggestResult } from './core/suggest.ts'
-import { changeReview, emptyReview, markApplied, markRestored, readTriage, saveTriage, suggestTriage, TRIAGE_FILE, triageStatus, type TriageResult } from './core/ai-triage.ts'
+import { appliedAction, changeReview, emptyReview, markApplied, markRestored, readTriage, redoPatch, reviewOf, undoPatch, saveTriage, suggestTriage, TRIAGE_FILE, triageStatus, type TriageResult } from './core/ai-triage.ts'
 import { normalizeStatuses } from './core/statuses.ts'
 import { botChatStatus, botChoices, defaultBot, defaultRunOrca, findHandoffChat, listBotChats, listBots, type BotChat, type BotStatus, type RunOrca } from './core/bots.ts'
 import { fromHostApi, matchOrcaProject, summarizeProjects, type OrcaProject } from './core/projects.ts'
@@ -39,7 +39,7 @@ import { writeProjectsCache } from './core/orca-projects.ts'
 import { checkNavLog, NAV_LOG_PER_MINUTE, NAV_LOG_SETTING, navLine, navStartLine } from './core/nav-log.ts'
 import type { BotOffer, ProjectOffer, ProjectPrefs, SendPrefs, TaskPaths, TriageRunning } from './protocol.ts'
 
-export const VERSION = '0.9.3'
+export const VERSION = '0.9.4'
 const TICK_MS = 2_000
 const STATUS_ITEM = 'today'
 const SIMPLE_TODO_SETTING = 'takeSimpleTodoInbox'
@@ -903,7 +903,7 @@ export function createWorker(options: WorkerOptions = {}) {
       return { cancelled: running }
     })
 
-    orca.panels.handle('tasks.applyTriage', async ({ run, runDate, items }) => {
+    orca.panels.handle('tasks.applyTriage', async ({ run, runDate, items, label }) => {
       if (typeof run !== 'string' || run === '' || typeof runDate !== 'string') throw invalid('Apply: the triage run is missing.')
       if (!Array.isArray(items) || items.length === 0) throw invalid('Apply: choose at least one suggestion.')
       // The changes themselves are checked by the store, under the lock.
@@ -911,10 +911,47 @@ export function createWorker(options: WorkerOptions = {}) {
       const result = await store.applyTriage(run, items, runDate)
       // The review follows: applied rows accepted, done ones done, deleted ones deleted, refused ones
       // waiting with why.
-      await onTriageFile(() => changeReview(home, run, (review) => markApplied(review, result))).catch(() => null)
+      // An apply from the review is one action of its history, for ⌘Z.
+      await onTriageFile(() =>
+        changeReview(home, run, (review) => {
+          const marks = markApplied(review, result)
+          const action = typeof label === 'string' ? appliedAction(label, review, items, marks) : null
+          return action ? { ...marks, action } : marks
+        })
+      ).catch(() => null)
       orca.log(`triage: applied ${result.applied.length}${result.done.length ? `, done ${result.done.length}` : ''}${result.deleted.length ? `, deleted ${result.deleted.length}` : ''}${result.skipped.length ? `, skipped ${result.skipped.length}` : ''}`)
       await refresh(true)
       return result
+    })
+
+    // ⌘Z and ⇧⌘Z in the review: one action of the run's history at a time, its tasks through the
+    // store (under its lock), its rows in the kept review, one after the other on the run's file.
+    orca.panels.handle('tasks.undoTriageStep', async ({ run }) => {
+      const answer = await onTriageFile(async () => {
+        const last = await readTriage(home)
+        const action = last?.run === run ? reviewOf(last).history?.at(-1) : undefined
+        if (!action) throw invalid('Nothing to undo in this review.')
+        const result = action.items.length ? await store.undoTriageItems(run, action.items.map((i) => i.id)) : { restored: [], kept: [] }
+        const kept = await changeReview(home, run, (review) => undoPatch(review, action, result.kept.map((k) => k.id)))
+        return { action, restored: result.restored, kept: result.kept, review: kept?.review ?? null }
+      })
+      orca.log(`triage: undid one action, ${answer.restored.length} task${answer.restored.length === 1 ? '' : 's'} put back`)
+      if (answer.action.items.length) await refresh(true)
+      return answer
+    })
+
+    orca.panels.handle('tasks.redoTriageStep', async ({ run, runDate }) => {
+      const answer = await onTriageFile(async () => {
+        const last = await readTriage(home)
+        const action = last?.run === run ? reviewOf(last).redo?.at(-1) : undefined
+        if (!action) throw invalid('Nothing to redo in this review.')
+        const result = action.items.length ? await store.applyTriage(run, action.items, runDate) : null
+        const kept = await changeReview(home, run, (review) => redoPatch(review, action, result ? markApplied(review, result) : undefined))
+        return { action, skipped: result?.skipped ?? [], review: kept?.review ?? null }
+      })
+      orca.log(`triage: redid one action`)
+      if (answer.action.items.length) await refresh(true)
+      return answer
     })
 
     orca.panels.handle('tasks.undoTriage', async () => {

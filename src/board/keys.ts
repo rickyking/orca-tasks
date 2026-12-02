@@ -88,6 +88,10 @@ export type KeyAction =
   | 'review-back'
   /** A key of the Triage with AI review (`review` in the result). */
   | 'review'
+  /** ⌘Z (Ctrl+Z) in the review: take back its last action. */
+  | 'undo-step'
+  /** ⇧⌘Z (Ctrl+Shift+Z, Ctrl+Y) in the review: take it again. */
+  | 'redo-step'
   | 'clear-picked'
   | 'next'
   | 'previous'
@@ -178,6 +182,14 @@ export function keyAction(press: KeyPress, screen: KeyScreen): KeyResult {
     return NOTHING
   }
   if (key === 'Escape') return { leave: false, action: escape(screen) }
+  // ⌘Z / Ctrl+Z and the redo chords step through the review's actions (in a field they were the
+  // field's own text undo, above), unless a question waits for its answer.
+  if (screen.review && mod && !press.alt && !(press.meta && press.ctrl) && (key === 'z' || key === 'y' || press.code === 'KeyZ' || press.code === 'KeyY')) {
+    if (screen.review.asking || screen.review.confirming || screen.menu) return NOTHING
+    const redo = key === 'y' || press.code === 'KeyY' ? press.ctrl && !press.shift : press.shift
+    if ((key === 'y' || press.code === 'KeyY') && !redo) return NOTHING
+    return { leave: false, action: redo ? 'redo-step' : 'undo-step' }
+  }
   if (mod || press.alt) return NOTHING
   // A focused button takes Enter and Space itself.
   if (press.target === 'button' && (key === 'Enter' || key === ' ')) return NOTHING
