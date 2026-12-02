@@ -310,7 +310,7 @@ const handlers: Record<string, (input: never) => unknown> = {
         }
         const earlier = before.findIndex((b) => b.task.id === item.id)
         if (earlier === -1) before.push({ task: was, ...(item.delete ? { index: at } : {}) })
-        else if (item.delete) before[earlier] = { ...before[earlier], index: at }
+        else if (item.delete) before.push({ task: before.splice(earlier, 1)[0].task, index: at })
       } catch (error) {
         skipped.push({ id: item.id, reason: (error as Error).message })
       }
@@ -326,7 +326,8 @@ const handlers: Record<string, (input: never) => unknown> = {
     if (!lastTriage) throw new Error('there is no AI triage to undo')
     const run = lastTriage.run
     const restored: Task[] = []
-    const back = lastTriage.before.flatMap((b) => (b.index === undefined ? [] : [{ task: b.task, index: b.index }])).sort((x, y) => x.index - y.index)
+    // The last deleted first, as the store does.
+    const back = lastTriage.before.flatMap((b) => (b.index === undefined ? [] : [{ task: b.task, index: b.index }])).reverse()
     for (const b of back) {
       tasks.splice(Math.min(b.index, tasks.length), 0, b.task)
       restored.push(b.task)

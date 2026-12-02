@@ -1801,7 +1801,16 @@ html.adaptive .column {
 .triage-row.deleted .suggestion-title strong {
   text-decoration: line-through;
 }
-/* The column's name never wraps beside its Triage with AI button. */
+/* The column's name never wraps beside its Triage with AI button: a long one shortens. */
 .column-head {
   white-space: nowrap;
+}
+.column-head .column-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.column-head .count,
+.column-head .triage-ai {
+  flex: none;
 }

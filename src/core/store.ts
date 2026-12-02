@@ -435,10 +435,12 @@ export class TaskStore {
       const deleted: Task[] = []
       const skipped: { id: string; reason: string }[] = []
       const entries = file.last_triage?.run === run ? [...file.last_triage.entries] : []
-      /** What undo puts back for this task: its copy from before the run's first change to it. */
+      /** What undo puts back for this task: its copy from before the run's first change to it. A
+       *  deleted task's entry goes last, so the entries keep the order the deletions were made in. */
       const keepBefore = (task: Task, entry: LastTriage['entries'][number]) => {
         const earlier = entries.findIndex((e) => e.id === task.id)
         if (earlier === -1) entries.push(entry)
+        else if (entry.deleted) entries.push({ ...entry, before: entries.splice(earlier, 1)[0].before })
         else entries[earlier] = { ...entry, before: entries[earlier].before }
       }
       for (const item of items) {
@@ -491,8 +493,9 @@ export class TaskStore {
       const statuses = file.statuses ?? normalizeStatuses(undefined)
       const restored: Task[] = []
       const kept: { id: string; reason: string }[] = []
-      // Deleted tasks go back first, lowest place first, so each lands where it was.
-      const back = last.entries.filter((e) => e.deleted).sort((a, b) => (a.index ?? Infinity) - (b.index ?? Infinity))
+      // Deleted tasks go back first, the last deleted first: each `index` is its place in the list
+      // as the deletions before it left it, so undoing them in reverse puts each where it was.
+      const back = last.entries.filter((e) => e.deleted).reverse()
       for (const entry of back) {
         const before = normalizeTask(entry.before, statuses)
         if (file.tasks.some((t) => t.id === entry.id)) kept.push({ id: entry.id, reason: 'a task with its id is in the list again' })

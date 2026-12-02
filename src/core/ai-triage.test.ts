@@ -376,3 +376,23 @@ test('delete in a triage run: as rm does, undone with the run\'s other changes, 
     await t.stop()
   }
 })
+
+test('undo puts several deleted tasks back in their places, also one changed before it was deleted in the same run', async () => {
+  const t = await setup()
+  try {
+    const before = (await t.store.read()).tasks
+    t.tick()
+    await t.store.applyTriage('run-1', [{ id: t.invoice.id, changes: { priority: 'high' } }], '2026-12-01')
+    t.tick()
+    await t.store.applyTriage('run-1', [{ id: t.report.id, delete: true }], '2026-12-01')
+    t.tick()
+    await t.store.applyTriage('run-1', [{ id: t.cleanup.id, delete: true }, { id: t.invoice.id, delete: true, based_on: null }], '2026-12-01')
+    assert.deepEqual((await t.store.read()).tasks.map((x) => x.id), before.map((x) => x.id).filter((id) => ![t.report.id, t.cleanup.id, t.invoice.id].includes(id)))
+    await t.store.undoTriage()
+    const after = (await t.store.read()).tasks
+    assert.deepEqual(after.map((x) => x.id), before.map((x) => x.id), 'each back in its place')
+    assert.deepEqual(after.find((x) => x.id === t.invoice.id), before.find((x) => x.id === t.invoice.id), 'as it was before the run, not as it was when deleted')
+  } finally {
+    await t.stop()
+  }
+})

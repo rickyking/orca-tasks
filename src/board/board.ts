@@ -33,7 +33,7 @@ import type { BotOffer, ProjectOffer, TaskPaths } from '../protocol.ts'
 import { cx, h, icon, mountInto } from './dom.ts'
 import { autoScroll, ghostOf, insertionIndex, moveIndex, pointerDrag } from './drag.ts'
 import type { MergeSuggestion, SuggestResult } from '../core/suggest.ts'
-import { BATCH_SIZE, changeRows, isSettled, isWaiting, markApplied, patchReview, priorityLabel, reviewOf, stampsOf, stillApplies, waitingRows, type ReviewPatch, type TriageChanges, type TriageResult, type TriageReview, type TriageRowState, type TriageSuggestion } from '../core/triage-view.ts'
+import { BATCH_SIZE, changeRows, isSettled, isWaiting, markApplied, markRestored, patchReview, priorityLabel, reviewOf, stampsOf, stillApplies, waitingRows, type ReviewPatch, type TriageChanges, type TriageResult, type TriageReview, type TriageRowState, type TriageSuggestion } from '../core/triage-view.ts'
 import { backAction, forwardAction, MOUSE_NAV_EVENTS, MouseNav, ViewHistory, type View } from './history.ts'
 import { keyTarget as statusKeyTarget, QUICK_ROOM, quickIcon, quickStatuses } from './quick.ts'
 import { keyAction, moveCursor, shortcutList, type FieldPlace, type KeyAction, type KeyScreen, type KeyTarget } from './keys.ts'
@@ -1870,7 +1870,7 @@ function renderBoard(): HTMLElement {
       return h(
         'div',
         { class: 'column', 'data-section': id, 'data-drop-status': id },
-        h('div', { class: 'column-head' }, h('span', { class: cx('dot', `c-${def.color}`) }), def.name, h('span', { class: 'count' }, String(list.length)), def.id === triageTarget().id ? triageButton(def, false) : null),
+        h('div', { class: 'column-head' }, h('span', { class: cx('dot', `c-${def.color}`) }), h('span', { class: 'column-name', title: def.name }, def.name), h('span', { class: 'count' }, String(list.length)), def.id === triageTarget().id ? triageButton(def, false) : null),
         h(
           'div',
           { class: 'column-body' },
@@ -3113,10 +3113,8 @@ async function undoTriage(view: TriageView | null): Promise<void> {
   if (view) view.working = true
   try {
     const { restored, kept } = await request('tasks.undoTriage')
-    if (view?.result) {
-      const review = reviewIn(view)
-      for (const t of restored) if (review.rows[t.id] === 'accepted') review.rows[t.id] = 'pending'
-    }
+    // As the worker marks the run's review (one rule for both).
+    if (view?.result) view.result.review = patchReview(reviewIn(view), markRestored(reviewIn(view), restored.map((t) => t.id)))
     state.notice = { text: `Put back ${restored.length} task${restored.length === 1 ? '' : 's'} as they were before AI triage.${kept.length ? ` ${kept.length} changed since and stayed as they are.` : ''}`, error: false }
   } catch (error) {
     state.notice = { text: message(error), error: true }
@@ -3182,7 +3180,7 @@ function triageRow(view: TriageView, s: TriageSuggestion): HTMLElement {
   const changes = rowChanges(view, s)
   const deleted = rowState === 'deleted'
   const done = isSettled(rowState)
-  const confirming = view.confirmDelete === s.id && !done
+  const confirming = view.confirmDelete === s.id && !done && stillApplies(s, taskStamps())
   // Its task changed after the run (by hand, an agent, another panel): the suggestion is stale.
   const stale = !done && !stillApplies(s, taskStamps())
   const editing = rowState === 'editing' && !stale
@@ -3230,6 +3228,14 @@ function triageRow(view: TriageView, s: TriageSuggestion): HTMLElement {
           h('button', { class: 'btn ghost sm delete-task', disabled: view.working, title: 'Delete the task (asks once; Undo last triage puts it back)', onclick: () => askDelete(view, s.id) }, 'Delete')
         )
   )
+}
+
+/** A row of the review shown asks "Delete …?" and still can be deleted (it waits, its task is
+ *  unchanged). */
+function confirmingRow(): boolean {
+  const view = state.aiTriage
+  const s = view?.result?.suggestions.find((x) => x.id === view.confirmDelete)
+  return Boolean(view && s && !isSettled(reviewIn(view).rows[s.id]) && stillApplies(s, taskStamps()))
 }
 
 /** Asks once, in the row, before deleting its task (`id`), or stops asking (null). */
@@ -3355,7 +3361,7 @@ function keyScreen(): KeyScreen {
     armed: state.escArmed,
     details: selectedTask() !== null,
     triage: state.aiTriage !== null,
-    confirming: Boolean(state.aiTriage?.confirmDelete),
+    confirming: confirmingRow(),
     settings: state.settings,
     picked: state.picked.length > 0
   }

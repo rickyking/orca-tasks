@@ -713,6 +713,7 @@ test('apply-triage --delete: only with ids, never with --all; --all never delete
     assert.equal((await t.cli('get', scratch.id, '--json')).code, 0)
     assert.equal((await t.cli('apply-triage', '--all', '--delete')).code, 2, '--delete never with --all')
     assert.equal((await t.cli('apply-triage', scratch.id, '--delete', '--confirm-close')).code, 2)
+    assert.equal((await t.cli('apply-triage', '--undo', '--delete')).code, 2, '--undo never with --delete')
     const listed = (await t.cli('list', '--json')).json.tasks.map((x: any) => x.id)
     const gone = await t.cli('apply-triage', scratch.id, '--delete')
     assert.equal(gone.code, 0, gone.stderr)

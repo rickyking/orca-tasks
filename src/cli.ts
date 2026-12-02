@@ -839,6 +839,7 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
         const warnReview = (error: unknown) => io.stderr(`orca-tasks: warning: the review could not be updated: ${error instanceof Error ? error.message : String(error)}\n`)
         if (options.undo) {
           if (positional.length > 0 || options.all) throw new UsageError('apply-triage --undo takes no ids')
+          if (options.delete || options['confirm-close']) throw new UsageError('apply-triage --undo takes no --delete or --confirm-close')
           const { run: undone, restored, kept } = await store.undoTriage()
           await changeReview(store.home, undone, (review) => markRestored(review, restored.map((t) => t.id))).catch(warnReview)
           out({ restored, kept }, [`Put back ${restored.length} task${restored.length === 1 ? '' : 's'} as they were before AI triage:`, ...restored.map(describe), ...kept.map((k) => `Kept ${k.id}: ${k.reason}`)].join('\n'))
