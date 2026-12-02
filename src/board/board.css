@@ -1747,3 +1747,29 @@ html.adaptive .column {
   margin: 4px 0 0;
   padding-left: 18px;
 }
+/* The last run's rows still waiting: the To Do header offers them back. */
+.triage-ai.waiting {
+  color: var(--st-purple);
+}
+.triage-count {
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 14px;
+  font-weight: 600;
+  text-align: center;
+  color: var(--primary-fg);
+  background: var(--st-purple);
+  font-variant-numeric: tabular-nums;
+}
+.triage-row.stale {
+  opacity: 0.75;
+  border-style: dashed;
+}
+.btn.sm.icon-only.triage-ai.waiting {
+  width: auto;
+  padding: 0 4px;
+  gap: 3px;
+}

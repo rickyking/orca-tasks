@@ -31,15 +31,15 @@ import { botSendArgs, checkBotSend, checkProjectSend, initialChat, rememberedCha
 import { projectPrompt, projectTarget, workspaceName, workspaceStatus, type WorkspaceStatus } from './core/project-send.ts'
 import type { MergeChoices } from './core/merge.ts'
 import { agentFromEnv, dismissSuggestion, SuggestError, suggestMerges, type SuggestResult } from './core/suggest.ts'
-import { saveTriage, suggestTriage, type TriageResult } from './core/ai-triage.ts'
+import { emptyReview, markTriageRows, readTriage, saveReview, saveTriage, suggestTriage, triageStatus, type TriageResult } from './core/ai-triage.ts'
 import { normalizeStatuses } from './core/statuses.ts'
 import { botChatStatus, botChoices, defaultBot, defaultRunOrca, findHandoffChat, listBotChats, listBots, type BotChat, type BotStatus, type RunOrca } from './core/bots.ts'
 import { fromHostApi, matchOrcaProject, summarizeProjects, type OrcaProject } from './core/projects.ts'
 import { writeProjectsCache } from './core/orca-projects.ts'
 import { checkNavLog, NAV_LOG_PER_MINUTE, NAV_LOG_SETTING, navLine, navStartLine } from './core/nav-log.ts'
-import type { BotOffer, ProjectOffer, ProjectPrefs, SendPrefs, TaskPaths } from './protocol.ts'
+import type { BotOffer, ProjectOffer, ProjectPrefs, SendPrefs, TaskPaths, TriageRunning } from './protocol.ts'
 
-export const VERSION = '0.9.0'
+export const VERSION = '0.9.1'
 const TICK_MS = 2_000
 const STATUS_ITEM = 'today'
 const SIMPLE_TODO_SETTING = 'takeSimpleTodoInbox'
@@ -812,27 +812,40 @@ export function createWorker(options: WorkerOptions = {}) {
     // AI triage: Claude Code reads the tasks of one status (core/ai-triage.ts), in batches, and
     // answers checked suggestions. One run at a time: a second press waits for the same answer.
     // Cancel stops the agent. Nothing changes until the person accepts suggestions (applyTriage).
-    let triaging: { promise: Promise<TriageResult>; abort: AbortController; progress: { batch: number; batches: number } } | null = null
-    orca.panels.handle('tasks.suggestTriage', async ({ state }) => {
+    // The run belongs to the worker, not to the panel that asked: it goes on when the panel is
+    // hidden or reloaded (the request's own signal is not followed), and stops only on Cancel or
+    // Close (tasks.cancelTriage). Its result is kept with the review open, so a panel that comes
+    // back shows it (tasks.triageState).
+    let triaging: { promise: Promise<TriageResult>; abort: AbortController; progress: TriageRunning } | null = null
+    orca.panels.handle('tasks.suggestTriage', async ({ state, join }) => {
+      if (!triaging && join) {
+        // The run this panel followed ended while it was away: the one it kept.
+        const last = await readTriage(home)
+        if (!last) throw invalid('Triage with AI: there is no run to show.')
+        return last
+      }
       if (!triaging) {
         const abort = new AbortController()
         const agent = options.suggestAgent ?? { command: agentFromEnv(process.env) }
-        const progress = { batch: 0, batches: 0 }
+        const progress: TriageRunning = { state: typeof state === 'string' ? state : '', batch: 0, batches: 0, started: now().toISOString() }
         const promise: Promise<TriageResult> = store
           .read()
           .then(async (file) => {
             await refreshProjects().catch(() => undefined)
             const projects = summarizeProjects(file.tasks, orcaProjects).filter((p) => !p.hidden).map((p) => p.name)
-            const result = await suggestTriage(file.tasks, file.statuses ?? normalizeStatuses(undefined), {
+            const statuses = file.statuses ?? normalizeStatuses(undefined)
+            progress.state = triageStatus(statuses, progress.state || null).id
+            const result = await suggestTriage(file.tasks, statuses, {
               ...agent,
-              state: typeof state === 'string' && state !== '' ? state : null,
+              state: progress.state,
               runDate: localDay(now()),
               projects,
               signal: abort.signal,
               onBatch: (batch, batches) => Object.assign(progress, { batch, batches })
             })
-            await saveTriage(home, result).catch(() => undefined)
-            return result
+            const kept = { ...result, review: emptyReview(true) }
+            await saveTriage(home, kept).catch(() => undefined)
+            return kept
           })
           .then(
             (result) => {
@@ -852,7 +865,14 @@ export function createWorker(options: WorkerOptions = {}) {
       return triaging.promise
     })
 
-    orca.panels.handle('tasks.triageStatus', () => ({ running: triaging !== null, ...(triaging?.progress ?? { batch: 0, batches: 0 }) }))
+    orca.panels.handle('tasks.triageStatus', () => ({ running: triaging !== null, batch: triaging?.progress.batch ?? 0, batches: triaging?.progress.batches ?? 0 }))
+
+    orca.panels.handle('tasks.triageState', async () => ({ running: triaging ? { ...triaging.progress } : null, last: await readTriage(home) }))
+
+    orca.panels.handle('tasks.triageReview', async ({ run, review }) => {
+      if (typeof run !== 'string' || !review || typeof review !== 'object' || typeof review.open !== 'boolean') throw invalid('Review: the run or its decisions are missing.')
+      return { saved: await saveReview(home, run, { open: review.open, rows: review.rows ?? {}, edits: review.edits ?? {}, failed: review.failed ?? {} }) }
+    })
 
     orca.panels.handle('tasks.cancelTriage', () => {
       const running = triaging !== null
@@ -868,6 +888,7 @@ export function createWorker(options: WorkerOptions = {}) {
       // The changes themselves are checked by the store, under the lock.
       if (items.some((item) => !item || typeof item.id !== 'string')) throw invalid('Apply: a suggestion without a task.')
       const result = await store.applyTriage(run, items, runDate)
+      await markTriageRows(home, run, result.applied.map((t) => t.id), 'accepted').catch(() => false)
       orca.log(`triage: applied ${result.applied.length}${result.skipped.length ? `, skipped ${result.skipped.length}` : ''}`)
       await refresh(true)
       return result
@@ -875,6 +896,7 @@ export function createWorker(options: WorkerOptions = {}) {
 
     orca.panels.handle('tasks.undoTriage', async () => {
       const result = await store.undoTriage()
+      await markTriageRows(home, result.run, result.restored.map((t) => t.id), 'pending', 'accepted').catch(() => false)
       orca.log(`triage: undid ${result.restored.length}`)
       await refresh(true)
       return result

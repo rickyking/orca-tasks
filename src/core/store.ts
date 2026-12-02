@@ -461,7 +461,7 @@ export class TaskStore {
 
   /** Undoes the latest accepted AI triage: puts each task it changed back as it was, except a
    *  task deleted or changed since (named in `kept`). */
-  async undoTriage(): Promise<{ restored: Task[]; kept: { id: string; reason: string }[] }> {
+  async undoTriage(): Promise<{ run: string; restored: Task[]; kept: { id: string; reason: string }[] }> {
     return this.mutate((file) => {
       const last = file.last_triage
       if (!last || !Array.isArray(last.entries) || last.entries.length === 0) throw new TaskInputError('there is no AI triage to undo')
@@ -479,7 +479,7 @@ export class TaskStore {
         }
       }
       file.last_triage = null
-      return { restored, kept }
+      return { run: last.run, restored, kept }
     })
   }
 

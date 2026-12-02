@@ -98,6 +98,9 @@ or the board. While Claude Code works, the panel shows how long it has taken; **
   **Cancelled** is a flag you confirm on its own; a likely duplicate offers **Review merge…**.
 - **Checked**: unknown tasks, statuses or projects, days in the past, a start after the due, and a
   due day the task's text does not give are dropped, and the list says what was dropped.
+- **Leave and come back**: the run goes on while the panel is hidden, and the review comes back as
+  you left it while rows still wait. After **Close**, the To Do header offers **Review last
+  triage (N waiting)**.
 - Each accepted task gets a line in its notes: `AI triage Tue 2026-12-01: priority high, start
   Wed 2026-12-02`.
 

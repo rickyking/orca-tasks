@@ -7,7 +7,7 @@ import { BotError, botChoices, defaultBot, handoffBody, handoffSubject, listBots
 import { checklist } from './core/checklist.ts'
 import { keeperOf, type MergeChoices } from './core/merge.ts'
 import { agentFromEnv, SuggestError, suggestMerges } from './core/suggest.ts'
-import { BATCH_SIZE, changeRows, readTriage, shownDay, saveTriage, suggestTriage, type TriageChanges, type TriageResult } from './core/ai-triage.ts'
+import { BATCH_SIZE, changeRows, emptyReview, markTriageRows, readTriage, shownDay, saveTriage, suggestTriage, type TriageChanges, type TriageResult } from './core/ai-triage.ts'
 import { projectPrompt, projectTarget, workspaceName } from './core/project-send.ts'
 import { createWorkspaceWithCli } from './core/workspace-cli.ts'
 import { formatLine, parseLine } from './core/line.ts'
@@ -19,7 +19,7 @@ import { StoreError, TaskStore } from './core/store.ts'
 import { activeHandoff, filterTasks, findTask, isClosed, lastChat, TaskInputError, TaskNotFoundError } from './core/tasks.ts'
 import { PRIORITIES, PROJECT_AGENTS, SEND_TYPES, type ProjectAgent, STATUS_COLORS, STATUS_KINDS, STATUSES, VIEWS, type NewTask, type SendType, type StatusColor, type StatusDef, type StatusKind, type TaskStatus, type Priority, type Task, type TaskFilter, type TaskPatch, type View } from './core/types.ts'
 
-export const VERSION = '0.9.0'
+export const VERSION = '0.9.1'
 
 export interface CliIo {
   stdout: (text: string) => void
@@ -825,7 +825,8 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
           ...(seconds ? { timeoutMs: seconds * 1000 } : {}),
           onBatch: (n, of) => (of > 1 && !wantsJson ? io.stderr(`Triage batch ${n} of ${of}…\n`) : undefined)
         })
-        await saveTriage(store.home, result)
+        // Kept closed: the panel offers it from the To Do header, it does not open by itself.
+        await saveTriage(store.home, { ...result, review: emptyReview(false) })
         if (!wantsJson) for (const warning of result.warnings) io.stderr(`orca-tasks: warning: ${warning}\n`)
         out(result, triageText(result, known))
         return 0
@@ -833,7 +834,8 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
       case 'apply-triage': {
         if (options.undo) {
           if (positional.length > 0 || options.all) throw new UsageError('apply-triage --undo takes no ids')
-          const { restored, kept } = await store.undoTriage()
+          const { run: undone, restored, kept } = await store.undoTriage()
+          await markTriageRows(store.home, undone, restored.map((t) => t.id), 'pending', 'accepted')
           out({ restored, kept }, [`Put back ${restored.length} task${restored.length === 1 ? '' : 's'} as they were before AI triage:`, ...restored.map(describe), ...kept.map((k) => `Kept ${k.id}: ${k.reason}`)].join('\n'))
           return 0
         }
@@ -853,6 +855,7 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
           .filter((item) => Object.keys(item.changes).length > 0)
         if (items.length === 0) throw new TaskInputError('those suggestions change nothing on their own (a close flag needs --confirm-close; duplicates are merged with merge)')
         const { applied, skipped } = await store.applyTriage(last.run, items, last.run_date)
+        await markTriageRows(store.home, last.run, applied.map((t) => t.id), 'accepted')
         out({ applied, skipped }, [`Applied AI triage to ${applied.length} task${applied.length === 1 ? '' : 's'}:`, ...applied.map(describe), ...skipped.map((k) => `Skipped ${k.id}: ${k.reason}`), applied.length ? 'Undo with: orca-tasks apply-triage --undo' : ''].filter(Boolean).join('\n'))
         return applied.length === 0 && skipped.length > 0 ? 1 : 0
       }

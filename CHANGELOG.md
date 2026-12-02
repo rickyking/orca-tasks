@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.9.1
+
+**Triage with AI comes back when you return to the panel**
+
+Updating does not ask you to approve the plugin again: the manifest only changes its version. No
+change to the task file. `triage-suggestions.json` gets an optional `review` (your decisions on the
+last run), which 0.9.0 reads and ignores.
+
+- **The bug.** Leaving the Agent Tasks panel (another sidebar view or tab, closing the sidebar or
+  the floating workspace) and coming back showed the list, not Triage with AI. Leaving never
+  stopped Claude Code: the run went on in the worker and was kept, but the review lived only in
+  the panel's page, which Orca drops when the panel is hidden.
+- **A run still going** shows its progress again (with the time since it started), then its
+  review. The panel follows the same run; it never starts a second one.
+- **A review with rows still waiting** reopens as you left it: each row accepted, skipped, edited
+  or waiting. The decisions are kept beside the run, in `triage-suggestions.json`, so the sidebar,
+  the board and the floating workspace show the same review, also after Orca reloads the panel.
+- **After Close, or once no row waits,** it does not come back by itself. The To Do header then
+  offers the run's waiting rows: **Review last triage (N waiting)** on the board, ✦ with the count in
+  the sidebar. **Run again** in the review asks Claude Code afresh.
+- **A task changed after the run** (by hand, an agent or another panel) shows its suggestion as
+  "Changed since", with nothing to accept, and does not count as waiting.
+- Rows applied or undone with `orca-tasks apply-triage` show as accepted or waiting in the panel;
+  a run from `orca-tasks suggest-triage` is kept closed, offered from the header.
+- Tests: the worker's run without its panel, following it, the decisions kept, apply and undo
+  marking rows; in Chrome, the panel loaded again mid-run, with mixed decisions, after Close, from
+  the header, on the board, and with a task changed meanwhile.
+
 ## 0.9.0
 
 **Triage with AI: Claude Code suggests priority, start and due for the To Do tasks; you review**

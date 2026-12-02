@@ -8,7 +8,7 @@ import { dropOrder } from '../../core/sections.ts'
 import { jsonProblem } from '../../core/send-input.ts'
 import { applyStatusOp, DEFAULT_STATUSES, type StatusOp } from '../../core/statuses.ts'
 import { currentStatus, makeTask, patchTask, restateTask } from '../../core/tasks.ts'
-import { triageNote, withTriageNote, type TriageChanges } from '../../core/triage-view.ts'
+import { triageNote, withTriageNote, type TriageChanges, type TriageResult, type TriageReview } from '../../core/triage-view.ts'
 import type { StatusDef, Task, TaskPatch } from '../../core/types.ts'
 import { DEMO_NOW, DEMO_PROJECTS, DEMO_TODAY, demoData } from './demo-data.ts'
 
@@ -59,7 +59,62 @@ const PROJECTS = [
 const calls: { name: string; input: unknown }[] = []
 /** The last accepted triage, as the store keeps it: each task as it was. */
 let lastTriage: { run: string; before: Task[] } | null = null
+/** The run kept, as triage-suggestions.json holds it (with the person's review). */
+let triageFile: TriageResult | null = null
+/** The run going, as the worker holds it: it outlives the page. `until` is when it answers. */
+let triageRunning: { state: string; started: string; until: number } | null = null
 let triageAbort: (() => void) | null = null
+/** A stamp after the last one, so a change shows in `updated_at` (the demo clock stands still). */
+let tick = 0
+const stamp = () => new Date(now.getTime() + (tick += 1) * 1000)
+
+// `?keep`: the worker outlives the page, as Orca's does when the panel is hidden or reloaded: the
+// tasks, the run going and the run kept stay in the tab's session storage across page loads.
+const KEEP = new URLSearchParams(location.search).has('keep')
+const KEPT = 'agent-tasks-stub-worker'
+function keep(): void {
+  if (KEEP) sessionStorage.setItem(KEPT, JSON.stringify({ tasks, lastTriage, triageFile, triageRunning, tick }))
+}
+if (KEEP) {
+  const kept = JSON.parse(sessionStorage.getItem(KEPT) ?? 'null') as { tasks: Task[]; lastTriage: typeof lastTriage; triageFile: TriageResult | null; triageRunning: typeof triageRunning; tick: number } | null
+  if (kept) {
+    tasks.splice(0, tasks.length, ...kept.tasks)
+    ;({ lastTriage, triageFile, triageRunning, tick } = kept)
+  }
+}
+
+/** Waits for the run going to answer (or to be cancelled), then keeps it with its review open. */
+async function finishRun(): Promise<TriageResult> {
+  const run = triageRunning as NonNullable<typeof triageRunning>
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(resolve, Math.max(0, run.until - Date.now()))
+    triageAbort = () => {
+      clearTimeout(timer)
+      reject(Object.assign(new Error('Claude Code was stopped before it answered.'), { code: 'cancelled' }))
+    }
+  })
+  triageAbort = null
+  triageRunning = null
+  if (w.__triageMode === 'missing') {
+    keep()
+    throw Object.assign(new Error('Claude Code (the claude command) was not found. Install Claude Code (npm install -g @anthropic-ai/claude-code), sign in once with `claude`, and try again.'), { code: 'unavailable' })
+  }
+  if (w.__triageMode === 'timeout') {
+    keep()
+    throw Object.assign(new Error('Claude Code did not answer within 180 s. Try again (with fewer open tasks it is quicker).'), { code: 'timeout' })
+  }
+  const state = run.state
+  triageFile = { run: `run-${tick}`, run_date: DEMO ? DEMO_TODAY : '2026-11-24', status: { id: state, name: statuses.find((x) => x.id === state)?.name ?? state }, suggestions: triageSuggestions(state) as TriageResult['suggestions'], warnings: DEMO ? [] : ['t-madeup: Unknown task id t-madeup: dropped.'], considered: tasks.filter((t) => t.state === state).length, batches: 1, agent: 'Claude Code', review: { open: true, rows: {}, edits: {}, failed: {} } }
+  keep()
+  return triageFile as TriageResult
+}
+
+/** Marks rows of the kept run, as the worker does after an apply or an undo. */
+function markRows(run: string, ids: readonly string[], row: 'accepted' | 'pending'): void {
+  if (!triageFile || triageFile.run !== run) return
+  const review = (triageFile.review ??= { open: false, rows: {}, edits: {}, failed: {} })
+  for (const id of ids) if (row === 'accepted' || review.rows[id] === 'accepted') review.rows[id] = row
+}
 
 /** What Claude Code would suggest for the To Do tasks: made up here, in the shape the worker answers. */
 function triageSuggestions(state: string) {
@@ -116,7 +171,8 @@ const handlers: Record<string, (input: never) => unknown> = {
   },
   'tasks.update': (input: { id: string; patch: TaskPatch }) => {
     const at = find(input.id)
-    tasks[at] = patchTask(tasks[at], input.patch, now, [], statuses)
+    tasks[at] = patchTask(tasks[at], input.patch, stamp(), [], statuses)
+    keep()
     changed()
     return { task: tasks[at] }
   },
@@ -201,27 +257,32 @@ const handlers: Record<string, (input: never) => unknown> = {
   'tasks.dismissMerge': () => ({ dismissed: true }),
   // As the worker answers once Claude Code has triaged the status; `window.__triageMode` is
   // 'missing' (not installed), 'timeout', or 'slow' (until cancelled); `window.__triageDelay` ms.
-  'tasks.suggestTriage': async (input: { state?: string | null }) => {
-    const state = input.state ?? 'todo'
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(resolve, w.__triageMode === 'slow' ? 60_000 : Number(w.__triageDelay ?? 250))
-      triageAbort = () => {
-        clearTimeout(timer)
-        reject(Object.assign(new Error('Claude Code was stopped before it answered.'), { code: 'cancelled' }))
-      }
-    })
-    triageAbort = null
-    if (w.__triageMode === 'missing') throw Object.assign(new Error('Claude Code (the claude command) was not found. Install Claude Code (npm install -g @anthropic-ai/claude-code), sign in once with `claude`, and try again.'), { code: 'unavailable' })
-    if (w.__triageMode === 'timeout') throw Object.assign(new Error('Claude Code did not answer within 180 s. Try again (with fewer open tasks it is quicker).'), { code: 'timeout' })
-    const suggestions = triageSuggestions(state)
-    const considered = tasks.filter((t) => t.state === state).length
-    return { run: 'run-1', run_date: DEMO ? DEMO_TODAY : '2026-11-24', status: { id: state, name: statuses.find((x) => x.id === state)?.name ?? state }, suggestions, warnings: DEMO ? [] : ['t-madeup: Unknown task id t-madeup: dropped.'], considered, batches: 1, agent: 'Claude Code' }
+  // With `join`, the run going (or the one kept), never a run of its own.
+  'tasks.suggestTriage': async (input: { state?: string | null; join?: boolean }) => {
+    if (input.join && !triageRunning) {
+      if (!triageFile) throw new Error('Triage with AI: there is no run to show.')
+      return triageFile
+    }
+    if (!triageRunning) {
+      triageRunning = { state: input.state ?? 'todo', started: new Date().toISOString(), until: Date.now() + (w.__triageMode === 'slow' ? 60_000 : Number(w.__triageDelay ?? 250)) }
+      keep()
+    }
+    return finishRun()
   },
-  'tasks.triageStatus': () => ({ running: triageAbort !== null, batch: 1, batches: 1, started: now.toISOString() }),
+  'tasks.triageStatus': () => ({ running: triageRunning !== null, batch: 1, batches: 1 }),
+  'tasks.triageState': () => ({ running: triageRunning ? { state: triageRunning.state, batch: 1, batches: 1, started: triageRunning.started } : null, last: triageFile }),
+  'tasks.triageReview': (input: { run: string; review: TriageReview }) => {
+    if (!triageFile || triageFile.run !== input.run) return { saved: false }
+    triageFile.review = input.review
+    keep()
+    return { saved: true }
+  },
   'tasks.cancelTriage': () => {
-    const running = triageAbort !== null
+    const running = triageRunning !== null
     triageAbort?.()
     triageAbort = null
+    triageRunning = null
+    keep()
     return { cancelled: running }
   },
   // What TaskStore.applyTriage does, without the file: each as an edit, a line in the notes.
@@ -232,7 +293,7 @@ const handlers: Record<string, (input: never) => unknown> = {
     for (const item of input.items) {
       const at = find(item.id)
       try {
-        const next = patchTask(tasks[at], { ...item.changes, notes: withTriageNote(tasks[at].notes, triageNote(item.changes, statuses, input.runDate)) }, now, [], statuses)
+        const next = patchTask(tasks[at], { ...item.changes, notes: withTriageNote(tasks[at].notes, triageNote(item.changes, statuses, input.runDate)) }, stamp(), [], statuses)
         if (!before.some((t) => t.id === item.id)) before.push(tasks[at])
         tasks[at] = next
         applied.push(next)
@@ -241,15 +302,20 @@ const handlers: Record<string, (input: never) => unknown> = {
       }
     }
     if (applied.length) lastTriage = { run: input.run, before }
+    markRows(input.run, applied.map((t) => t.id), 'accepted')
+    keep()
     changed()
     return { applied, skipped }
   },
   'tasks.undoTriage': () => {
     if (!lastTriage) throw new Error('there is no AI triage to undo')
+    const run = lastTriage.run
     const restored = lastTriage.before.map((t) => (tasks[find(t.id)] = t))
     lastTriage = null
+    markRows(run, restored.map((t) => t.id), 'pending')
+    keep()
     changed()
-    return { restored, kept: [] }
+    return { run, restored, kept: [] }
   },
   'tasks.reminders': (input: { start?: boolean }) => {
     if (typeof input.start === 'boolean') reminders.start = input.start

@@ -8,9 +8,19 @@ import type { NavLogInput } from './core/nav-log.ts'
 import type { BotSendInput, ProjectSendInput } from './core/send-input.ts'
 import type { FloatingBoards } from './core/board-place.ts'
 import type { SuggestResult } from './core/suggest.ts'
-import type { TriageChanges, TriageResult } from './core/triage-view.ts'
+import type { TriageChanges, TriageResult, TriageReview } from './core/triage-view.ts'
 import type { StatusOp } from './core/statuses.ts'
 import type { Handoff, ProjectAgent, ProjectSend, SendType, StatusDef, Task, TaskPatch, View } from './core/types.ts'
+
+/** A Triage with AI run still going in the worker. */
+export interface TriageRunning {
+  /** The status being triaged (its id). */
+  state: string
+  batch: number
+  batches: number
+  /** When it started (ISO 8601). */
+  started: string
+}
 
 export interface TaskPaths {
   /** The folder everything lives in, `~/.orca-tasks`. */
@@ -147,10 +157,18 @@ declare module 'orca' {
     'tasks.undoMerge': { output: { keeper: Task; restored: Task[] } }
     /** Asks Claude Code to triage the tasks of status `state` (default the first open one, To Do;
      *  core/ai-triage.ts): checked suggestions with a reason and a confidence. Changes nothing;
-     *  only ever called when the person presses Triage with AI. */
-    'tasks.suggestTriage': { input: { state?: string | null }; output: TriageResult }
+     *  only ever called when the person presses Triage with AI. With `join` (a panel that came
+     *  back while a run went), it answers the run going, else the run kept, and never starts one. */
+    'tasks.suggestTriage': { input: { state?: string | null; join?: boolean }; output: TriageResult }
     /** Whether a triage run is going, and which batch. */
     'tasks.triageStatus': { output: { running: boolean; batch: number; batches: number } }
+    /** What the panel needs to show Triage with AI again when it comes back: the run still going
+     *  (its status, batch, and when it started), and the last run kept, with the person's
+     *  decisions on it. */
+    'tasks.triageState': { output: { running: TriageRunning | null; last: TriageResult | null } }
+    /** Keeps the person's decisions on the last run (rows accepted, skipped, edited; the review
+     *  shown or closed), when `run` is still the last one. */
+    'tasks.triageReview': { input: { run: string; review: TriageReview }; output: { saved: boolean } }
     /** Stops the triage run that is going. */
     'tasks.cancelTriage': { output: { cancelled: boolean } }
     /** Applies the suggestions the person accepted (as they edited them), in one write. */
@@ -159,7 +177,7 @@ declare module 'orca' {
       output: { applied: Task[]; skipped: { id: string; reason: string }[] }
     }
     /** Undoes the latest accepted triage, except tasks changed since. */
-    'tasks.undoTriage': { output: { restored: Task[]; kept: { id: string; reason: string }[] } }
+    'tasks.undoTriage': { output: { run: string; restored: Task[]; kept: { id: string; reason: string }[] } }
     /** Reads the chat the task was sent to, now. */
     'tasks.botStatus': { input: { id: string }; output: { status: BotStatus | null } }
     /** Takes the task back from its bot. */

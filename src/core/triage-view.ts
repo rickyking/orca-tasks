@@ -63,6 +63,51 @@ export interface TriageResult {
   /** How many times the agent ran. */
   batches: number
   agent: string
+  /** Where the person is in reviewing it, kept beside the run so leaving the panel and coming
+   *  back reopens it as it was. Missing in runs kept by 0.9.0: read as closed, nothing decided. */
+  review?: TriageReview
+}
+
+/** One row of the review: waiting for the person (the default), accepted, skipped, or being
+ *  edited. */
+export type TriageRowState = 'pending' | 'accepted' | 'skipped' | 'editing'
+
+/** The person's decisions on a run's suggestions. */
+export interface TriageReview {
+  /** The review is shown: it reopens when the panel comes back, while rows still wait. */
+  open: boolean
+  /** By task id; a task not named waits. */
+  rows: Record<string, TriageRowState>
+  /** The changes as the person edited them, by task id (else the suggestion's own). */
+  edits: Record<string, TriageChanges>
+  /** Why applying a row was refused, by task id (the row waits again). */
+  failed: Record<string, string>
+}
+
+/** A review with nothing decided. */
+export function emptyReview(open: boolean): TriageReview {
+  return { open, rows: {}, edits: {}, failed: {} }
+}
+
+/** A run's review, also for a run kept by 0.9.0 (none). */
+export function reviewOf(result: TriageResult): TriageReview {
+  return { ...emptyReview(false), ...result.review }
+}
+
+/** Whether a suggestion still fits its task: the task is there and unchanged since it was read. */
+export function stillApplies(s: TriageSuggestion, tasks: readonly { id: string; updated_at: string }[]): boolean {
+  return tasks.some((t) => t.id === s.id && t.updated_at === s.based_on)
+}
+
+/** The rows still waiting for the person: not accepted or skipped, with something to accept,
+ *  and their task unchanged since the run. */
+export function waitingRows(result: TriageResult, tasks: readonly { id: string; updated_at: string }[]): TriageSuggestion[] {
+  const review = reviewOf(result)
+  return result.suggestions.filter((s) => {
+    const row = review.rows[s.id] ?? 'pending'
+    const changes = review.edits[s.id] ?? s.changes
+    return (row === 'pending' || row === 'editing') && (Object.keys(changes).length > 0 || s.close !== null) && stillApplies(s, tasks)
+  })
 }
 
 /** At most this many tasks go to the agent at once; more are triaged in batches. */

@@ -794,3 +794,44 @@ test('AI triage: one run for two presses, its batch while it runs, accept one th
   await t3.stop()
   await rm(agentDir, { recursive: true, force: true })
 })
+
+test('AI triage comes back: the run goes on without its panel, a panel that comes back follows it (never a second run), the decisions are kept beside the run, apply and undo mark the rows', async () => {
+  const agentDir = await mkdtemp(join(tmpdir(), 'orca-tasks-agent-'))
+  const command = await stubAgent(agentDir)
+  const count = join(agentDir, 'count')
+  const env: Record<string, string | undefined> = { ...process.env, STUB_MODE: 'echo', STUB_COUNT: count, STUB_ANSWER: '{"suggestions":[]}' }
+  const t = await start({ suggestAgent: { command, env, timeoutMs: 5000 } })
+  const a = (await t.worker.request('tasks.add', { text: 'Write the quarterly report' })).task
+  const b = (await t.worker.request('tasks.add', { text: 'Pay the hosting invoice' })).task
+  env.STUB_ANSWER = JSON.stringify({ suggestions: [{ id: a.id, priority: 'high', reason: 'Big', confidence: 0.9 }, { id: b.id, priority: 'low', reason: 'Small', confidence: 0.6 }] })
+  assert.deepEqual(await t.worker.request('tasks.triageState'), { running: null, last: null })
+  // The panel asks, then is hidden: its request is left behind, and the run goes on.
+  const left = t.worker.request('tasks.suggestTriage', { state: 'todo' })
+  const going = await t.worker.request('tasks.triageState')
+  assert.equal(going.running?.state, 'todo')
+  assert.ok(going.running?.started)
+  // The panel comes back while it goes: it follows the same run.
+  const followed = await t.worker.request('tasks.suggestTriage', { state: 'todo', join: true })
+  assert.deepEqual(followed, await left)
+  assert.equal(await readFile(count, 'utf8'), '1', 'Claude Code ran once')
+  const kept = await t.worker.request('tasks.triageState')
+  assert.equal(kept.running, null)
+  assert.deepEqual([kept.last?.run, kept.last?.review?.open], [followed.run, true], 'kept with its review shown, for a panel that comes back after the end')
+  // Coming back after the end: join answers the run kept, and starts none.
+  assert.equal((await t.worker.request('tasks.suggestTriage', { join: true })).run, followed.run)
+  assert.equal(await readFile(count, 'utf8'), '1')
+  // The person's decisions, kept beside the run.
+  assert.deepEqual(await t.worker.request('tasks.triageReview', { run: followed.run, review: { open: true, rows: { [b.id]: 'skipped' }, edits: { [a.id]: { priority: 'urgent' } }, failed: {} } }), { saved: true })
+  assert.deepEqual(await t.worker.request('tasks.triageReview', { run: 'another-run', review: { open: false, rows: {}, edits: {}, failed: {} } }), { saved: false }, 'only for the run kept')
+  await t.worker.request('tasks.applyTriage', { run: followed.run, runDate: followed.run_date, items: [{ id: a.id, changes: { priority: 'urgent' }, based_on: followed.suggestions.find((s) => s.id === a.id)?.based_on }] })
+  let review = (await t.worker.request('tasks.triageState')).last?.review
+  assert.deepEqual([review?.rows[a.id], review?.rows[b.id], review?.edits[a.id]], ['accepted', 'skipped', { priority: 'urgent' }])
+  await t.worker.request('tasks.undoTriage')
+  review = (await t.worker.request('tasks.triageState')).last?.review
+  assert.deepEqual([review?.rows[a.id], review?.rows[b.id]], ['pending', 'skipped'], 'undo: the accepted row waits again; the skipped one stays skipped')
+  // Close: kept closed.
+  await t.worker.request('tasks.triageReview', { run: followed.run, review: { ...(review as NonNullable<typeof review>), open: false } })
+  assert.equal((await t.worker.request('tasks.triageState')).last?.review?.open, false)
+  await t.stop()
+  await rm(agentDir, { recursive: true, force: true })
+})

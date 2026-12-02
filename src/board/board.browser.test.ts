@@ -1562,6 +1562,95 @@ test('Triage with AI: the action on To Do, the review list, accept one without m
   }
 })
 
+test('Triage with AI comes back: a run going when the panel is left shows again then its review; decisions are kept; Close stays closed; the header offers the waiting rows; a task changed meanwhile', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
+  const { server, port } = await serve()
+  const browser = await Browser.open()
+  const base = `http://127.0.0.1:${port}`
+  const review = () => browser.eval<string>(`document.querySelector('.ai-triage')?.textContent ?? ''`)
+  const row = (id: string) => browser.eval<string>(`document.querySelector('.triage-row[data-id="${id}"]')?.textContent ?? ''`)
+  const inRow = (id: string, label: string) => browser.eval(`(() => { const b = [...document.querySelectorAll('.triage-row[data-id="${id}"] button')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error('no ${label} on ${id}'); b.click() })()`)
+  const press = (label: string) => browser.eval(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.getAttribute('aria-label') === ${JSON.stringify(label)} || x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error('no button ' + ${JSON.stringify(label)}); b.click() })()`)
+  const header = () => browser.eval<string[]>(`[...document.querySelectorAll('.triage-ai')].map((b) => b.getAttribute('aria-label'))`)
+  // Leaving the panel and coming back: the page is loaded again; the worker (and what it keeps) stays.
+  const comeBack = async (surface = 'sidebar') => {
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: surface === 'sidebar' ? 380 : 1400, height: 1000, deviceScaleFactor: 1, mobile: false })
+    await browser.send('Page.navigate', { url: `${base}/${surface}?keep` })
+    for (let i = 0; i < 100 && !(await browser.eval<boolean>(`!!document.querySelector('.row, .card, .ai-triage')`).catch(() => false)); i += 1) await sleep(50)
+    await sleep(300)
+  }
+  try {
+    await browser.load(`${base}/sidebar?keep`, 380, 1000)
+    // 1. A run going: leaving does not stop it; coming back shows its progress, then its review.
+    await browser.eval(`window.__triageDelay = 1500`)
+    await press('Triage with AI: To Do')
+    await sleep(200)
+    assert.match(await review(), /Asking Claude Code to triage 3 tasks in To Do…/)
+    await comeBack()
+    assert.match(await review(), /Asking Claude Code to triage 3 tasks in To Do…/, 'the run going shows again')
+    assert.deepEqual(await browser.eval(CALLS('tasks.cancelTriage')), [], 'leaving cancels nothing')
+    assert.deepEqual(await browser.eval(CALLS('tasks.suggestTriage')), [{ state: 'todo', join: true }], 'it follows the same run, it does not start another')
+    await sleep(1600)
+    assert.match(await review(), /3 suggestions for 3 tasks · 0 accepted/)
+
+    // 2. Decisions are kept: accepted, skipped, edited, waiting, as left; in the board too.
+    await inRow('t-memo', 'Accept')
+    await sleep(200)
+    await inRow('t-plan', 'Skip')
+    await inRow('t-alice', 'Edit')
+    await sleep(100)
+    await comeBack()
+    assert.match(await row('t-memo'), /✓ Accepted/)
+    assert.match(await row('t-plan'), /Skipped/)
+    assert.equal(await browser.eval(`!!document.querySelector('.triage-row[data-id="t-alice"] .triage-edit')`), true, 'the row being edited is open again')
+    assert.match(await review(), /1 accepted/)
+    await comeBack('board')
+    assert.match(await row('t-plan'), /Skipped/, 'the board shows the same review')
+    await inRow('t-alice', 'Cancel')
+    await sleep(100)
+
+    // 3. Close: it does not come back by itself, and the To Do header offers the waiting row.
+    await press('Close')
+    await sleep(100)
+    await comeBack()
+    assert.equal(await review(), '', 'a closed review stays closed')
+    assert.deepEqual(await header(), ['Review last triage (1 waiting): To Do'])
+    assert.equal(await browser.eval(`document.querySelector('.triage-ai .triage-count')?.textContent`), '1')
+    await press('Review last triage (1 waiting): To Do')
+    await sleep(200)
+    assert.match(await row('t-memo'), /✓ Accepted/)
+    assert.match(await row('t-plan'), /Skipped/)
+    await comeBack()
+    assert.match(await review(), /1 accepted/, 'shown again from the header, it comes back again')
+
+    // 4. A task changed meanwhile: its suggestion is stale, nothing waits, so the review does not
+    //    come back and the header offers a run instead.
+    await browser.eval(`window.orca.plugin.request('tasks.update', { id: 't-alice', patch: { title: 'Reply to Alice about the date' } })`)
+    await sleep(100)
+    assert.match(await row('t-alice'), /Changed since.*left as it is/s)
+    assert.equal(await browser.eval(`[...document.querySelectorAll('.triage-row[data-id="t-alice"] button')].length`), 0, 'nothing to accept on a stale row')
+    assert.match(await review(), /Accept all shown \(0\)/)
+    await comeBack()
+    assert.equal(await review(), '', 'nothing waits: it does not come back')
+    assert.deepEqual(await header(), ['Triage with AI: To Do'])
+
+    // 5. Once every row is decided, it does not come back either.
+    await browser.eval(`sessionStorage.clear()`)
+    await comeBack()
+    await browser.eval(`window.__triageDelay = 50`)
+    await press('Triage with AI: To Do')
+    await sleep(300)
+    await press('Accept all shown')
+    await sleep(200)
+    assert.match(await review(), /3 accepted/)
+    await comeBack()
+    assert.equal(await review(), '')
+    assert.deepEqual(await header(), ['Triage with AI: To Do'])
+  } finally {
+    await browser.close()
+    server.close()
+  }
+})
+
 // AGENT_TASKS_README_SHOTS=docs/screenshots npm run test:browser
 const README_SHOTS = process.env.AGENT_TASKS_README_SHOTS
 test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome found (set CHROME_BIN)' : !README_SHOTS ? 'set AGENT_TASKS_README_SHOTS=<folder> to take them' : false }, async () => {
