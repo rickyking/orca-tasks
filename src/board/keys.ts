@@ -118,16 +118,18 @@ export interface KeyResult {
 const NOTHING: KeyResult = { leave: false, action: 'none' }
 
 /** What Esc closes, from the top down: the status menu, the shortcuts, a form (asking once when an
- *  instruction was typed in it), the merge suggestions, the details, Statuses, the Triage with AI
- *  review, then the picked tasks. */
+ *  instruction was typed in it), the merge suggestions, a review row asking "Delete …?" (keeping
+ *  the task), the details, Statuses, the Triage with AI review, then the picked tasks. */
 export function escape(screen: KeyScreen): KeyAction {
   if (screen.menu) return 'close-menu'
   if (screen.help) return 'close-help'
   if (screen.form) return screen.draft && !screen.armed ? 'warn-draft' : 'close-form'
   if (screen.suggestions) return 'close-suggestions'
+  // A review row asking "Delete …?" is answered No before anything else closes.
+  if (screen.triage && screen.confirming) return 'keep-task'
   if (screen.details) return 'close-details'
   if (screen.settings) return 'close-settings'
-  if (screen.triage) return screen.confirming ? 'keep-task' : 'close-triage'
+  if (screen.triage) return 'close-triage'
   if (screen.picked) return 'clear-picked'
   return 'none'
 }
