@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { run } from './cli.ts'
 import type { OrcaRun } from './core/bots.ts'
+import { stubAgent } from './core/test/stub-agent.ts'
 
 interface Ran {
   code: number
@@ -46,13 +47,15 @@ async function setup(now = new Date(2026, 10, 23, 15)) {
   const home = await mkdtemp(join(tmpdir(), 'orca-tasks-cli-'))
   const orca = fakeOrca()
   let clock = now
+  /** More environment for the commands (the stand-in agent's settings). */
+  const env: Record<string, string> = {}
   async function cli(...args: string[]): Promise<Ran> {
     let stdout = ''
     let stderr = ''
     const code = await run(args, {
       stdout: (text) => (stdout += text),
       stderr: (text) => (stderr += text),
-      env: { ORCA_TASKS_HOME: home },
+      env: { ORCA_TASKS_HOME: home, ...env },
       now: () => clock,
       stdin: async () => '- [ ] From stdin !low\n',
       readFile: (path) => readFile(path, 'utf8'),
@@ -71,6 +74,7 @@ async function setup(now = new Date(2026, 10, 23, 15)) {
     home,
     cli,
     orcaCalls: orca.calls,
+    env,
     setNow: (date: Date) => (clock = date),
     done: () => rm(home, { recursive: true, force: true })
   }
@@ -633,4 +637,62 @@ test('start days: add and edit --start, --parse start:, list filters and --sort,
   assert.match(line.stdout, /- \[ \] Plan the offsite !urgent start:2026-12-09@09:30/)
   assert.ok(invoice.id && docs.id)
   await t.done()
+})
+
+test('suggest-triage prints checked suggestions and changes nothing; apply-triage applies one, then the rest, with a line in the notes; --undo puts them back', async () => {
+  const t = await setup(new Date(2026, 11, 1, 10))
+  try {
+    const report = (await t.cli('add', 'Write the quarterly report', '--notes', 'Due by Fri 2026-12-04.', '--json')).json.task
+    const invoice = (await t.cli('add', 'Pay the hosting invoice', '--json')).json.task
+    const old = (await t.cli('add', 'Old cleanup', '--json')).json.task
+    const answer = JSON.stringify({
+      suggestions: [
+        { id: report.id, priority: 'high', start: '2026-12-02', due: '2026-12-04', due_from: 'Due by Fri 2026-12-04', reason: 'Due Fri 2026-12-04 per the notes', confidence: 0.9 },
+        { id: invoice.id, priority: 'medium', start: '2026-12-03', project: 'online-store', reason: 'A bill for the store', confidence: 0.7 },
+        { id: old.id, status: 'Cancelled', start: '2026-11-20', reason: 'No longer needed', confidence: 0.6 },
+        { id: 't-madeup', priority: 'low' }
+      ]
+    })
+    Object.assign(t.env, { ORCA_TASKS_SUGGEST_AGENT: await stubAgent(t.home), STUB_MODE: 'echo', STUB_ANSWER: answer, PATH: process.env.PATH ?? '' })
+    const before = (await t.cli('list', '--json')).json
+    const text = await t.cli('suggest-triage')
+    assert.equal(text.code, 0, text.stderr)
+    assert.match(text.stdout, /3 suggestions for the 3 tasks in To Do \(Claude Code, run Tue 2026-12-01\)\. Nothing changes until you apply them:/)
+    assert.match(text.stdout, /priority none → high/)
+    assert.match(text.stdout, /start — → Wed 2026-12-02/)
+    assert.match(text.stdout, /due — → Fri 2026-12-04 \(from "Due by Fri 2026-12-04"\)/)
+    assert.match(text.stdout, /project — → online-store/)
+    assert.match(text.stdout, /flag: mark Cancelled\? \(only with apply-triage .* --confirm-close\)/)
+    assert.match(text.stderr, /warning: Unknown task id t-madeup: dropped/)
+    assert.match(text.stderr, /start Fri 2026-11-20 is before the run date/)
+    assert.deepEqual((await t.cli('list', '--json')).json, before, 'nothing changed')
+    const json = await t.cli('suggest-triage', '--json', '--limit', '2')
+    assert.deepEqual([json.json.considered, json.json.batches, json.json.suggestions.length, json.json.warnings.length > 0], [3, 2, 3, true])
+    const one = await t.cli('apply-triage', report.id.slice(0, 6), '--json')
+    assert.equal(one.code, 0, one.stdout)
+    assert.deepEqual([one.json.applied[0].priority, one.json.applied[0].start, one.json.applied[0].due], ['high', '2026-12-02', '2026-12-04'])
+    assert.match(one.json.applied[0].notes, /AI triage Tue 2026-12-01: priority high, start Wed 2026-12-02, due Fri 2026-12-04$/)
+    const rest = await t.cli('apply-triage', invoice.id, old.id)
+    assert.equal(rest.code, 0, rest.stderr)
+    assert.match(rest.stdout, /Applied AI triage to 1 task:/, 'the cancel flag alone changes nothing without --confirm-close')
+    const closing = await t.cli('apply-triage', old.id, '--confirm-close', '--json')
+    assert.equal(closing.json.applied[0].state, 'cancelled')
+    const undo = await t.cli('apply-triage', '--undo', '--json')
+    assert.deepEqual(undo.json.restored.map((x: any) => [x.id, x.state, x.priority]), [[report.id, 'todo', 'none'], [invoice.id, 'todo', 'none'], [old.id, 'todo', 'none']], 'one step undoes everything applied from the run')
+    assert.equal((await t.cli('get', report.id, '--json')).json.task.notes, 'Due by Fri 2026-12-04.')
+    const all = await t.cli('apply-triage', '--all', '--json')
+    assert.deepEqual(all.json.applied.map((x: any) => x.id).sort(), [report.id, invoice.id].sort(), 'the stored run, minus the close flag')
+    assert.equal((await t.cli('apply-triage', '--undo')).code, 0)
+    const usage = await t.cli('apply-triage')
+    assert.equal(usage.code, 2)
+    Object.assign(t.env, { STUB_MODE: 'bad' })
+    const bad = await t.cli('suggest-triage', '--json')
+    assert.deepEqual([bad.code, bad.json.error.code], [1, 'bad_json'])
+    Object.assign(t.env, { ORCA_TASKS_SUGGEST_AGENT: join(t.home, 'no-claude') })
+    const missing = await t.cli('suggest-triage')
+    assert.equal(missing.code, 1)
+    assert.match(missing.stderr, /was not found\. Install Claude Code/)
+  } finally {
+    await t.done()
+  }
 })

@@ -8,6 +8,7 @@ import type { NavLogInput } from './core/nav-log.ts'
 import type { BotSendInput, ProjectSendInput } from './core/send-input.ts'
 import type { FloatingBoards } from './core/board-place.ts'
 import type { SuggestResult } from './core/suggest.ts'
+import type { TriageChanges, TriageResult } from './core/ai-triage.ts'
 import type { StatusOp } from './core/statuses.ts'
 import type { Handoff, ProjectAgent, ProjectSend, SendType, StatusDef, Task, TaskPatch, View } from './core/types.ts'
 
@@ -85,7 +86,7 @@ declare module 'orca' {
   interface PluginRequests {
     /** Every task, with the revision of the file they were read from, and what the bots a task
      *  was sent to last said (by task id; only tasks with a bot and a known chat). */
-    'tasks.list': { output: { tasks: Task[]; revision: number; today: string; bots: Record<string, BotStatus>; workspaces?: Record<string, WorkspaceStatus>; statuses: StatusDef[]; canUndoMerge?: boolean } }
+    'tasks.list': { output: { tasks: Task[]; revision: number; today: string; bots: Record<string, BotStatus>; workspaces?: Record<string, WorkspaceStatus>; statuses: StatusDef[]; canUndoMerge?: boolean; canUndoTriage?: boolean } }
     /** Changes the statuses (add, rename, recolour, change kind, move, delete); tasks follow. */
     'tasks.statuses': { input: StatusOp; output: { statuses: StatusDef[] } }
     /** Adds a task from one line of text, markers and all (`!high @project #tag due:fri@15:30`,
@@ -144,6 +145,21 @@ declare module 'orca' {
     'tasks.dismissMerge': { input: { ids: string[] }; output: { dismissed: boolean } }
     /** Undoes the latest merge, when nothing it touched changed since. */
     'tasks.undoMerge': { output: { keeper: Task; restored: Task[] } }
+    /** Asks Claude Code to triage the tasks of status `state` (default the first open one, To Do;
+     *  core/ai-triage.ts): checked suggestions with a reason and a confidence. Changes nothing;
+     *  only ever called when the person presses Triage with AI. */
+    'tasks.suggestTriage': { input: { state?: string | null }; output: TriageResult }
+    /** Whether a triage run is going, and which batch. */
+    'tasks.triageStatus': { output: { running: boolean; batch: number; batches: number; started: string | null } }
+    /** Stops the triage run that is going. */
+    'tasks.cancelTriage': { output: { cancelled: boolean } }
+    /** Applies the suggestions the person accepted (as they edited them), in one write. */
+    'tasks.applyTriage': {
+      input: { run: string; runDate: string; items: { id: string; changes: TriageChanges; based_on?: string | null }[] }
+      output: { applied: Task[]; skipped: { id: string; reason: string }[] }
+    }
+    /** Undoes the latest accepted triage, except tasks changed since. */
+    'tasks.undoTriage': { output: { restored: Task[]; kept: { id: string; reason: string }[] } }
     /** Reads the chat the task was sent to, now. */
     'tasks.botStatus': { input: { id: string }; output: { status: BotStatus | null } }
     /** Takes the task back from its bot. */

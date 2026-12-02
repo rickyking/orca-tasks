@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.9.0
+
+**Triage with AI: Claude Code suggests priority, start and due for the To Do tasks; you review**
+
+Updating does not ask you to approve the plugin again: no command, capability, setting or
+keybinding is added to the manifest (the action is a button in the panel, and Claude Code runs as
+**Suggest merges** runs it). No change to the data format: the file gets an optional
+`last_triage` (what undoing the latest accepted triage puts back), which 0.8.0 reads and keeps as
+an unknown field, as it does `last_merge`; `version` and `schema` stay as they were.
+
+- **Triage with AI.** A button on the To Do status (the sidebar's To Do header, the board's To Do
+  column) asks Claude Code to triage every task there. While it runs, the panel shows how long it
+  has taken (and the batch, for more than 40 tasks) and **Cancel** stops Claude Code.
+- **What a suggestion can change**: the priority; a planned start day, spread over the days by
+  priority and by the work already planned; a due day, only when the task's own title, notes or
+  source state or imply one (the review shows the words it comes from); a move to Pending with
+  what it waits on. A project, only one of yours. **Done** or **Cancelled** only as a flag you
+  confirm on its own (**Mark Done**), never with the rest. Duplicates are pointed out with
+  **Review merge…**, the merge step Suggest merges uses. Every day is written with its weekday
+  (`Wed 2026-12-02`).
+- **The review list** replaces the list or the board while it is open: per task its changes as
+  before → after, the reason and a confidence, with **Accept**, **Edit** (priority, start, due;
+  keep or drop the status or project) and **Skip**. **Accept all shown** takes every row still
+  waiting, in one write. Rows keep their place when accepted. **Undo last triage** puts back what
+  the accepted suggestions of the run changed, in one step (a task changed since stays as it is).
+  Nothing changes until you accept. Claude Code missing or too slow says so, with **Try again**.
+- **Checked answers.** Unknown task ids, statuses or projects, a day before the run date or not
+  an exact date (`tomorrow`, a wrong weekday), a start after the due, and a due day that does not
+  quote the task's own words are dropped with a warning; the review lists what was dropped. A
+  reply that is not the JSON asked for is an error.
+- **Same path as an edit.** Accepting applies the changes as `orca-tasks edit` does, so the orders,
+  the status bar and the reminders see them at once, and adds one line to the task's notes:
+  `AI triage Tue 2026-12-01: priority high, start Wed 2026-12-02` (in place of an earlier such
+  line at the end).
+- **CLI.** `orca-tasks suggest-triage [--state <status>] [--limit <n>] [--timeout <seconds>]
+  [--json]` prints the suggestions and changes nothing; it keeps the run in
+  `~/.orca-tasks/triage-suggestions.json`. `orca-tasks apply-triage <id...>` or `--all` applies
+  them (`--confirm-close` also moves the tasks flagged Done or Cancelled), and `apply-triage
+  --undo` undoes the last.
+- **What Claude Code gets**, and nothing else: the run date with its weekday and a calendar of the
+  42 days from it; for each task in the status, its id, title, notes (first 1000 characters),
+  sources, tags, project, priority, start, due and created time; for the other open tasks, their
+  title, priority, start and due; how many open tasks start or are due on each day; your project
+  names; the names of your hold, done and cancelled statuses. It runs as `claude --print` with no
+  tools, no MCP servers and no saved session, from the temp folder, as Suggest merges does.
+- Tests: what the prompt holds (and does not); good and bad answers; dates across a month end and
+  a year end; batches told the days the earlier ones planned; Claude Code missing, too slow,
+  failing or stopped; apply, skip and undo in the store, the CLI and the worker; in Chrome, the
+  action, the review list (accept one without moving the rows, edit, skip, accept all shown, undo,
+  confirm a close), cancel, a timeout and Claude Code missing.
+
 ## 0.8.0
 
 **Quick triage: status, priority, start and due from one menu**

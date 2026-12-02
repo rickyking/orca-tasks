@@ -1436,6 +1436,116 @@ test('quick triage: the status menu sets priority, start and due and stays open;
   }
 })
 
+test('Triage with AI: the action on To Do, the review list, accept one without moving the rows, edit, skip, accept all shown, undo; cancel, timeout and Claude Code missing', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
+  const { server, port } = await serve()
+  const browser = await Browser.open()
+  const base = `http://127.0.0.1:${port}`
+  const review = () => browser.eval<string>(`document.querySelector('.ai-triage')?.textContent ?? ''`)
+  const rows = () => browser.eval<string[]>(`[...document.querySelectorAll('.triage-row')].map((r) => r.dataset.id)`)
+  const inRow = (id: string, label: string) => browser.eval(`(() => { const b = [...document.querySelectorAll('.triage-row[data-id="${id}"] button')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error('no ${label} on ${id}'); b.click() })()`)
+  const press = (label: string) => browser.eval(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.getAttribute('aria-label') === ${JSON.stringify(label)} || x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error('no button ' + ${JSON.stringify(label)}); b.click() })()`)
+  const escape = async () => {
+    await browser.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    await sleep(100)
+  }
+  try {
+    await browser.load(`${base}/sidebar`, 380, 1000)
+    // The action is on the To Do section only.
+    assert.deepEqual(await browser.eval(`[...document.querySelectorAll('.triage-ai')].map((b) => b.getAttribute('aria-label'))`), ['Triage with AI: To Do'])
+    await press('Triage with AI: To Do')
+    assert.match(await review(), /Asking Claude Code to triage 3 tasks in To Do…/)
+    assert.match(await review(), /0:0\d/, 'the time taken shows while it runs')
+    await sleep(500)
+    assert.match(await review(), /3 suggestions for 3 tasks · 0 accepted\. Nothing changes until you accept\./)
+    assert.match(await browser.eval<string>(`document.querySelector('.triage-row[data-id="t-alice"]').textContent`), /PriorityNone→HighStart—→Tue 2026-11-24/)
+    assert.match(await review(), /Suggests Cancelled: only if you confirm\./)
+    assert.match(await review(), /1 part of the answer dropped by the checks/)
+    assert.deepEqual(await browser.eval(CALLS('tasks.applyTriage')), [], 'nothing changed before accepting')
+    const order = await rows()
+
+    // Accept one: only that task, and the rows stay where they are.
+    const applied = async () => (await browser.eval<{ items: { id: string; changes: unknown }[] }[]>(CALLS('tasks.applyTriage'))).map((c) => c.items.map((i) => [i.id, i.changes]))
+    await inRow('t-memo', 'Accept')
+    await sleep(200)
+    assert.deepEqual(await applied(), [[['t-memo', { start: '2026-11-25' }]]])
+    assert.deepEqual(await rows(), order, 'accepting does not reorder the list')
+    assert.match(await browser.eval<string>(`document.querySelector('.triage-row[data-id="t-memo"]').textContent`), /✓ Accepted/)
+    assert.match(await browser.eval<string>(`window.__tasks.find((t) => t.id === 't-memo').notes`), /AI triage Tue 2026-11-24: start Wed 2026-11-25/)
+    assert.match(await review(), /1 accepted/)
+
+    // Skip one; the close flag is never part of Accept all.
+    await inRow('t-plan', 'Skip')
+    await sleep(50)
+    assert.match(await browser.eval<string>(`document.querySelector('.triage-row[data-id="t-plan"]').textContent`), /Skipped/)
+    // Edit one: the priority as the person chose.
+    await inRow('t-alice', 'Edit')
+    await sleep(50)
+    await browser.eval(`(() => { const s = document.querySelector('.triage-row[data-id="t-alice"] select'); s.value = 'urgent'; s.dispatchEvent(new Event('change')) })()`)
+    assert.match(await review(), /Accept all shown \(0\)/, 'a row being edited is not taken by Accept all')
+    await inRow('t-alice', 'Accept as edited')
+    await sleep(200)
+    assert.deepEqual((await applied()).at(-1), [['t-alice', { priority: 'urgent', start: '2026-11-24' }]])
+    assert.deepEqual(await rows(), order)
+    await browser.shot('sidebar-ai-triage')
+
+    // Undo last triage: both accepted rows wait again; then Accept all shown takes them, not the skipped one.
+    await press('Undo last triage')
+    await sleep(200)
+    assert.equal((await browser.eval<unknown[]>(CALLS('tasks.undoTriage'))).length, 1)
+    assert.match(await browser.eval<string>(`document.querySelector('.notice')?.textContent ?? ''`), /Put back 2 tasks as they were before AI triage/)
+    assert.equal(await browser.eval(`window.__tasks.find((t) => t.id === 't-memo').start ?? null`), null)
+    await press('Accept all shown (2)')
+    await sleep(200)
+    const all = (await applied()).at(-1) ?? []
+    assert.deepEqual(all.map(([id]) => id).sort(), ['t-alice', 't-memo'], 'the waiting rows, as edited, not the skipped one')
+    assert.deepEqual(all.find(([id]) => id === 't-alice')?.[1], { priority: 'urgent', start: '2026-11-24' })
+    assert.deepEqual(await rows(), order)
+    await inRow('t-plan', 'Restore')
+    await inRow('t-plan', 'Mark Cancelled')
+    await sleep(200)
+    assert.deepEqual((await applied()).at(-1), [['t-plan', { priority: 'low', state: 'cancelled' }]], 'closing only when the person confirms')
+    // Esc closes the review.
+    await escape()
+    assert.equal(await review(), '')
+
+    // Cancel while it runs: the worker is told, nothing changes.
+    await browser.eval(`window.__triageMode = 'slow'`)
+    await press('Triage with AI: To Do')
+    await sleep(100)
+    await press('Cancel')
+    await sleep(150)
+    assert.equal((await browser.eval<unknown[]>(CALLS('tasks.cancelTriage'))).length, 1)
+    assert.match(await browser.eval<string>(`document.querySelector('.notice')?.textContent ?? ''`), /Triage with AI was cancelled\. Nothing changed\./)
+    assert.equal(await review(), '')
+
+    // Claude Code missing, and too slow: what happened and what to do, with Try again.
+    await browser.eval(`window.__triageMode = 'missing'`)
+    await press('Triage with AI: To Do')
+    await sleep(400)
+    assert.match(await review(), /Claude Code is not available.*was not found.*Install it/s)
+    await browser.eval(`window.__triageMode = 'timeout'`)
+    await press('Try again')
+    await sleep(400)
+    assert.match(await review(), /Claude Code took too long.*did not answer within 180 s.*--limit 20/s)
+    await browser.shot('sidebar-ai-triage-timeout')
+    await browser.eval(`window.__triageMode = null`)
+    await escape()
+
+    // The board: the action in the To Do column's header, the review in place of the columns.
+    await browser.load(`${base}/board`, 1400, 900)
+    await press('Board')
+    await sleep(100)
+    assert.deepEqual(await browser.eval(`[...document.querySelectorAll('.column-head .triage-ai')].map((b) => b.closest('.column').dataset.section + ':' + b.textContent.trim())`), ['todo:Triage with AI'])
+    await press('Triage with AI: To Do')
+    await sleep(400)
+    assert.equal((await rows()).length, 3)
+  } finally {
+    await browser.close()
+    server.close()
+  }
+})
+
 // AGENT_TASKS_README_SHOTS=docs/screenshots npm run test:browser
 const README_SHOTS = process.env.AGENT_TASKS_README_SHOTS
 test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome found (set CHROME_BIN)' : !README_SHOTS ? 'set AGENT_TASKS_README_SHOTS=<folder> to take them' : false }, async () => {
@@ -1509,6 +1619,19 @@ test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome foun
       await browser.eval(`document.querySelector('.card[data-id="t-notes001"] .status-button').click()`)
       await sleep(300)
       await save(`triage-board-${theme}`)
+      // Triage with AI: the action on the To Do column, then the review list with one accepted.
+      await browser.load(`${base}/board?demo&theme=${theme}`, 1400, 860)
+      await clickButton('', 'Board')
+      await sleep(200)
+      await browser.eval(`document.querySelector('.column-head .triage-ai').focus()`)
+      await sleep(100)
+      await save(`ai-triage-action-${theme}`)
+      await browser.eval(`document.querySelector('.column-head .triage-ai').click()`)
+      await sleep(600)
+      await browser.eval(`[...document.querySelectorAll('.triage-row[data-id="t-tls00001"] button')].find((b) => b.textContent.trim() === 'Accept').click()`)
+      await sleep(300)
+      await browser.eval(`document.activeElement?.blur()`)
+      await save(`ai-triage-review-${theme}`)
       // Where to open the board: ▾ beside the sidebar's Board button.
       await browser.load(`${base}/sidebar?demo&theme=${theme}`, 380, 800)
       await browser.eval(`document.querySelector('[aria-label="Where to open the board"]').click()`)

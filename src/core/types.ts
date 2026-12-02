@@ -177,7 +177,20 @@ export interface TaskFile {
   tasks: Task[]
   /** The latest merge, so it can be undone: every task it changed, as it was before. Since 0.5.0. */
   last_merge?: LastMerge | null
+  /** The latest AI triage accepted, so it can be undone: each task it changed, as it was before.
+   *  Since 0.9.0; optional, so older versions read and keep it. */
+  last_triage?: LastTriage | null
   [extra: string]: unknown
+}
+
+/** What undoing the latest accepted AI triage puts back. Accepting more suggestions of the same
+ *  run adds to it; another run starts it again. */
+export interface LastTriage {
+  /** The triage run the suggestions came from. */
+  run: string
+  /** Each task changed: when (its updated_at after the change; a task changed after it is not put
+   *  back) and as it was before. */
+  entries: { id: string; at: string; before: Task }[]
 }
 
 /** What undoing the latest merge puts back. */

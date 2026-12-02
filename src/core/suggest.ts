@@ -59,7 +59,7 @@ export interface SuggestResult {
 
 /** Why there are no suggestions: the code says what to do about it. */
 export class SuggestError extends Error {
-  readonly code: 'agent_missing' | 'timeout' | 'agent_failed' | 'bad_json'
+  readonly code: 'agent_missing' | 'timeout' | 'agent_failed' | 'bad_json' | 'cancelled'
   constructor(code: SuggestError['code'], message: string) {
     super(message)
     this.code = code
@@ -73,7 +73,7 @@ export const NOTES_CHARS = 1000
 /** How long the agent may take. */
 export const SUGGEST_TIMEOUT_MS = 180_000
 export const DISMISSED_FILE = 'merge-dismissed.json'
-const AGENT_NAME = 'Claude Code'
+export const AGENT_NAME = 'Claude Code'
 const INSTALL = 'Install Claude Code (npm install -g @anthropic-ai/claude-code, or see https://claude.com/claude-code), sign in once with `claude`, and try again.'
 
 /** The open tasks as the agent gets them, and how many were left out. */
@@ -115,7 +115,7 @@ export function suggestPrompt(tasks: readonly AgentTask[]): string {
 
 /** The JSON in what the agent printed: the whole of it, else inside a ``` fence, else from the
  *  first `{` to the last `}`. */
-function jsonIn(output: string): unknown {
+export function jsonIn(output: string): unknown {
   const text = output.trim()
   const tries = [text, /```(?:json)?\s*([\s\S]*?)```/i.exec(text)?.[1], text.includes('{') ? text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1) : undefined]
   for (const t of tries) {
@@ -129,7 +129,8 @@ function jsonIn(output: string): unknown {
   throw new SuggestError('bad_json', `${AGENT_NAME} did not answer with the JSON it was asked for${text ? `; it said: ${text.length > 200 ? `${text.slice(0, 200)}…` : text}` : ' (it printed nothing)'}. Try again.`)
 }
 
-function confidenceOf(value: unknown): number {
+/** A confidence from 0 to 1, from a number (0.8 or 80), a percentage or high / medium / low. */
+export function confidenceOf(value: unknown): number {
   if (typeof value === 'number' && Number.isFinite(value)) return Math.max(0, Math.min(1, value > 1 ? value / 100 : value))
   if (typeof value === 'string') {
     const word = value.trim().toLowerCase()
@@ -206,6 +207,8 @@ export interface AgentOptions {
   command?: string
   timeoutMs?: number
   env?: Record<string, string | undefined>
+  /** Stops the agent when aborted (the panel's Cancel). */
+  signal?: AbortSignal
 }
 
 /** Where Claude Code may be when Orca (started from the Dock) has a short PATH. */
@@ -225,7 +228,7 @@ export async function runAgent(prompt: string, options: AgentOptions = {}): Prom
   const path = [env.PATH, '/opt/homebrew/bin', '/usr/local/bin', join(env.HOME ?? homedir(), '.local', 'bin')].filter(Boolean).join(':')
   for (const file of candidates) {
     const result = await new Promise<{ missing: true } | { missing: false; error: (Error & { code?: unknown; killed?: boolean; signal?: unknown }) | null; stdout: string; stderr: string }>((resolve) => {
-      const child = execFile(file, AGENT_ARGS, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, cwd: tmpdir(), env: { ...env, PATH: path } }, (error, stdout, stderr) => {
+      const child = execFile(file, AGENT_ARGS, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, cwd: tmpdir(), env: { ...env, PATH: path }, ...(options.signal ? { signal: options.signal } : {}) }, (error, stdout, stderr) => {
         if (error && (error as { code?: unknown }).code === 'ENOENT') return resolve({ missing: true })
         resolve({ missing: false, error: error as never, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') })
       })
@@ -234,6 +237,7 @@ export async function runAgent(prompt: string, options: AgentOptions = {}): Prom
     })
     if (result.missing) continue
     const { error, stdout, stderr } = result
+    if (options.signal?.aborted) throw new SuggestError('cancelled', `${AGENT_NAME} was stopped before it answered.`)
     if (error?.killed || (error && error.signal === 'SIGTERM')) throw new SuggestError('timeout', `${AGENT_NAME} did not answer within ${Math.round(timeoutMs / 1000)} s. Try again (with fewer open tasks it is quicker).`)
     if (error) {
       const said = (stderr.trim() || stdout.trim()).split('\n').slice(-3).join(' ')

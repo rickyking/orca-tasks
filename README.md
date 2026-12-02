@@ -45,6 +45,11 @@ within a couple of seconds, and when you tick one off the bot sees that too.
   the task under the cursor). It stays open, so priority, then start, then due is one click each.
   Every one-click day shows its date and weekday (`Tue 2026-12-01`); a date picker and Clear are
   beside them. See [Quick triage](docs/reference.md#quick-triage).
+- **Triage with AI.** A button on the To Do status asks Claude Code to suggest, per task, a
+  priority, a start day (spread over the days), a due day only where the task's own text gives
+  one, a move to Pending, a project, or a flag to close or merge it, each with a reason. You
+  review the list (before → after), accept, edit or skip each, or accept all shown, and undo the
+  last triage in one step. Nothing changes until you accept. See [Triage with AI](#triage-with-ai).
 - **Manual or smart order.** Within each status you drag tasks into your own order, or switch the
   view to the smart order (see [Smart order](#smart-order)). The sidebar's list, the board's list
   and the board's columns each keep their own choice, and your manual order stays as you left it.
@@ -74,6 +79,39 @@ within a couple of seconds, and when you tick one off the bot sees that too.
 ![The triage menu of a card on the board: its status, priority, start and due, each one-click day written with its weekday and its key beside it](docs/screenshots/triage-board-light.png)
 
 Everything is described in detail in the [reference](docs/reference.md).
+
+## Triage with AI
+
+![The board's To Do column with its Triage with AI button](docs/screenshots/ai-triage-action-light.png)
+
+**Triage with AI** (✦ on the sidebar's To Do header, **Triage with AI** on the board's To Do
+column) asks Claude Code about every task in To Do, then shows a review list in place of the list
+or the board. While Claude Code works, the panel shows how long it has taken; **Cancel** stops it.
+
+- **Per task**, its suggested changes as before → after (`Start — → Wed 2026-12-02`), a one-line
+  reason and a confidence, with **Accept**, **Edit** and **Skip**. **Accept all shown** takes
+  every row still waiting, in one write; rows stay where they are when accepted. **Undo last
+  triage** puts back what you accepted from the run, in one step.
+- **What it can change**: the priority; the planned start day, spread by priority and by the work
+  already planned; the due day, only when the task's own text gives one (the row says which
+  words); a move to Pending, with what it waits on; the project, only one of yours. **Done** or
+  **Cancelled** is a flag you confirm on its own; a likely duplicate offers **Review merge…**.
+- **Checked**: unknown tasks, statuses or projects, days in the past, a start after the due, and a
+  due day the task's text does not give are dropped, and the list says what was dropped.
+- Each accepted task gets a line in its notes: `AI triage Tue 2026-12-01: priority high, start
+  Wed 2026-12-02`.
+
+![The review list: each task's changes as before → after, the reason, Accept, Edit and Skip; one accepted](docs/screenshots/ai-triage-review-light.png)
+
+From a terminal or an agent:
+
+```sh
+orca-tasks suggest-triage                   # print the suggestions; changes nothing
+orca-tasks apply-triage t-k3m9x2pa t-8fh2   # apply these (--all: every one)
+orca-tasks apply-triage --undo              # put back what the last apply changed
+```
+
+What Claude Code gets is listed under [Privacy](#privacy).
 
 ## Smart order
 
@@ -169,7 +207,7 @@ as a hint until you rename the tab or dismiss the hint.
 - **macOS or Linux.** The CLI is a POSIX shell script; Windows is not supported.
 - Optional: Orca bots, for **Send to a bot**. A Git project in Orca, for **Send to the project**.
   Claude Code (`npm install -g @anthropic-ai/claude-code`, then sign in once with `claude`), for
-  **Suggest merges**.
+  **Suggest merges** and **Triage with AI**.
 
 ## Install
 
@@ -211,15 +249,16 @@ plugin has a status bar item. The capabilities it asks for:
 | `workspace:create`, `agent:launch` | **Send to the project.** It creates a workspace in the task's project with Claude Code or Codex, and the task as the agent's first prompt (`workspace.create`). This happens only when you press Send. |
 
 **Updating to 0.7.1 asked you to approve the plugin again**, once: it added the command **Agent
-Tasks: Open Board in the Floating Workspace** (0.7.0's **Open Full Screen** is gone). 0.8.0 adds
-no command, capability or setting, so it updates without asking. The capabilities above are the
+Tasks: Open Board in the Floating Workspace** (0.7.0's **Open Full Screen** is gone). 0.8.0 and
+0.9.0 add no command, capability or setting, so they update without asking. The capabilities above are the
 same as in 0.6.6.
 
 Besides the capabilities, the worker runs two programs on your machine:
 
 - **Orca's CLI (`orca`)**, for bots: `orca bot list`, `orca bot chats`, `orca agent read`, and
   `orca orchestration send --to bot:<name>` (only when you send).
-- **Claude Code (`claude`)**, for **Suggest merges**, only when you press it (see Privacy).
+- **Claude Code (`claude`)**, for **Suggest merges** and **Triage with AI**, only when you press
+  one of them (see Privacy).
 
 ## Privacy
 
@@ -232,6 +271,14 @@ Besides the capabilities, the worker runs two programs on your machine:
   sign-in and settings, as it does any prompt you give it. Nothing is sent until you press
   **Suggest merges** or run `orca-tasks suggest-merges`. Without Claude Code it says so and does
   nothing.
+- **Triage with AI** runs `claude --print` the same way (once per 40 tasks), with no tools, no MCP
+  servers and no saved session. It gives Claude Code only: the run date with its weekday and a
+  calendar of the 42 days from it; for each task in To Do (or the status you name), its id, title,
+  notes (the first 1,000 characters), sources, tags, project, priority, start day, due day and
+  created time; for the other open tasks, their title, priority, start and due day (as workload);
+  how many open tasks start or are due on each day; your project names; and the names of your
+  hold, done and cancelled statuses. Nothing is sent until you press **Triage with AI** or run
+  `orca-tasks suggest-triage`.
 - **Send to a bot** gives the task (title, due, priority, project, tags, status, source, id, and
   the notes unless you leave them out) to that Orca bot, as any `orca orchestration send` does.
   The bot's agent then works with it as it works with any message.
@@ -304,6 +351,8 @@ orca-tasks list --not-started --json        # planned to start after the run dat
 orca-tasks done t-k3m9x2pa --json
 orca-tasks hold t-k3m9x2pa --on "Bob's review" --json
 orca-tasks send t-k3m9x2pa --to Orca --dry-run           # what a bot would get
+orca-tasks suggest-triage --json            # Claude Code's triage of To Do; changes nothing
+orca-tasks apply-triage --all --json        # apply that run (apply-triage --undo to put back)
 orca-tasks help                             # every command and option
 ```
 
@@ -338,13 +387,14 @@ Everything is in `~/.orca-tasks/`:
 
 | File | What it is |
 | --- | --- |
-| `tasks.json` | The tasks and your statuses (and the latest merge, for undo). See [Data format](docs/reference.md#data-format). |
+| `tasks.json` | The tasks and your statuses (and the latest merge and accepted triage, for undo). See [Data format](docs/reference.md#data-format). |
 | `tasks.json.lock` | Held for a moment while something writes. |
 | `inbox.md` | Lines agents append; the plugin takes them in and empties it. |
 | `orca-projects.json` | Your Orca project names, for the CLI. |
 | `reminders.json` | Due and start reminders already shown, so a restart does not repeat them. |
 | `send-prefs.json` | The send forms' last choices per project (never the instruction). |
 | `merge-dismissed.json` | Merge suggestions you dismissed. |
+| `triage-suggestions.json` | The last Triage with AI run, for `orca-tasks apply-triage`. |
 | `ui-state.json` | What the panel and the board were showing. |
 | `bin/`, `cli/` | The installed CLI. |
 
