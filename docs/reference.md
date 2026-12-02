@@ -382,12 +382,13 @@ shows what it suggests for you to review. Nothing changes until you accept.
 - **What a suggestion can change**: `priority`; `start` (on or after the run date, spread over the
   days by priority and the work already planned, Monday to Friday unless the task says otherwise);
   `due`, only when the task's own title, notes or source state or imply a deadline, with the words
-  it comes from (`due_from`), which must be found in the task; a move to a hold status (Pending)
+  it comes from (`due_from`): words found in the task, at least 6 characters, that say when (a
+  number, a weekday, a month, or a word such as by, before, due, until); a move to a hold status (Pending)
   with `waiting_on`; `project`, only one of your projects (`orca-tasks projects`, hidden ones left
   out).
 - **The checks**: an unknown task id, status or project; a day that is not an exact date
   (`YYYY-MM-DD`, or with its weekday as `Wed 2026-12-02`, which must be right) or is before the run
-  date; a start after the due day; a due day whose `due_from` is not the task's own words; a move to
+  date; a start after the due day; a due day whose `due_from` is not the task's own words that say when; a move to
   Pending without what it waits on; a move to another open status. Each is dropped with a warning,
   the rest of that task's suggestion stays. An answer that is not the JSON asked for is an error,
   as for Suggest merges.
@@ -406,8 +407,8 @@ shows what it suggests for you to review. Nothing changes until you accept.
   date with its weekday; a calendar of the 42 days from it, each with its weekday; for each task
   in the status, its `id`, `title`, `notes` (the first 1000 characters), `sources`, `tags`,
   `project`, `priority`, `start`, `due` (with its time) and `created`; for the other open tasks (at
-  most 150), their `title`, `priority`, `start` and `due`; how many open tasks start and are due on
-  each of those days; your project names; the names of your hold, done and cancelled statuses.
+  most 150), their `title`, `priority`, `start` and `due`; how many open tasks (the status's other tasks included)
+  start and are due on each of those days; your project names; the names of your hold, done and cancelled statuses.
   Claude Code sends the prompt to Anthropic's API under your own sign-in, as any prompt you give
   it. Without Claude Code the review says to install it; no answer in time (3 minutes a batch) says
   so, with **Try again**.

@@ -10,7 +10,7 @@ import { TaskStore } from './store.ts'
 import { DEFAULT_STATUSES } from './statuses.ts'
 import { stubAgent } from './test/stub-agent.ts'
 import { AGENT_ARGS, runAgent, SuggestError } from './suggest.ts'
-import { dayLoad, NOTE_PREFIX, parseTriage, readDay, readTriage, reviewOrder, saveTriage, suggestTriage, triageInputs, triageNote, triagePrompt, withTriageNote, workloadTasks, type TriageSuggestion } from './ai-triage.ts'
+import { dayLoad, quotedFrom, NOTE_PREFIX, parseTriage, readDay, readTriage, reviewOrder, saveTriage, suggestTriage, triageInputs, triageNote, triagePrompt, withTriageNote, workloadTasks, type TriageSuggestion } from './ai-triage.ts'
 import type { Task } from './types.ts'
 
 const statuses = DEFAULT_STATUSES.map((s) => ({ ...s }))
@@ -198,6 +198,7 @@ test('suggestTriage: batches of --limit, each told the days the earlier ones pla
   const t = await setup()
   try {
     await t.store.update(t.invoice.id, { start: '2026-12-04' })
+    await t.store.update(t.review.id, { start: '2026-12-08' })
     const tasks = (await t.store.read()).tasks
     const count = join(t.home, 'count')
     const first = JSON.stringify({ suggestions: [{ id: t.report.id, start: '2026-12-03', priority: 'high', reason: 'Big', confidence: 0.9 }] })
@@ -207,6 +208,7 @@ test('suggestTriage: batches of --limit, each told the days the earlier ones pla
     assert.deepEqual(batches, ['1/2', '2/2'])
     assert.deepEqual([result.considered, result.batches, result.run, result.status.name], [4, 2, 'run-1', 'To Do'])
     assert.deepEqual(result.suggestions.map((s) => s.id), [t.review.id, t.report.id], 'review order: by start day')
+    assert.match(await readFile(`${t.seen}.0`, 'utf8'), /\{"day":"Tue 2026-12-08","starts":1,"due":0\}/, 'the first batch counts a later batch\'s own start')
     const secondPrompt = await readFile(`${t.seen}.1`, 'utf8')
     assert.match(secondPrompt, /\{"day":"Thu 2026-12-03","starts":1,"due":0\}/, 'the first batch planned a start on Thu 2026-12-03')
     assert.match(secondPrompt, /\{"day":"Fri 2026-12-04","starts":1,"due":0\}/, 'a first-batch task keeps its own start in the load')
@@ -220,11 +222,13 @@ test('suggestTriage: batches of --limit, each told the days the earlier ones pla
   }
 })
 
-test('no tasks in the status: the agent is not run', async () => {
+test('no tasks in the status: the agent is not run, and the run is kept even in a folder not made yet', async () => {
   const t = await setup()
   try {
     const result = await suggestTriage((await t.store.read()).tasks, statuses, { command: '/nonexistent/claude', runDate: '2026-12-01', projects: [], state: 'Pending' })
     assert.deepEqual([result.considered, result.batches, result.suggestions.length], [0, 0, 0])
+    await saveTriage(join(t.home, 'not-made-yet'), result)
+    assert.equal((await readTriage(join(t.home, 'not-made-yet')))?.considered, 0)
   } finally {
     await t.stop()
   }
@@ -244,6 +248,15 @@ test('Claude Code missing, too slow, failing or stopped: an error with a code, n
   } finally {
     await t.stop()
   }
+})
+
+test('a due day needs the task\'s own words that say when, not any fragment', () => {
+  const task = { title: 'Pay the invoice', notes: 'Send it before the Thursday call. The board wants it by Friday 2026-12-04.', sources: ['chat:42'] }
+  assert.equal(quotedFrom('the', task), false, 'too short')
+  assert.equal(quotedFrom('Pay the invoice', task), false, 'says nothing about when')
+  assert.equal(quotedFrom('before the Thursday call', task), true)
+  assert.equal(quotedFrom('by Friday 2026-12-04', task), true)
+  assert.equal(quotedFrom('by Monday 2026-12-07', task), false, 'not in the task')
 })
 
 test('the triage line in the notes: one line, replacing an earlier triage line at the end', () => {

@@ -19,7 +19,7 @@
 // the task's own text are dropped with a warning; a reply that is not the JSON asked for is an
 // error. The last run is kept in `<home>/triage-suggestions.json` for `apply-triage`.
 
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { addDays, dayTime, dayWithWeekday, isDay } from './dates.ts'
 import { findStatus, firstOfKind, resolveStatus } from './statuses.ts'
@@ -115,7 +115,7 @@ export interface PromptContext {
   statuses: readonly StatusDef[]
   projects: readonly string[]
   workload: readonly WorkloadTask[]
-  /** Starts already suggested in earlier batches of this run. */
+  /** The days of the status's tasks in other batches (as suggested by an earlier batch). */
   planned?: readonly { start: string | null; due: string | null }[]
 }
 
@@ -170,10 +170,14 @@ function squashText(text: string): string {
   return text.toLowerCase().replace(/[\s"'“”‘’`]+/g, ' ').trim()
 }
 
-/** Whether `quote` is words of the task's own title, notes or sources. */
-function quotedFrom(quote: string, task: TriageInput): boolean {
+/** Words that say when: a number, a weekday or month, or a deadline word. */
+const WHEN = /\d|\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\b(by|before|due|deadline|until|till|end of|eod|eow|eom|expires?|week|month|quarter)\b/i
+
+/** Whether `quote` is words of the task's own title, notes or sources that say when: at least 6
+ *  characters, with a date, a weekday, a month or a deadline word in them. */
+export function quotedFrom(quote: string, task: Pick<TriageInput, 'title' | 'notes' | 'sources'>): boolean {
   const q = squashText(quote)
-  return q.length >= 3 && squashText([task.title, task.notes, ...task.sources].join('\n')).includes(q)
+  return q.length >= 6 && WHEN.test(q) && squashText([task.title, task.notes, ...task.sources].join('\n')).includes(q)
 }
 
 function line(value: unknown, max: number): string {
@@ -312,7 +316,8 @@ export interface TriageOptions extends AgentOptions {
 }
 
 /** Asks the agent about the tasks of a status, in batches, and answers the checked suggestions.
- *  Each batch is told the starts the earlier ones suggested, so the days stay spread. Throws
+ *  Each batch's load counts the status's other tasks too (with the days earlier batches
+ *  suggested), so the days stay spread. Throws
  *  SuggestError when the agent cannot answer. */
 export async function suggestTriage(tasks: readonly Task[], statuses: readonly StatusDef[], options: TriageOptions): Promise<TriageResult> {
   const status = triageStatus(statuses, options.state)
@@ -325,9 +330,9 @@ export async function suggestTriage(tasks: readonly Task[], statuses: readonly S
   const warnings: string[] = []
   for (const [i, batch] of batches.entries()) {
     options.onBatch?.(i + 1, batches.length)
-    // The days the earlier batches' tasks end up with: as suggested, else their own.
+    // The days the status's other tasks have: as an earlier batch suggested, else their own.
     const suggested = new Map(suggestions.map((s) => [s.id, s.changes]))
-    const planned = batches.slice(0, i).flat().map((t) => ({ start: suggested.get(t.id)?.start ?? t.start, due: suggested.get(t.id)?.due ?? t.due }))
+    const planned = batches.flatMap((other, j) => (j === i ? [] : other)).map((t) => ({ start: suggested.get(t.id)?.start ?? t.start, due: suggested.get(t.id)?.due ?? t.due }))
     const output = await runAgent(triagePrompt(batch, { runDate: options.runDate, status, statuses, projects: options.projects, workload, planned }), options)
     const parsed = parseTriage(output, batch, { runDate: options.runDate, statuses, projects: options.projects, tasks })
     suggestions.push(...parsed.suggestions)
@@ -339,6 +344,7 @@ export async function suggestTriage(tasks: readonly Task[], statuses: readonly S
 
 /** Keeps the last run, for `apply-triage`. */
 export async function saveTriage(home: string, result: TriageResult): Promise<void> {
+  await mkdir(home, { recursive: true })
   await writeFile(join(home, TRIAGE_FILE), `${JSON.stringify(result, null, 2)}\n`, 'utf8')
 }
 
