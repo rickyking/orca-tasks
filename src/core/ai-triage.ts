@@ -325,7 +325,9 @@ export async function suggestTriage(tasks: readonly Task[], statuses: readonly S
   const warnings: string[] = []
   for (const [i, batch] of batches.entries()) {
     options.onBatch?.(i + 1, batches.length)
-    const planned = suggestions.map((s) => ({ start: s.changes.start ?? null, due: s.changes.due ?? null }))
+    // The days the earlier batches' tasks end up with: as suggested, else their own.
+    const suggested = new Map(suggestions.map((s) => [s.id, s.changes]))
+    const planned = batches.slice(0, i).flat().map((t) => ({ start: suggested.get(t.id)?.start ?? t.start, due: suggested.get(t.id)?.due ?? t.due }))
     const output = await runAgent(triagePrompt(batch, { runDate: options.runDate, status, statuses, projects: options.projects, workload, planned }), options)
     const parsed = parseTriage(output, batch, { runDate: options.runDate, statuses, projects: options.projects, tasks })
     suggestions.push(...parsed.suggestions)

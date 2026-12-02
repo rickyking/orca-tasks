@@ -664,7 +664,7 @@ function visibleSections(): StatusDef[] {
 
 /** The tasks in the order they are shown, for J/K. */
 function shownOrder(): Task[] {
-  if (state.settings) return []
+  if (state.settings || state.aiTriage) return []
   const groups = bySection(scoped())
   return visibleSections().flatMap((def) => (state.view === 'list' && isGroupClosed(def) ? [] : (groups[def.id] ?? []).slice(0, state.limits[def.id] ?? FIRST)))
 }
@@ -3013,6 +3013,12 @@ function triageEditor(view: TriageView, s: TriageSuggestion): HTMLElement {
     if (due.value) next.due = due.value
     if (keepState?.checked && c.state) Object.assign(next, { state: c.state, ...(c.waiting_on ? { waiting_on: c.waiting_on } : {}) })
     if (keepProject?.checked && c.project) next.project = c.project
+    if (Object.keys(next).length === 0) {
+      // Everything cleared: nothing to accept, so the row is skipped.
+      view.rows[s.id] = 'skipped'
+      render()
+      return
+    }
     const problem = startProblem({ start: next.start ?? s.before.start, due: next.due ?? s.before.due })
     if (problem) {
       state.notice = { text: `${problem[0].toUpperCase()}${problem.slice(1)}.`, error: true }
@@ -3327,6 +3333,8 @@ function run(action: KeyAction, step?: TriageStep): void {
 
 /** The task the keys act on: the one under the cursor, else the open one. */
 function keyTask(): Task | null {
+  // The Triage with AI review covers the list: the keys act only on the task open beside it.
+  if (state.aiTriage) return selectedTask()
   return state.tasks.find((t) => t.id === state.cursor) ?? selectedTask()
 }
 

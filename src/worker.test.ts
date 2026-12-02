@@ -774,6 +774,15 @@ test('AI triage: one run for two presses, its batch while it runs, accept one th
   const slow = t.worker.request('tasks.suggestTriage', {})
   setTimeout(() => void t.worker.request('tasks.cancelTriage'), 200)
   await assert.rejects(slow, /stopped before it answered/)
+  // A press right after Cancel starts a run of its own.
+  const slow2 = assert.rejects(t.worker.request('tasks.suggestTriage', {}), /stopped before it answered/)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  await t.worker.request('tasks.cancelTriage')
+  env.STUB_MODE = 'echo'
+  const again = await t.worker.request('tasks.suggestTriage', {})
+  assert.equal(again.considered, 2, 'not the stopped run')
+  await slow2
+  env.STUB_MODE = 'slow'
   await t.stop()
   const t2 = await start({ suggestAgent: { command, env, timeoutMs: 300 } })
   await t2.worker.request('tasks.add', { text: 'One task' })

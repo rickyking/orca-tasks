@@ -1463,6 +1463,13 @@ test('Triage with AI: the action on To Do, the review list, accept one without m
     assert.match(await review(), /1 part of the answer dropped by the checks/)
     assert.deepEqual(await browser.eval(CALLS('tasks.applyTriage')), [], 'nothing changed before accepting')
     const order = await rows()
+    // Task keys do nothing to the tasks behind the review.
+    for (const key of ['x', '1', 'c']) {
+      await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: `Key${key.toUpperCase()}`, text: key })
+      await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: `Key${key.toUpperCase()}` })
+    }
+    await sleep(100)
+    assert.deepEqual([...(await browser.eval<unknown[]>(CALLS('tasks.setDone'))), ...(await browser.eval<unknown[]>(CALLS('tasks.update')))], [], 'no task changed by a key')
 
     // Accept one: only that task, and the rows stay where they are.
     const applied = async () => (await browser.eval<{ items: { id: string; changes: unknown }[] }[]>(CALLS('tasks.applyTriage'))).map((c) => c.items.map((i) => [i.id, i.changes]))
@@ -1488,6 +1495,15 @@ test('Triage with AI: the action on To Do, the review list, accept one without m
     assert.deepEqual((await applied()).at(-1), [['t-alice', { priority: 'urgent', start: '2026-11-24' }]])
     assert.deepEqual(await rows(), order)
     await browser.shot('sidebar-ai-triage')
+    // Everything cleared in Edit: nothing is sent, the row is skipped.
+    const before = (await applied()).length
+    await inRow('t-plan', 'Edit')
+    await sleep(50)
+    await browser.eval(`(() => { const s = document.querySelector('.triage-row[data-id="t-plan"] select'); s.value = ''; s.dispatchEvent(new Event('change')) })()`)
+    await inRow('t-plan', 'Accept as edited')
+    await sleep(100)
+    assert.equal((await applied()).length, before)
+    assert.match(await browser.eval<string>(`document.querySelector('.triage-row[data-id="t-plan"]').textContent`), /Skipped/)
 
     // Undo last triage: both accepted rows wait again; then Accept all shown takes them, not the skipped one.
     await press('Undo last triage')

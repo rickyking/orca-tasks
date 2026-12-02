@@ -197,6 +197,7 @@ test('dates across a month end and a year end are checked against the run date',
 test('suggestTriage: batches of --limit, each told the days the earlier ones planned; no tools; the run is kept', async () => {
   const t = await setup()
   try {
+    await t.store.update(t.invoice.id, { start: '2026-12-04' })
     const tasks = (await t.store.read()).tasks
     const count = join(t.home, 'count')
     const first = JSON.stringify({ suggestions: [{ id: t.report.id, start: '2026-12-03', priority: 'high', reason: 'Big', confidence: 0.9 }] })
@@ -208,6 +209,7 @@ test('suggestTriage: batches of --limit, each told the days the earlier ones pla
     assert.deepEqual(result.suggestions.map((s) => s.id), [t.review.id, t.report.id], 'review order: by start day')
     const secondPrompt = await readFile(`${t.seen}.1`, 'utf8')
     assert.match(secondPrompt, /\{"day":"Thu 2026-12-03","starts":1,"due":0\}/, 'the first batch planned a start on Thu 2026-12-03')
+    assert.match(secondPrompt, /\{"day":"Fri 2026-12-04","starts":1,"due":0\}/, 'a first-batch task keeps its own start in the load')
     assert.ok(!secondPrompt.includes(`"id":"${t.report.id}"`), 'each task in one batch')
     await saveTriage(t.home, result)
     assert.equal((await readTriage(t.home))?.run, 'run-1')

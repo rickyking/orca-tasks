@@ -857,6 +857,8 @@ export function createWorker(options: WorkerOptions = {}) {
     orca.panels.handle('tasks.cancelTriage', () => {
       const running = triaging !== null
       triaging?.abort.abort()
+      // A press right after this starts a run of its own rather than joining the stopped one.
+      triaging = null
       return { cancelled: running }
     })
 
