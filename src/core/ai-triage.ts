@@ -62,7 +62,7 @@ export function triageStatus(statuses: readonly StatusDef[], named?: string | nu
   return named ? resolveStatus(statuses, named) : firstOfKind(statuses, 'open')
 }
 
-/** The tasks of a status as the agent gets them, oldest first. */
+/** The tasks of a status as the agent gets them, in the order they were created. */
 export function triageInputs(tasks: readonly Task[], state: string): TriageInput[] {
   return tasks
     .filter((t) => t.state === state && !t.merged_into)

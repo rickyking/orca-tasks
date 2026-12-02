@@ -644,12 +644,12 @@ test('suggest-triage prints checked suggestions and changes nothing; apply-triag
   try {
     const report = (await t.cli('add', 'Write the quarterly report', '--notes', 'Due by Fri 2026-12-04.', '--json')).json.task
     const invoice = (await t.cli('add', 'Pay the hosting invoice', '--json')).json.task
-    const old = (await t.cli('add', 'Old cleanup', '--json')).json.task
+    const cleanup = (await t.cli('add', 'Tidy the spare bucket', '--json')).json.task
     const answer = JSON.stringify({
       suggestions: [
         { id: report.id, priority: 'high', start: '2026-12-02', due: '2026-12-04', due_from: 'Due by Fri 2026-12-04', reason: 'Due Fri 2026-12-04 per the notes', confidence: 0.9 },
         { id: invoice.id, priority: 'medium', start: '2026-12-03', project: 'online-store', reason: 'A bill for the store', confidence: 0.7 },
-        { id: old.id, status: 'Cancelled', start: '2026-11-20', reason: 'No longer needed', confidence: 0.6 },
+        { id: cleanup.id, status: 'Cancelled', start: '2026-11-20', reason: 'No longer needed', confidence: 0.6 },
         { id: 't-madeup', priority: 'low' }
       ]
     })
@@ -672,13 +672,13 @@ test('suggest-triage prints checked suggestions and changes nothing; apply-triag
     assert.equal(one.code, 0, one.stdout)
     assert.deepEqual([one.json.applied[0].priority, one.json.applied[0].start, one.json.applied[0].due], ['high', '2026-12-02', '2026-12-04'])
     assert.match(one.json.applied[0].notes, /AI triage Tue 2026-12-01: priority high, start Wed 2026-12-02, due Fri 2026-12-04$/)
-    const rest = await t.cli('apply-triage', invoice.id, old.id)
+    const rest = await t.cli('apply-triage', invoice.id, cleanup.id)
     assert.equal(rest.code, 0, rest.stderr)
     assert.match(rest.stdout, /Applied AI triage to 1 task:/, 'the cancel flag alone changes nothing without --confirm-close')
-    const closing = await t.cli('apply-triage', old.id, '--confirm-close', '--json')
+    const closing = await t.cli('apply-triage', cleanup.id, '--confirm-close', '--json')
     assert.equal(closing.json.applied[0].state, 'cancelled')
     const undo = await t.cli('apply-triage', '--undo', '--json')
-    assert.deepEqual(undo.json.restored.map((x: any) => [x.id, x.state, x.priority]), [[report.id, 'todo', 'none'], [invoice.id, 'todo', 'none'], [old.id, 'todo', 'none']], 'one step undoes everything applied from the run')
+    assert.deepEqual(undo.json.restored.map((x: any) => [x.id, x.state, x.priority]), [[report.id, 'todo', 'none'], [invoice.id, 'todo', 'none'], [cleanup.id, 'todo', 'none']], 'one step undoes everything applied from the run')
     assert.equal((await t.cli('get', report.id, '--json')).json.task.notes, 'Due by Fri 2026-12-04.')
     const all = await t.cli('apply-triage', '--all', '--json')
     assert.deepEqual(all.json.applied.map((x: any) => x.id).sort(), [report.id, invoice.id].sort(), 'the stored run, minus the close flag')
