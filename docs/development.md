@@ -1,7 +1,7 @@
 # Developing Agent Tasks
 
 Orca loads the TypeScript as written; there is no build step and nothing to install. You need
-Orca 1.4.259 or newer, Node 22.18 or newer on `PATH`, and Chrome for the browser tests.
+Orca 1.4.274 or newer, Node 22.18 or newer on `PATH`, and Chrome for the browser tests.
 
 ## Load a checkout into Orca
 
@@ -51,7 +51,8 @@ typings) out of commits; it is in `.gitignore`.
 ## Layout
 
 ```
-assets/icon.png         the plugin icon
+assets/icon.png         the plugin icon, rendered from icon.svg by render-icon.sh
+assets/sidebar-icon.svg the sidebar icon, the path in the manifest's panel icon
 bin/orca-tasks          the CLI, run from a checkout
 docs/                   this file, the reference, the screenshots, and the flyer (flyer/)
 src/

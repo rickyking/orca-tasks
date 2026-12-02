@@ -92,3 +92,10 @@ test('the version is the same in the manifest, package.json, the CLI and the wor
   const changelog = await readFile(file('CHANGELOG.md'), 'utf8')
   assert.match(changelog, new RegExp(`^## ${manifest.version.replaceAll('.', '\\.')}$`, 'm'))
 })
+
+test('the sidebar icon is the path in assets/sidebar-icon.svg, drawn as a stroke', async () => {
+  const svg = await readFile(file('assets/sidebar-icon.svg'), 'utf8')
+  const icon = manifest.contributes.panels[0].icon
+  assert.equal(icon.mode, 'stroke')
+  assert.equal(icon.path, svg.match(/<path d="([^"]+)"/)?.[1])
+})

@@ -252,7 +252,7 @@ as a hint until you rename the tab or dismiss the hint.
 
 ## Requirements
 
-- **Orca 1.4.259 or newer** (`engines.orca` in `orca-plugin.json`).
+- **Orca 1.4.274 or newer** (`engines.orca` in `orca-plugin.json`).
 - **Node 22.18 or newer on `PATH`** for the `orca-tasks` CLI. **Send to a bot** also needs it,
   because the plugin runs the CLI in a terminal to send. The panel and the board work without it.
 - **macOS or Linux.** The CLI is a POSIX shell script; Windows is not supported.

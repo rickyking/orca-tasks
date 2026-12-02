@@ -1,0 +1,15 @@
+<!-- The plugin icon (assets/icon.png, rendered by assets/render-icon.sh): the sidebar icon in white
+     on a blue tile, its corners the plugin page's (16 px at 64 px). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="agent-tasks-tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b6cf6"/>
+      <stop offset="1" stop-color="#1447e6"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="64" fill="url(#agent-tasks-tile)"/>
+  <g transform="translate(53 53) scale(6.25)" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M13 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-8M8 12l3 3 5-5"/>
+    <path d="M18.5 2Q18.5 5.5 22 5.5Q18.5 5.5 18.5 9Q18.5 5.5 15 5.5Q18.5 5.5 18.5 2Z" fill="#fff"/>
+  </g>
+</svg>

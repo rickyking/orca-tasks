@@ -1,0 +1,6 @@
+<!-- The sidebar icon: a ticked task box with an AI spark at its open corner. Orca draws the one
+     path in orca-plugin.json's contributes.panels icon as this does: 2-unit stroke, round caps
+     and joins, the theme colour. Keep the two the same. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M13 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-8M8 12l3 3 5-5M18.5 2Q18.5 5.5 22 5.5Q18.5 5.5 18.5 9Q18.5 5.5 15 5.5Q18.5 5.5 18.5 2Z"/>
+</svg>
