@@ -62,6 +62,8 @@ test('Esc closes from the top down: menu, shortcuts, form, details, Statuses, pi
   assert.equal(act('Escape', {}, { suggestions: true, details: true }).action, 'close-suggestions', 'then the suggestions')
   assert.equal(act('Escape', {}, { details: true, settings: true, picked: true }).action, 'close-details')
   assert.equal(act('Escape', {}, { settings: true, picked: true }).action, 'close-settings')
+  assert.equal(act('Escape', {}, { triage: true, confirming: true }).action, 'keep-task', 'a review row asking "Delete …?": No first')
+  assert.equal(act('Escape', {}, { triage: true }).action, 'close-triage')
   assert.equal(act('Escape', {}, { picked: true }).action, 'clear-picked')
   assert.deepEqual(act('Escape'), { leave: false, action: 'none' })
   assert.equal(act('Escape', { target: 'task' }, { details: true }).action, 'close-details')

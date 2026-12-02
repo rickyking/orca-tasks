@@ -52,6 +52,8 @@ export interface KeyScreen {
   suggestions: boolean
   /** The Triage with AI review is shown in place of the tasks. */
   triage: boolean
+  /** A row of that review asks "Delete …?". */
+  confirming?: boolean
   /** The open send form has an instruction typed in it that has not been sent. */
   draft: boolean
   /** Esc was pressed once on that draft already: the next Esc discards it. */
@@ -75,6 +77,8 @@ export type KeyAction =
   | 'close-details'
   | 'close-settings'
   | 'close-triage'
+  /** Esc on a review row asking "Delete …?": keep the task (the row stops asking). */
+  | 'keep-task'
   | 'clear-picked'
   | 'next'
   | 'previous'
@@ -123,7 +127,7 @@ export function escape(screen: KeyScreen): KeyAction {
   if (screen.suggestions) return 'close-suggestions'
   if (screen.details) return 'close-details'
   if (screen.settings) return 'close-settings'
-  if (screen.triage) return 'close-triage'
+  if (screen.triage) return screen.confirming ? 'keep-task' : 'close-triage'
   if (screen.picked) return 'clear-picked'
   return 'none'
 }

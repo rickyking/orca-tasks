@@ -119,12 +119,26 @@ export function patchReview(review: TriageReview, patch: ReviewPatch): TriageRev
   return { open: patch.open ?? review.open, rows: merge(review.rows, patch.rows), edits: merge(review.edits, patch.edits), failed: merge(review.failed, patch.failed) }
 }
 
-/** The patch for tasks applied (`accepted`), deleted (`deleted`) or put back by an undo
- *  (`pending`): applied and deleted rows lose their failure; put back, an accepted or deleted row
- *  waits again (a skipped one stays skipped). */
-export function markRows(review: TriageReview, ids: readonly string[], row: 'accepted' | 'deleted' | 'pending'): ReviewPatch {
-  if (row !== 'pending') return { rows: Object.fromEntries(ids.map((id) => [id, row])), failed: Object.fromEntries(ids.map((id) => [id, null])) }
-  return { rows: Object.fromEntries(ids.filter((id) => review.rows[id] === 'accepted' || review.rows[id] === 'deleted').map((id) => [id, 'pending'])) }
+/** Whether a row is settled: its task was changed (accepted) or deleted from the review. */
+export function isSettled(row: TriageRowState | undefined): boolean {
+  return row === 'accepted' || row === 'deleted'
+}
+
+/** The patch for an apply: applied rows accepted, deleted ones deleted (both lose their
+ *  failure), refused ones waiting with why, unless already settled (a second press). */
+export function markApplied(review: TriageReview, result: { applied: readonly { id: string }[]; deleted: readonly { id: string }[]; skipped?: readonly { id: string; reason: string }[] }): ReviewPatch {
+  const rows: Record<string, TriageRowState> = {}
+  const failed: Record<string, string | null> = {}
+  for (const t of result.applied) [rows[t.id], failed[t.id]] = ['accepted', null]
+  for (const t of result.deleted) [rows[t.id], failed[t.id]] = ['deleted', null]
+  for (const k of result.skipped ?? []) if (!isSettled(review.rows[k.id])) [rows[k.id], failed[k.id]] = ['pending', k.reason]
+  return { rows, failed }
+}
+
+/** The patch for tasks put back by an undo: a settled row waits again (a skipped one stays
+ *  skipped). */
+export function markRestored(review: TriageReview, ids: readonly string[]): ReviewPatch {
+  return { rows: Object.fromEntries(ids.filter((id) => isSettled(review.rows[id])).map((id) => [id, 'pending'])) }
 }
 
 /** Each task's updated_at by id, to tell whether a suggestion still fits. */

@@ -385,8 +385,8 @@ shows what it suggests for you to review. Nothing changes until you accept.
     **Accept** and **Accept all shown** never close a task. A likely duplicate offers **Review
     merge…**, the merge step of [Merging](#merging). Claude Code may flag a task as **Looks safe to
     delete** (plainly not a real task, such as an empty test task, or one whose own text says it
-    is obsolete), with its reason and a **Delete…** button that asks as Delete does; nothing is
-    deleted unless you press it.
+    is obsolete), with its reason; the row's own **Delete** is the only way to act on it, and
+    nothing is deleted unless you press it.
   - The answer's parts that the checks dropped are listed under the rows.
 - **Leaving and coming back.** The run belongs to the plugin's worker, not to the panel: hiding the
   panel (another sidebar view or tab, closing the sidebar or the floating workspace) or Orca

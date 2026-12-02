@@ -1667,7 +1667,7 @@ test('Delete in the triage review: asks once in the row, Keep it and Esc keep th
     await press('Triage with AI: To Do')
     await sleep(500)
     // The AI's flag: shown with its reason; only the person's press deletes.
-    assert.match(await row('t-plan'), /Looks safe to delete: Another plan replaced it\./)
+    assert.match(await row('t-plan'), /Looks safe to delete: Another plan replaced it\. Delete below if you agree\./)
     // Delete asks once, in the row; Keep it keeps the task.
     await inRow('t-alice', 'Delete')
     await sleep(50)
@@ -1804,7 +1804,7 @@ test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome foun
       await reviewRow('t-tls00001', 'Accept')
       await sleep(300)
       await reviewRow('t-launch01', 'Skip')
-      await reviewRow('t-scratch1', 'Delete…')
+      await reviewRow('t-scratch1', 'Delete')
       await sleep(200)
       await browser.eval(`document.activeElement?.blur()`)
       await save(`ai-triage-review-${theme}`)

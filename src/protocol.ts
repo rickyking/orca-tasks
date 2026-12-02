@@ -8,7 +8,8 @@ import type { NavLogInput } from './core/nav-log.ts'
 import type { BotSendInput, ProjectSendInput } from './core/send-input.ts'
 import type { FloatingBoards } from './core/board-place.ts'
 import type { SuggestResult } from './core/suggest.ts'
-import type { ReviewPatch, TriageChanges, TriageResult, TriageReview } from './core/triage-view.ts'
+import type { ReviewPatch, TriageResult, TriageReview } from './core/triage-view.ts'
+import type { TriageItem } from './core/store.ts'
 import type { StatusOp } from './core/statuses.ts'
 import type { Handoff, ProjectAgent, ProjectSend, SendType, StatusDef, Task, TaskPatch, View } from './core/types.ts'
 
@@ -174,7 +175,7 @@ declare module 'orca' {
     /** Applies the suggestions the person accepted (as they edited them), and deletes the tasks the
      *  person pressed Delete on (`delete`), in one write. */
     'tasks.applyTriage': {
-      input: { run: string; runDate: string; items: { id: string; changes: TriageChanges; based_on?: string | null; delete?: boolean }[] }
+      input: { run: string; runDate: string; items: TriageItem[] }
       output: { applied: Task[]; deleted: Task[]; skipped: { id: string; reason: string }[] }
     }
     /** Undoes the latest accepted triage, except tasks changed since. */

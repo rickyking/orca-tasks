@@ -8,7 +8,7 @@ import { dropOrder } from '../../core/sections.ts'
 import { jsonProblem } from '../../core/send-input.ts'
 import { applyStatusOp, DEFAULT_STATUSES, type StatusOp } from '../../core/statuses.ts'
 import { currentStatus, makeTask, patchTask, restateTask } from '../../core/tasks.ts'
-import { emptyReview, markRows, patchReview, reviewOf, triageNote, withTriageNote, type ReviewPatch, type TriageChanges, type TriageResult, type TriageReview } from '../../core/triage-view.ts'
+import { emptyReview, markApplied, markRestored, patchReview, reviewOf, triageNote, withTriageNote, type ReviewPatch, type TriageChanges, type TriageResult, type TriageReview } from '../../core/triage-view.ts'
 import type { StatusDef, Task, TaskPatch } from '../../core/types.ts'
 import { DEMO_NOW, DEMO_PROJECTS, DEMO_TODAY, demoData } from './demo-data.ts'
 
@@ -291,7 +291,7 @@ const handlers: Record<string, (input: never) => unknown> = {
     return { cancelled: running }
   },
   // What TaskStore.applyTriage does, without the file: each as an edit, a line in the notes.
-  'tasks.applyTriage': (input: { run: string; runDate: string; items: { id: string; changes: TriageChanges; based_on?: string; delete?: boolean }[] }) => {
+  'tasks.applyTriage': (input: { run: string; runDate: string; items: { id: string; changes?: TriageChanges; based_on?: string; delete?: true }[] }) => {
     const applied: Task[] = []
     const deleted: Task[] = []
     const skipped: { id: string; reason: string }[] = []
@@ -304,7 +304,8 @@ const handlers: Record<string, (input: never) => unknown> = {
           tasks.splice(at, 1)
           deleted.push(was)
         } else {
-          tasks[at] = patchTask(was, { ...item.changes, notes: withTriageNote(was.notes, triageNote(item.changes, statuses, input.runDate)) }, stamp(), [], statuses)
+          const changes = item.changes ?? {}
+          tasks[at] = patchTask(was, { ...changes, notes: withTriageNote(was.notes, triageNote(changes, statuses, input.runDate)) }, stamp(), [], statuses)
           applied.push(tasks[at])
         }
         const earlier = before.findIndex((b) => b.task.id === item.id)
@@ -315,8 +316,7 @@ const handlers: Record<string, (input: never) => unknown> = {
       }
     }
     if (applied.length || deleted.length) lastTriage = { run: input.run, before }
-    changeReview(input.run, (review) => markRows(review, applied.map((t) => t.id), 'accepted'))
-    changeReview(input.run, (review) => markRows(review, deleted.map((t) => t.id), 'deleted'))
+    changeReview(input.run, (review) => markApplied(review, { applied, deleted, skipped }))
     keep()
     changed()
     return { applied, deleted, skipped }
@@ -326,13 +326,14 @@ const handlers: Record<string, (input: never) => unknown> = {
     if (!lastTriage) throw new Error('there is no AI triage to undo')
     const run = lastTriage.run
     const restored: Task[] = []
-    for (const b of lastTriage.before.filter((x) => x.index !== undefined).sort((x, y) => (x.index as number) - (y.index as number))) {
-      tasks.splice(Math.min(b.index as number, tasks.length), 0, b.task)
+    const back = lastTriage.before.flatMap((b) => (b.index === undefined ? [] : [{ task: b.task, index: b.index }])).sort((x, y) => x.index - y.index)
+    for (const b of back) {
+      tasks.splice(Math.min(b.index, tasks.length), 0, b.task)
       restored.push(b.task)
     }
-    for (const b of lastTriage.before.filter((x) => x.index === undefined)) restored.push((tasks[find(b.task.id)] = b.task))
+    for (const b of lastTriage.before) if (b.index === undefined) restored.push((tasks[find(b.task.id)] = b.task))
     lastTriage = null
-    changeReview(run, (review) => markRows(review, restored.map((t) => t.id), 'pending'))
+    changeReview(run, (review) => markRestored(review, restored.map((t) => t.id)))
     keep()
     changed()
     return { run, restored, kept: [] }

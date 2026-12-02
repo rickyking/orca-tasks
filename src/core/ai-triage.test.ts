@@ -360,8 +360,8 @@ test('delete in a triage run: as rm does, undone with the run\'s other changes, 
     t.tick()
     const first = await t.store.applyTriage('run-1', [{ id: t.report.id, changes: { priority: 'high' } }], '2026-12-01')
     t.tick()
-    const second = await t.store.applyTriage('run-1', [{ id: t.review.id, changes: {}, delete: true, based_on: reviewBefore.updated_at }, { id: t.invoice.id, changes: { start: 'nonsense' }, delete: true }], '2026-12-01')
-    assert.deepEqual([first.applied.length, second.deleted.map((x) => x.id).sort()], [1, [t.invoice.id, t.review.id].sort()], 'delete ignores the changes')
+    const second = await t.store.applyTriage('run-1', [{ id: t.review.id, delete: true, based_on: reviewBefore.updated_at }, { id: t.invoice.id, delete: true }], '2026-12-01')
+    assert.deepEqual([first.applied.length, second.deleted.map((x) => x.id).sort()], [1, [t.invoice.id, t.review.id].sort()])
     const gone = (await t.store.read()).tasks
     assert.equal(gone.some((x) => x.id === t.review.id || x.id === t.invoice.id), false)
     assert.deepEqual((await t.store.read()).last_triage?.entries.map((e) => [e.id, e.deleted ?? false]), [[t.report.id, false], [t.review.id, true], [t.invoice.id, true]])

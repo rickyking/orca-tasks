@@ -15,15 +15,16 @@ its screenshots. The task file keeps its format: `last_triage` entries of delete
 - **Undo last triage** puts deleted tasks back exactly as they were (id, fields, notes, history)
   at their place in the list, together with the run's other changes.
 - **Claude Code may flag, never act.** It may mark a task **Looks safe to delete** (an empty test
-  task, one whose own text says it is obsolete) with a reason; the flag has a **Delete…** button
-  that asks as Delete does. **Accept all shown** never deletes. Duplicates still go through the
+  task, one whose own text says it is obsolete) with a reason; only the row's **Delete** acts on
+  it. **Accept all shown** never deletes. Duplicates still go through the
   merge step.
 - **CLI.** `orca-tasks apply-triage <id...> --delete` deletes those tasks (only with ids; refused
   with `--all` and with `--confirm-close`); `suggest-triage` prints the delete flags;
   `apply-triage --undo` puts deleted tasks back.
 - **Screenshots** introduce quick triage, Triage with AI, the review list, coming back to a
   review, and Review last triage on the To Do header, in light and dark.
-- The review rows have no keys of their own, so Delete has no key either.
+- The review rows have no keys of their own, so Delete has no key either; Esc (or the mouse's back
+  button) on a row asking "Delete …?" keeps the task, before it would close the review.
 - Tests: the delete flag parsed and checked; delete and undo in the store (a deleted task back
   exactly, at its place, with the run's other changes); the CLI's flags; the worker's review
   marks; in Chrome, Delete with its confirm, Keep it and Esc, Accept all shown never deleting,

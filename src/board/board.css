@@ -1801,18 +1801,7 @@ html.adaptive .column {
 .triage-row.deleted .suggestion-title strong {
   text-decoration: line-through;
 }
-/* A long "Review last triage (N waiting)" never wraps the column's name: it shortens instead. */
+/* The column's name never wraps beside its Triage with AI button. */
 .column-head {
   white-space: nowrap;
-}
-.column-head .triage-ai {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: inline-block;
-  line-height: var(--control-sm);
-}
-.column-head .triage-ai .icon {
-  vertical-align: -2px;
-  margin-right: 4px;
 }

@@ -864,12 +864,12 @@ test('AI triage delete: the panel\'s Delete removes the task, the review shows i
   const run = await t.worker.request('tasks.suggestTriage', { state: 'todo' })
   assert.equal(run.suggestions.find((s) => s.id === a.id)?.delete_reason, 'An empty test task.')
   const before = (await t.worker.request('tasks.list')).tasks
-  const answer = await t.worker.request('tasks.applyTriage', { run: run.run, runDate: run.run_date, items: [{ id: a.id, changes: {}, based_on: a.updated_at, delete: true }, { id: b.id, changes: { priority: 'low' }, based_on: b.updated_at }] })
+  const answer = await t.worker.request('tasks.applyTriage', { run: run.run, runDate: run.run_date, items: [{ id: a.id, based_on: a.updated_at, delete: true }, { id: b.id, changes: { priority: 'low' }, based_on: b.updated_at }] })
   assert.deepEqual([answer.deleted.map((x) => x.id), answer.applied.map((x) => x.id)], [[a.id], [b.id]])
   assert.equal((await t.worker.request('tasks.list')).tasks.some((x) => x.id === a.id), false)
   let review = (await t.worker.request('tasks.triageState')).last?.review
   assert.deepEqual([review?.rows[a.id], review?.rows[b.id]], ['deleted', 'accepted'])
-  await t.worker.request('tasks.applyTriage', { run: run.run, runDate: run.run_date, items: [{ id: a.id, changes: {}, delete: true }] })
+  await t.worker.request('tasks.applyTriage', { run: run.run, runDate: run.run_date, items: [{ id: a.id, delete: true }] })
   review = (await t.worker.request('tasks.triageState')).last?.review
   assert.deepEqual([review?.rows[a.id], review?.failed[a.id]], ['deleted', undefined], 'a second press keeps it deleted')
   await t.worker.request('tasks.undoTriage')

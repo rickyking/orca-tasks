@@ -31,7 +31,7 @@ import { botSendArgs, checkBotSend, checkProjectSend, initialChat, rememberedCha
 import { projectPrompt, projectTarget, workspaceName, workspaceStatus, type WorkspaceStatus } from './core/project-send.ts'
 import type { MergeChoices } from './core/merge.ts'
 import { agentFromEnv, dismissSuggestion, SuggestError, suggestMerges, type SuggestResult } from './core/suggest.ts'
-import { changeReview, emptyReview, markRows, readTriage, saveTriage, suggestTriage, TRIAGE_FILE, triageStatus, type TriageResult } from './core/ai-triage.ts'
+import { changeReview, emptyReview, markApplied, markRestored, readTriage, saveTriage, suggestTriage, TRIAGE_FILE, triageStatus, type TriageResult } from './core/ai-triage.ts'
 import { normalizeStatuses } from './core/statuses.ts'
 import { botChatStatus, botChoices, defaultBot, defaultRunOrca, findHandoffChat, listBotChats, listBots, type BotChat, type BotStatus, type RunOrca } from './core/bots.ts'
 import { fromHostApi, matchOrcaProject, summarizeProjects, type OrcaProject } from './core/projects.ts'
@@ -909,17 +909,8 @@ export function createWorker(options: WorkerOptions = {}) {
       // The changes themselves are checked by the store, under the lock.
       if (items.some((item) => !item || typeof item.id !== 'string')) throw invalid('Apply: a suggestion without a task.')
       const result = await store.applyTriage(run, items, runDate)
-      // The review follows: applied rows accepted, refused ones waiting with why.
-      await onTriageFile(() =>
-        changeReview(home, run, (review) => {
-          const accepted = markRows(review, result.applied.map((t) => t.id), 'accepted')
-          const removed = markRows(review, result.deleted.map((t) => t.id), 'deleted')
-          const patch = { rows: { ...accepted.rows, ...removed.rows }, failed: { ...accepted.failed, ...removed.failed } }
-          // A refused row waits again with why, unless it was accepted already (a second press).
-          const refused = result.skipped.filter((k) => review.rows[k.id] !== 'accepted' && review.rows[k.id] !== 'deleted')
-          return { ...patch, failed: { ...patch.failed, ...Object.fromEntries(refused.map((k) => [k.id, k.reason])) }, rows: { ...patch.rows, ...Object.fromEntries(refused.map((k) => [k.id, 'pending' as const])) } }
-        })
-      ).catch(() => null)
+      // The review follows: applied rows accepted, deleted ones deleted, refused ones waiting with why.
+      await onTriageFile(() => changeReview(home, run, (review) => markApplied(review, result))).catch(() => null)
       orca.log(`triage: applied ${result.applied.length}${result.deleted.length ? `, deleted ${result.deleted.length}` : ''}${result.skipped.length ? `, skipped ${result.skipped.length}` : ''}`)
       await refresh(true)
       return result
@@ -927,7 +918,7 @@ export function createWorker(options: WorkerOptions = {}) {
 
     orca.panels.handle('tasks.undoTriage', async () => {
       const result = await store.undoTriage()
-      await onTriageFile(() => changeReview(home, result.run, (review) => markRows(review, result.restored.map((t) => t.id), 'pending'))).catch(() => null)
+      await onTriageFile(() => changeReview(home, result.run, (review) => markRestored(review, result.restored.map((t) => t.id)))).catch(() => null)
       orca.log(`triage: undid ${result.restored.length}`)
       await refresh(true)
       return result

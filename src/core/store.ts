@@ -23,18 +23,13 @@ import { SCHEMA, type LastTriage, type Handoff, type NewTask, type ProjectSend, 
 
 export const DATA_FILE = 'tasks.json'
 
-/** One accepted suggestion to apply: its changes, or `delete` to delete the task. */
-export interface TriageItem {
-  id: string
-  changes: TriageChanges
-  based_on?: string | null
-  /** Delete the task (the person pressed Delete): the changes are not applied. */
-  delete?: boolean
-}
+/** One accepted suggestion to apply (its changes), or a task the person pressed Delete on. */
+export type TriageItem = { id: string; based_on?: string | null } & ({ changes: TriageChanges; delete?: never } | { delete: true; changes?: never })
 
-/** Deletes a task from the file: what `orca-tasks rm` does, also for a task deleted in triage. */
-function removeTask(file: TaskFile, task: Task): Task {
-  file.tasks.splice(file.tasks.indexOf(task), 1)
+/** Deletes a task (at `index` in the list) from the file: what `orca-tasks rm` does, also for a
+ *  task deleted in triage. */
+function removeTask(file: TaskFile, task: Task, index = file.tasks.indexOf(task)): Task {
+  file.tasks.splice(index, 1)
   return task
 }
 export const INBOX_FILE = 'inbox.md'
@@ -459,7 +454,7 @@ export class TaskStore {
         if (item.delete) {
           // As `orca-tasks rm` deletes it; undo puts it back at the same place.
           const index = file.tasks.indexOf(task)
-          removeTask(file, task)
+          removeTask(file, task, index)
           keepBefore(task, { id: task.id, at: '', before: task, deleted: true, index })
           deleted.push(task)
           continue

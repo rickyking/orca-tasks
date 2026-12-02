@@ -7,7 +7,7 @@ import { BotError, botChoices, defaultBot, handoffBody, handoffSubject, listBots
 import { checklist } from './core/checklist.ts'
 import { keeperOf, type MergeChoices } from './core/merge.ts'
 import { agentFromEnv, SuggestError, suggestMerges } from './core/suggest.ts'
-import { BATCH_SIZE, changeRows, changeReview, emptyReview, markRows, readTriage, shownDay, saveTriage, suggestTriage, type TriageChanges, type TriageResult } from './core/ai-triage.ts'
+import { BATCH_SIZE, changeRows, changeReview, emptyReview, markApplied, markRestored, readTriage, shownDay, saveTriage, suggestTriage, type TriageChanges, type TriageResult } from './core/ai-triage.ts'
 import { projectPrompt, projectTarget, workspaceName } from './core/project-send.ts'
 import { createWorkspaceWithCli } from './core/workspace-cli.ts'
 import { formatLine, parseLine } from './core/line.ts'
@@ -15,7 +15,7 @@ import { sortTasks, SORTS, type SortMode } from './core/order.ts'
 import { canonicalProject, groupByProject, matchOrcaProject, summarizeProjects, type OrcaProject } from './core/projects.ts'
 import type { LoadedProjects } from './core/orca-projects.ts'
 import { defaultSendStatus, firstOfKind, KIND_LABELS, resolveStatus, StatusError, type StatusOp } from './core/statuses.ts'
-import { StoreError, TaskStore } from './core/store.ts'
+import { StoreError, TaskStore, type TriageItem } from './core/store.ts'
 import { activeHandoff, filterTasks, findTask, isClosed, lastChat, TaskInputError, TaskNotFoundError } from './core/tasks.ts'
 import { PRIORITIES, PROJECT_AGENTS, SEND_TYPES, type ProjectAgent, STATUS_COLORS, STATUS_KINDS, STATUSES, VIEWS, type NewTask, type SendType, type StatusColor, type StatusDef, type StatusKind, type TaskStatus, type Priority, type Task, type TaskFilter, type TaskPatch, type View } from './core/types.ts'
 
@@ -835,11 +835,12 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
         return 0
       }
       case 'apply-triage': {
+        // The tasks are changed already; the review's marks only follow, so a failure is a warning.
+        const warnReview = (error: unknown) => io.stderr(`orca-tasks: warning: the review could not be updated: ${error instanceof Error ? error.message : String(error)}\n`)
         if (options.undo) {
           if (positional.length > 0 || options.all) throw new UsageError('apply-triage --undo takes no ids')
           const { run: undone, restored, kept } = await store.undoTriage()
-          // The tasks are back; the panel's marks only follow, so a failure there is a warning.
-          await changeReview(store.home, undone, (review) => markRows(review, restored.map((t) => t.id), 'pending')).catch((error: unknown) => io.stderr(`orca-tasks: warning: the review could not be updated: ${error instanceof Error ? error.message : String(error)}\n`))
+          await changeReview(store.home, undone, (review) => markRestored(review, restored.map((t) => t.id))).catch(warnReview)
           out({ restored, kept }, [`Put back ${restored.length} task${restored.length === 1 ? '' : 's'} as they were before AI triage:`, ...restored.map(describe), ...kept.map((k) => `Kept ${k.id}: ${k.reason}`)].join('\n'))
           return 0
         }
@@ -856,16 +857,14 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
           if (!found) throw new TaskInputError(`the last triage run has no suggestion for ${full}`)
           return found
         })
-        const items = options.delete
-          ? wanted.map((s) => ({ id: s.id, based_on: s.based_on, changes: {}, delete: true }))
+        const items: TriageItem[] = options.delete
+          ? wanted.map((s) => ({ id: s.id, based_on: s.based_on, delete: true }))
           : wanted
               .map((s) => ({ id: s.id, based_on: s.based_on, changes: { ...s.changes, ...(options['confirm-close'] && s.close ? { state: s.close.state } : {}) } as TriageChanges }))
               .filter((item) => Object.keys(item.changes).length > 0)
         if (items.length === 0) throw new TaskInputError('those suggestions change nothing on their own (a close flag needs --confirm-close; a task is deleted only with --delete; duplicates are merged with merge)')
         const { applied, deleted, skipped } = await store.applyTriage(last.run, items, last.run_date)
-        const warn = (error: unknown) => io.stderr(`orca-tasks: warning: the review could not be updated: ${error instanceof Error ? error.message : String(error)}\n`)
-        await changeReview(store.home, last.run, (review) => markRows(review, applied.map((t) => t.id), 'accepted')).catch(warn)
-        await changeReview(store.home, last.run, (review) => markRows(review, deleted.map((t) => t.id), 'deleted')).catch(warn)
+        await changeReview(store.home, last.run, (review) => markApplied(review, { applied, deleted })).catch(warnReview)
         const head = options.delete ? `Deleted ${deleted.length} task${deleted.length === 1 ? '' : 's'} in AI triage:` : `Applied AI triage to ${applied.length} task${applied.length === 1 ? '' : 's'}:`
         const done = applied.length + deleted.length
         out({ applied, deleted, skipped }, [head, ...applied.map(describe), ...deleted.map((t) => `Deleted ${describe(t)}`), ...skipped.map((k) => `Skipped ${k.id}: ${k.reason}`), done ? 'Undo with: orca-tasks apply-triage --undo' : ''].filter(Boolean).join('\n'))
