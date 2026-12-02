@@ -909,9 +909,10 @@ export function createWorker(options: WorkerOptions = {}) {
       // The changes themselves are checked by the store, under the lock.
       if (items.some((item) => !item || typeof item.id !== 'string')) throw invalid('Apply: a suggestion without a task.')
       const result = await store.applyTriage(run, items, runDate)
-      // The review follows: applied rows accepted, deleted ones deleted, refused ones waiting with why.
+      // The review follows: applied rows accepted, done ones done, deleted ones deleted, refused ones
+      // waiting with why.
       await onTriageFile(() => changeReview(home, run, (review) => markApplied(review, result))).catch(() => null)
-      orca.log(`triage: applied ${result.applied.length}${result.deleted.length ? `, deleted ${result.deleted.length}` : ''}${result.skipped.length ? `, skipped ${result.skipped.length}` : ''}`)
+      orca.log(`triage: applied ${result.applied.length}${result.done.length ? `, done ${result.done.length}` : ''}${result.deleted.length ? `, deleted ${result.deleted.length}` : ''}${result.skipped.length ? `, skipped ${result.skipped.length}` : ''}`)
       await refresh(true)
       return result
     })

@@ -3281,7 +3281,7 @@ function triageEditor(view: TriageView, s: TriageSuggestion): HTMLElement {
           h('span', null, `${armed === 'start' ? 'Start' : 'Due'}:`),
           dayChoices(state.today).map((c) => h('span', { class: 'triage-day', title: c.words }, kbd(c.key), dayWithWeekday(c.day))),
           h('span', { class: 'triage-day' }, kbd('p'), 'pick a day'),
-          h('span', { class: 'triage-day' }, kbd('0'), 'clear')
+          h('span', { class: 'triage-day', title: 'No change to this day: it stays as it is' }, kbd('0'), 'as it is')
         )
       : null,
     h(
@@ -3426,6 +3426,8 @@ function askRun(view: TriageView, question: RunQuestion): void {
 
 /** Yes to the whole run's question. */
 function answerRun(view: TriageView): void {
+  // An apply or undo still going: the question waits for it (its button is disabled meanwhile).
+  if (view.working) return
   const question = view.asking
   view.asking = null
   if (question === 'accept-all') void acceptTriage(view, shownRows(view))
@@ -3456,7 +3458,7 @@ function reviewStep(view: TriageView, step: ReviewStep): void {
     }
     case 'confirm':
       if (view.asking) answerRun(view)
-      else {
+      else if (!view.working) {
         const asking = result.suggestions.find((x) => x.id === view.confirmDelete)
         if (asking && confirmingRow()) confirmDelete(view, asking)
       }
@@ -3500,7 +3502,7 @@ function reviewScreen(): ReviewScreen | null {
   if (!view?.result || view.busy || state.settings || els.details.contains(document.activeElement)) return null
   const s = view.result.suggestions.find((x) => x.id === view.focus)
   const editing = s !== undefined && reviewIn(view).rows[s.id] === 'editing' && stillApplies(s, taskStamps())
-  return { editing, armed: editing ? (view.armed ?? null) : null, confirming: confirmingRow(), asking: view.asking ?? null }
+  return { focused: s !== undefined, editing, armed: editing ? (view.armed ?? null) : null, confirming: confirmingRow(), asking: view.asking ?? null }
 }
 
 /** The rows Accept all shown takes: waiting (not being edited), with something to change. */

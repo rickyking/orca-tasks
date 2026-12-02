@@ -434,8 +434,8 @@ shows what it suggests for you to review. Nothing changes until you accept.
   | --- | --- |
   | ↓ ↑ or J K | Move a ring between the rows still to decide (waiting, skipped, being edited), never onto an accepted, done, deleted or changed one; the rows never move |
   | Home, End | The first, the last waiting row |
-  | A | Accept the focused row; the ring moves to the next waiting row (as after S, X and Delete) |
-  | E | Edit it. In the editor: 1 2 3 4 0 the priority (urgent, high, medium, low, none); S or D, then 1 2 3 M W the start or due day (1, 2 or 3 days after the run date, the Monday after it, one week after it; the row lists each date), P the date picker, 0 clears the field (the day stays as it is); Enter or A accepts as edited, Esc unmarks the date row, then cancels the edit |
+  | A | Accept the row with the ring (before a row has it, A, E, S, X and Delete are left to the panel); the ring moves to the next waiting row (as after S, X and Delete) |
+  | E | Edit it. In the editor: 1 2 3 4 0 the priority (urgent, high, medium, low, none); S or D, then 1 2 3 M W the start or due day (1, 2 or 3 days after the run date, the Monday after it, one week after it; the row lists each date), P the date picker, 0 no change to that day (it stays as it is); Enter or A accepts as edited, Esc unmarks the date row, then cancels the edit. The arrows and J K wait until then |
   | S | Skip it, or restore a skipped one |
   | X | Mark the task done (as the status menu's X) |
   | Delete or Backspace (⌫) | Ask "Delete …?" in the row; Delete, Backspace or Enter again deletes, Esc keeps it |

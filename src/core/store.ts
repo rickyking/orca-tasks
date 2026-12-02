@@ -469,7 +469,8 @@ export class TaskStore {
           continue
         }
         if (item.done) {
-          // As `orca-tasks done` marks it (setDone); undo puts it back in the status it had.
+          // As `orca-tasks done` marks an open task (setDone); a closed one (done or cancelled) is
+          // left as it is. Undo puts it back in the status it had.
           if (isClosed(task)) {
             skipped.push({ id: item.id, reason: 'it is closed already' })
             continue

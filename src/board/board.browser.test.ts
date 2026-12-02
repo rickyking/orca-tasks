@@ -1782,7 +1782,7 @@ test('the Triage with AI review by keys: move past decided rows, accept, edit wi
     assert.equal(await browser.eval(`document.querySelector('.triage-row[data-id="t-alice"] select').value`), 'urgent')
     await key('d')
     assert.equal(await browser.eval(`document.querySelector('.triage-edit label.armed')?.textContent`), 'DDue')
-    assert.match(await browser.eval<string>(`document.querySelector('.triage-days')?.textContent ?? ''`), /1Wed 2026-11-25.*MMon 2026-11-30.*Ppick a day.*0clear/)
+    assert.match(await browser.eval<string>(`document.querySelector('.triage-days')?.textContent ?? ''`), /1Wed 2026-11-25.*MMon 2026-11-30.*Ppick a day.*0as it is/)
     await key('m')
     assert.equal(await browser.eval(`document.querySelector('.triage-row[data-id="t-alice"] input[data-field="due"]').value`), '2026-11-30')
     assert.equal(await browser.eval(`!!document.querySelector('.triage-days')`), false, 'a day used up D')

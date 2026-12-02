@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { escape, keyAction, shortcutList, type KeyPress, type KeyScreen } from './keys.ts'
 import { afterAct, moveFocus, reviewKey, reviewShortcutList, type ReviewScreen } from './review-keys.ts'
 
-const ROWS: ReviewScreen = { editing: false, armed: null, confirming: false, asking: null }
+const ROWS: ReviewScreen = { focused: true, editing: false, armed: null, confirming: false, asking: null }
 const key = (k: string, review: Partial<ReviewScreen> = {}, shift = false) => reviewKey(k, shift, { ...ROWS, ...review })
 
 const SCREEN: KeyScreen = { sidebar: false, menu: false, help: false, form: null, suggestions: false, triage: true, draft: false, armed: false, details: false, settings: false, picked: false, review: ROWS }
@@ -30,6 +30,13 @@ test('review keys: move, accept, edit, skip, done, delete, the whole run', () =>
   assert.deepEqual(key('A', {}, true), { kind: 'run', question: 'accept-all' }, 'Shift+A: Accept all shown')
   assert.deepEqual(key('u'), { kind: 'run', question: 'undo' })
   for (const k of ['E', 'S', 'X', 'U']) assert.equal(key(k, {}, true), null, `Shift+${k} is not ${k}`)
+  // Before a row has the ring, the row keys are left to the panel (X, S for the task open beside
+  // the review); moving and the whole run's keys still work.
+  for (const k of ['a', 'e', 's', 'x', 'Delete', 'Backspace']) assert.equal(key(k, { focused: false }), null, `${k} with no row focused`)
+  assert.deepEqual(key('j', { focused: false }), { kind: 'move', to: 'next' })
+  assert.deepEqual(key('u', { focused: false }), { kind: 'run', question: 'undo' })
+  assert.deepEqual(key('A', { focused: false }, true), { kind: 'run', question: 'accept-all' })
+  assert.equal(act('x', {}, { details: true, review: { ...ROWS, focused: false } }).action, 'toggle-done', 'X ticks the open task then')
   // What the review leaves to the rest of the panel.
   for (const k of ['n', '/', 't', 'd', '1', 'p', 'c', 'Enter', ' ']) assert.equal(key(k), null, k)
   assert.equal(act('?', {}, { review: { ...ROWS, editing: true } }).action, 'help', '? lists the keys, also from the editor')
@@ -65,7 +72,7 @@ test('in a row\'s editor: the quick-triage grammar, Enter or A accepts, the stat
   assert.deepEqual(key('Enter', editing), { kind: 'save' })
   assert.deepEqual(key('a', editing), { kind: 'save' })
   for (const k of ['x', 'p', 'c', 't', 'e', 'Delete', 'u']) assert.deepEqual(key(k, editing), { kind: 'none' }, k)
-  assert.deepEqual(key('j', editing), { kind: 'move', to: 'next' }, 'moving on keeps the draft')
+  for (const k of ['j', 'k', 'ArrowDown', 'Home']) assert.deepEqual(key(k, editing), { kind: 'none' }, `${k}: the ring stays on the open editor`)
   // Esc: back out of the editor (board.ts lets go of an armed date row first) before closing.
   assert.equal(escape({ ...SCREEN, review: { ...ROWS, editing: true, armed: 'start' } }), 'review-back')
   assert.equal(escape({ ...SCREEN, review: { ...ROWS, editing: true } }), 'review-back')

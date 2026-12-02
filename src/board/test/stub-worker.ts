@@ -305,7 +305,8 @@ const handlers: Record<string, (input: never) => unknown> = {
           tasks.splice(at, 1)
           deleted.push(was)
         } else if (item.done) {
-          // As `orca-tasks done`: no line in the notes.
+          // As the store: a closed task is refused; no line in the notes.
+          if (currentStatus(was, statuses).kind !== 'open' && currentStatus(was, statuses).kind !== 'hold') throw new Error('it is closed already')
           const when = stamp()
           tasks[at] = patchTask(was, { done_at: when.toISOString() }, when, [], statuses)
           done.push(tasks[at])

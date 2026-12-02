@@ -121,7 +121,7 @@ or the board. While Claude Code works, the panel shows how long it has taken; **
   | Key | In the review |
   | --- | --- |
   | A | Accept the row (then the ring moves to the next waiting row) |
-  | E | Edit it; in the editor 1 2 3 4 0 set the priority, S or D then 1 2 3 M W the start or due day (P picks a day, 0 clears the field), Enter accepts, Esc cancels |
+  | E | Edit it; in the editor 1 2 3 4 0 set the priority, S or D then 1 2 3 M W the start or due day (P picks a day, 0 leaves the day as it is), Enter accepts, Esc cancels. The ring stays on the editor until then |
   | S | Skip it, or restore a skipped one |
   | X | Mark the task done |
   | Delete or ⌫ | Delete: asks once in the row; again or Enter deletes, Esc keeps it |

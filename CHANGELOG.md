@@ -16,8 +16,8 @@ a screenshot's words. The task file keeps its format. A row marked done is `done
   asks "Delete …?" in the row; Delete, Backspace or Enter again deletes it, Esc keeps it.
 - **In the editor**, the quick-triage keys of the status menu: 1 2 3 4 0 for the priority, S or D
   then 1 2 3 M W for the start or due day (the row lists each date; P opens the date picker, 0
-  clears the field), Enter (or A) accepts as edited, Esc unmarks the date row and then cancels the
-  edit. What the editor holds survives a redraw (another panel's change, a key) until accepted
+  leaves that day as it is), Enter (or A) accepts as edited, Esc unmarks the date row and then
+  cancels the edit; the ring stays on the editor until then. What the editor holds survives a redraw (another panel's change, a key) until accepted
   or cancelled.
 - **The whole run.** Shift+A asks "Accept all N shown?" and U asks "Undo last triage?" in the
   review; the same key again or Enter says yes, Esc says no. The buttons still act at once with

@@ -24,6 +24,8 @@ import { triageKey, type DateField, type TriageStep } from './triage.ts'
 
 /** Where the review is, for its keys. */
 export interface ReviewScreen {
+  /** A row has the review's focus (its ring): the row keys act on it. */
+  focused: boolean
   /** The focused row's editor is open. */
   editing: boolean
   /** The date row S or D armed in that editor, or null. */
@@ -72,28 +74,31 @@ export function reviewKey(key: string, shift: boolean, review: ReviewScreen): Re
     return NONE
   }
   if (review.confirming) return k === 'Enter' || k === 'Delete' || k === 'Backspace' ? { kind: 'confirm' } : NONE
-  if (!shift || k.length > 1) {
-    const move = MOVES[k]
-    if (move) return { kind: 'move', to: move }
-  }
   if (review.editing) {
+    // The ring stays on the open editor until it is accepted or left (Enter, Esc).
     if (k === 'Enter' || (k === 'a' && !shift)) return { kind: 'save' }
     // The status menu's grammar, without its status keys (X, P, C) and T: they are not edits.
     const step = triageKey(key, review.armed, shift)
     if (step && step.kind !== 'status' && step.kind !== 'close') return { kind: 'change', step }
     return NONE
   }
-  if (k === 'a') return shift ? { kind: 'run', question: 'accept-all' } : { kind: 'accept' }
-  if (shift && k.length === 1) return null
+  if (!shift || k.length > 1) {
+    const move = MOVES[k]
+    if (move) return { kind: 'move', to: move }
+  }
+  if (k === 'a' && shift) return { kind: 'run', question: 'accept-all' }
+  if (k === 'u' && !shift) return { kind: 'run', question: 'undo' }
+  // The row keys need a row with the ring; before that they are left to the rest of the panel.
+  if (!review.focused || (shift && k.length === 1)) return null
   switch (k) {
+    case 'a':
+      return { kind: 'accept' }
     case 'e':
       return { kind: 'edit' }
     case 's':
       return { kind: 'skip' }
     case 'x':
       return { kind: 'done' }
-    case 'u':
-      return { kind: 'run', question: 'undo' }
     case 'Delete':
     case 'Backspace':
       return { kind: 'delete' }
@@ -134,7 +139,7 @@ export function reviewShortcutList(): [string, string][] {
   return [
     ['↑ ↓  or  J K', 'Move between the rows still to decide (Home, End: the first, the last waiting row)'],
     ['A', 'Accept the row'],
-    ['E', 'Edit the row; in the editor 1 2 3 4 0 set the priority, S or D then 1 2 3 M W the start or due (P picks a day, 0 clears), Enter accepts, Esc cancels'],
+    ['E', 'Edit the row; in the editor 1 2 3 4 0 set the priority, S or D then 1 2 3 M W the start or due (P picks a day, 0 leaves it as it is), Enter accepts, Esc cancels'],
     ['S', 'Skip the row, or restore a skipped one'],
     ['X', 'Mark the task done'],
     ['Delete  or  ⌫', 'Delete the task: asks once in the row; again or Enter deletes, Esc keeps it'],
