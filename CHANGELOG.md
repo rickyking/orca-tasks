@@ -21,8 +21,13 @@ actions to step through), which 0.9.3 reads and drops when it next writes the re
   redo, Undo). **Undo** and **Redo** buttons with their keys sit at the top of the review, and ?,
   the README and the reference list the keys.
 - **Not while typing**: in a text field or the date picker ⌘Z stays the field's own undo; it
-  does nothing while a question waits (Delete, Accept all, Undo last triage) or while the focus is
-  in the details beside the review.
+  does nothing while a question waits (Delete, Accept all, Undo last triage), under the shortcuts,
+  a form or the merge suggestions, or while the focus is in the details beside the review. It
+  reads the letter typed, so Ctrl+Y redoes on a German keyboard too.
+- Redo takes again only the tasks ⌘Z put back; the notice's Redo (or Undo) shows only while it
+  still names the action that would be taken.
+- An apply's answer no longer overwrites a Restore made while it was going (Restore now waits for
+  it, as Skip does).
 - **Kept beside the run**, so the steps survive leaving the panel and coming back, and the
   sidebar, the board and the floating workspace step through the same list. The tasks go back
   through the store, under its lock, from the copies Undo last triage uses.

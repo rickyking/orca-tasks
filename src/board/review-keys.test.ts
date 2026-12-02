@@ -164,3 +164,10 @@ test('⌘Z and Ctrl+Z undo a review action, ⇧⌘Z, Ctrl+Shift+Z and Ctrl+Y red
   assert.equal(act('z', { meta: true }, { triage: false, review: null }).action, 'none', 'no review shown: the list has no ⌘Z')
   assert.ok(reviewShortcutList().some(([k]) => k.startsWith('⌘Z')) && reviewShortcutList().some(([k]) => k.startsWith('⇧⌘Z')), 'listed under ?')
 })
+
+test('the undo chord reads the letter typed (QWERTZ, AZERTY), and waits under the shortcuts, a form or the merge suggestions', () => {
+  assert.equal(act('y', { ctrl: true, code: 'KeyZ' }).action, 'redo-step', 'QWERTZ: Ctrl+Y redoes, though its key sits where Z is on QWERTY')
+  assert.equal(act('z', { ctrl: true, code: 'KeyY' }).action, 'undo-step', 'QWERTZ: Ctrl+Z undoes')
+  assert.equal(act('w', { ctrl: true, code: 'KeyZ' }).action, 'none', 'AZERTY: Ctrl+W is not an undo')
+  for (const on of [{ help: true }, { form: 'merge' as const }, { suggestions: true }]) assert.equal(act('z', { meta: true }, on).action, 'none', JSON.stringify(on))
+})

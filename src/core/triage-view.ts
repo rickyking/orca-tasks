@@ -187,8 +187,10 @@ function waitingState(row: TriageRowState | undefined): TriageRowState {
  *  tasks could be put back. */
 export function undoPatch(review: TriageReview, action: ReviewAction, kept: readonly string[] = []): ReviewPatch {
   const rows = Object.fromEntries(Object.entries(action.rows).filter(([id]) => !kept.includes(id)).map(([id, r]) => [id, r.before]))
-  const none = action.items.length > 0 && action.items.every((item) => kept.includes(item.id))
-  return { rows, history: (review.history ?? []).slice(0, -1), redo: none ? (review.redo ?? []) : [...(review.redo ?? []), action] }
+  // Redo takes again only what was put back.
+  const back: ReviewAction = { ...action, items: action.items.filter((item) => !kept.includes(item.id)), rows: Object.fromEntries(Object.entries(action.rows).filter(([id]) => !kept.includes(id))) }
+  const none = action.items.length > 0 && back.items.length === 0
+  return { rows, history: (review.history ?? []).slice(0, -1), redo: none ? (review.redo ?? []) : [...(review.redo ?? []), back] }
 }
 
 /** The patch taking `action` again (⇧⌘Z) once its tasks are applied again (`marks`, from

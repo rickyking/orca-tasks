@@ -359,11 +359,14 @@ const handlers: Record<string, (input: never) => unknown> = {
     let restored: Task[] = []
     let kept: { id: string; reason: string }[] = []
     if (action.items.length) {
-      if (!lastTriage || lastTriage.run !== input.run) throw new Error('those changes were undone already')
+      // As TaskStore.undoTriageItems: a task with nothing to put back is kept as it is.
       const ids = action.items.map((i) => i.id)
-      ;({ restored, kept } = restoreEntries(stubFile(), lastTriage.entries.filter((e) => ids.includes(e.id))))
-      const rest = lastTriage.entries.filter((e) => !ids.includes(e.id))
-      lastTriage = rest.length ? { run: input.run, entries: rest } : null
+      const entries = lastTriage?.run === input.run ? lastTriage.entries : []
+      const picked = entries.filter((e) => ids.includes(e.id))
+      ;({ restored, kept } = restoreEntries(stubFile(), picked))
+      kept = [...kept, ...ids.filter((id) => !picked.some((e) => e.id === id)).map((id) => ({ id, reason: 'its change was undone already' }))]
+      const rest = entries.filter((e) => !ids.includes(e.id))
+      if (picked.length) lastTriage = rest.length ? { run: input.run, entries: rest } : null
     }
     const review = changeReview(input.run, (r) => undoPatch(r, action, kept.map((k) => k.id)))
     keep()

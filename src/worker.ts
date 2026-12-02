@@ -890,6 +890,8 @@ export function createWorker(options: WorkerOptions = {}) {
 
     orca.panels.handle('tasks.triageReview', async ({ run, patch }) => {
       if (typeof run !== 'string' || !patch || typeof patch !== 'object') throw invalid('Review: the run or the change is missing.')
+      // The history is the worker's to step through: a panel adds an action, never replaces it.
+      if ('history' in patch || 'redo' in patch) throw invalid('Review: the history changes only through ⌘Z and ⇧⌘Z.')
       const kept = await onTriageFile(() => changeReview(home, run, () => patch))
       return { review: kept?.review ?? null }
     })

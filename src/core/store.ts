@@ -509,12 +509,16 @@ export class TaskStore {
   async undoTriageItems(run: string, ids: readonly string[]): Promise<{ run: string; restored: Task[]; kept: { id: string; reason: string }[] }> {
     return this.mutate((file) => {
       const last = file.last_triage
-      if (!last || last.run !== run || !Array.isArray(last.entries)) throw new TaskInputError('those changes were undone already, or another triage run replaced them')
-      const picked = last.entries.filter((e) => ids.includes(e.id))
-      const rest = last.entries.filter((e) => !ids.includes(e.id))
+      const entries = last?.run === run && Array.isArray(last.entries) ? last.entries : []
+      const picked = entries.filter((e) => ids.includes(e.id))
+      // A task with nothing to put back (undone already, by Undo last triage or another run) is
+      // left as it is.
+      const gone = ids.filter((id) => !picked.some((e) => e.id === id)).map((id) => ({ id, reason: 'its change was undone already' }))
+      if (picked.length === 0) return { result: { run, restored: [] as Task[], kept: gone }, write: false as const }
+      const rest = entries.filter((e) => !ids.includes(e.id))
       const out = restoreEntries(file, picked)
       file.last_triage = rest.length ? { run, entries: rest } : null
-      return { run, ...out }
+      return { run, restored: out.restored, kept: [...out.kept, ...gone] }
     })
   }
 

@@ -454,8 +454,9 @@ test('one action of a triage run undone at a time (⌘Z): its tasks back as they
     const all = await t.store.undoTriage()
     assert.deepEqual(all.restored.map((x) => x.id).sort(), [t.report.id, t.invoice.id].sort())
     assert.deepEqual((await t.store.read()).tasks, before, 'every task as it was')
-    // Nothing left of that run: a step of it is refused.
-    await assert.rejects(t.store.undoTriageItems('run-1', [t.report.id]), /undone already/)
+    // Nothing left of that run: a step of it puts nothing back and says why.
+    const gone = await t.store.undoTriageItems('run-1', [t.report.id])
+    assert.deepEqual([gone.restored, gone.kept], [[], [{ id: t.report.id, reason: 'its change was undone already' }]])
   } finally {
     await t.stop()
   }

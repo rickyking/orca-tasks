@@ -891,6 +891,8 @@ test('⌘Z in the review: each action taken back one at a time (Accept all shown
   const listed = (await t.worker.request('tasks.list')).tasks
   assert.deepEqual([listed.find((x) => x.id === a.id)?.priority, listed.find((x) => x.id === b.id)?.priority], ['high', 'low'])
   assert.equal((await t.worker.request('tasks.redoTriageStep', { run: run.run, runDate: run.run_date })).review?.rows[c.id], 'skipped')
+  // A panel adds an action, never replaces the history.
+  await assert.rejects(t.worker.request('tasks.triageReview', { run: run.run, patch: { history: [] } }), /only through ⌘Z/)
   // Undo last triage takes back the rest of the run and leaves nothing to step through.
   await t.worker.request('tasks.undoTriage')
   const review = (await t.worker.request('tasks.triageState')).last?.review

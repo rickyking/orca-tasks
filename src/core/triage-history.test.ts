@@ -56,3 +56,12 @@ test('Undo last triage leaves nothing to step through; a review kept by 0.9.3 re
   assert.deepEqual([old.history, old.redo], [[], []])
   assert.deepEqual(patchReview(old, { rows: { b: 'skipped' } }).rows, { a: 'skipped', b: 'skipped' })
 })
+
+test('Redo takes again only the tasks ⌘Z put back', () => {
+  const all: ReviewAction = { label: 'Accept all shown (2 tasks)', items: [{ id: 'a', changes: { priority: 'high' } }, { id: 'b', changes: { priority: 'low' } }], rows: { a: { before: 'pending', after: 'accepted' }, b: { before: 'pending', after: 'accepted' } } }
+  const review = patchReview({ ...emptyReview(true), rows: { a: 'accepted', b: 'accepted' } }, { history: [all] })
+  const after = patchReview(review, undoPatch(review, all, ['b']))
+  assert.deepEqual([after.rows.a, after.rows.b], ['pending', 'accepted'], 'b changed since: its row stays')
+  assert.deepEqual(after.redo?.[0].items.map((i) => i.id), ['a'])
+  assert.deepEqual(Object.keys(after.redo?.[0].rows ?? {}), ['a'])
+})
