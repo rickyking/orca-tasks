@@ -129,6 +129,8 @@ interface TriageView {
   working: boolean
   /** Following a run that was going when the panel came back. */
   joined?: boolean
+  /** The row asking "Delete …?" before its task is deleted (by task id), or null. */
+  confirmDelete?: string | null
 }
 
 const SURFACE = SIDEBAR ? 'sidebar' : 'board'
@@ -2894,7 +2896,8 @@ function triageButton(def: StatusDef, iconOnly: boolean): HTMLElement {
       }
     },
     icon('sparkles', 12),
-    iconOnly ? (waiting ? h('span', { class: 'triage-count' }, String(waiting)) : null) : label
+    // On the board's narrow column head the words are short; the title and the name say it all.
+    iconOnly ? (waiting ? h('span', { class: 'triage-count' }, String(waiting)) : null) : waiting ? `Review (${waiting} waiting)` : label
   )
 }
 
@@ -3085,17 +3088,19 @@ function rowChanges(view: TriageView, s: TriageSuggestion): TriageChanges {
 
 /** Sends accepted rows to the worker in one write; marks each accepted or refused (with why).
  *  Rows stay where they are. */
-async function acceptTriage(view: TriageView, rows: readonly { s: TriageSuggestion; changes: TriageChanges }[]): Promise<void> {
+async function acceptTriage(view: TriageView, rows: readonly { s: TriageSuggestion; changes: TriageChanges; delete?: boolean }[]): Promise<void> {
   const result = view.result
   if (!result || rows.length === 0 || view.working) return
   const review = reviewIn(view)
   view.working = true
   render()
   try {
-    const answer = await request('tasks.applyTriage', { run: result.run, runDate: result.run_date, items: rows.map((r) => ({ id: r.s.id, changes: r.changes, based_on: r.s.based_on })) })
-    for (const t of answer.applied) {
-      review.rows[t.id] = 'accepted'
-      delete review.failed[t.id]
+    const answer = await request('tasks.applyTriage', { run: result.run, runDate: result.run_date, items: rows.map((r) => ({ id: r.s.id, changes: r.changes, based_on: r.s.based_on, ...(r.delete ? { delete: true } : {}) })) })
+    for (const [list, row] of [[answer.applied, 'accepted'], [answer.deleted ?? [], 'deleted']] as const) {
+      for (const t of list) {
+        review.rows[t.id] = row
+        delete review.failed[t.id]
+      }
     }
     for (const k of answer.skipped) {
       review.rows[k.id] = 'pending'
@@ -3182,14 +3187,18 @@ function triageRow(view: TriageView, s: TriageSuggestion): HTMLElement {
   const review = reviewIn(view)
   const rowState = review.rows[s.id] ?? 'pending'
   const changes = rowChanges(view, s)
-  const done = rowState === 'accepted'
+  const deleted = rowState === 'deleted'
+  const done = rowState === 'accepted' || deleted
+  const confirming = view.confirmDelete === s.id && !done
   // Its task changed after the run (by hand, an agent, another panel): the suggestion is stale.
   const stale = !done && !stillApplies(s, taskStamps())
   const editing = rowState === 'editing' && !stale
   const title = (id: string) => state.tasks.find((t) => t.id === id)?.title ?? id
   const closeDef = s.close ? state.statuses.find((d) => d.id === s.close?.state) : null
   const failed = review.failed[s.id]
-  const badge = done
+  const badge = deleted
+    ? h('span', { class: 'row-badge deleted' }, 'Deleted')
+    : done
     ? h('span', { class: 'row-badge ok' }, '✓ Accepted')
     : rowState === 'skipped'
       ? h('span', { class: 'row-badge' }, 'Skipped')
@@ -3206,12 +3215,23 @@ function triageRow(view: TriageView, s: TriageSuggestion): HTMLElement {
     s.close && !done && !stale
       ? h('div', { class: 'triage-flag' }, `Suggests ${s.close.name}: only if you confirm.`, h('button', { class: 'btn sm', disabled: view.working || !closeDef, title: `Move it to ${s.close.name}`, onclick: () => void acceptTriage(view, [{ s, changes: { ...changes, state: s.close?.state as string } }]) }, `Mark ${s.close.name}`))
       : null,
+    s.delete_reason && !done && !stale
+      ? h('div', { class: 'triage-flag' }, `Looks safe to delete: ${s.delete_reason}`, confirming ? null : h('button', { class: 'btn sm', disabled: view.working, title: 'Asks once before it deletes', onclick: () => askDelete(view, s.id) }, 'Delete…'))
+      : null,
     s.duplicates.length
       ? h('div', { class: 'triage-flag' }, `May be the same task as ${s.duplicates.map((id) => `"${title(id)}"`).join(', ')}.`, h('button', { class: 'btn ghost sm', title: 'Open the merge step for these; nothing merges until you press Merge', onclick: () => openMerge([s.id, ...s.duplicates], s.id) }, icon('merge', 12), 'Review merge…'))
       : null,
     h('div', { class: 'suggestion-reason' }, s.reason),
     stale ? h('div', { class: 'hint' }, 'This task changed after the run, so the suggestion is left as it is. Run again to triage it afresh.') : failed && !done ? h('div', { class: 'hint error-text' }, failed) : null,
-    editing || done || stale
+    confirming
+      ? h(
+          'div',
+          { class: 'triage-confirm', role: 'alertdialog', 'aria-label': `Delete ${s.title}?` },
+          h('span', null, `Delete "${s.title}"? Undo last triage puts it back.`),
+          h('button', { class: 'btn danger sm', disabled: view.working, onclick: () => ((view.confirmDelete = null), void acceptTriage(view, [{ s, changes: {}, delete: true }])) }, 'Delete task'),
+          h('button', { class: 'btn ghost sm', onclick: () => askDelete(view, null) }, 'Keep it')
+        )
+      : editing || done || stale
       ? null
       : h(
           'div',
@@ -3220,9 +3240,17 @@ function triageRow(view: TriageView, s: TriageSuggestion): HTMLElement {
           h('button', { class: 'btn ghost sm', disabled: view.working, onclick: () => setRow(view, s.id, 'editing') }, 'Edit'),
           rowState === 'skipped'
             ? h('button', { class: 'btn ghost sm', onclick: () => setRow(view, s.id, 'pending') }, 'Restore')
-            : h('button', { class: 'btn ghost sm', disabled: view.working, onclick: () => setRow(view, s.id, 'skipped') }, 'Skip')
+            : h('button', { class: 'btn ghost sm', disabled: view.working, onclick: () => setRow(view, s.id, 'skipped') }, 'Skip'),
+          h('button', { class: 'btn ghost sm delete-task', disabled: view.working, title: 'Delete the task (asks once; Undo last triage puts it back)', onclick: () => askDelete(view, s.id) }, 'Delete')
         )
   )
+}
+
+/** Asks once, in the row, before deleting its task (`id`), or stops asking (null). */
+function askDelete(view: TriageView, id: string | null): void {
+  view.confirmDelete = id
+  render()
+  if (id) els.main.querySelector<HTMLElement>(`.triage-row[data-id="${CSS.escape(id)}"] .triage-confirm .btn.danger`)?.focus()
 }
 
 /** The rows Accept all shown takes: waiting (not being edited), with something to change. */
@@ -3419,7 +3447,9 @@ function run(action: KeyAction, step?: TriageStep): void {
       render()
       break
     case 'close-triage':
-      closeTriage()
+      // A row asking "Delete …?" is answered No first.
+      if (state.aiTriage?.confirmDelete) state.aiTriage.confirmDelete = null
+      else closeTriage()
       render()
       break
     case 'clear-picked':

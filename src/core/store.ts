@@ -19,9 +19,24 @@ import { applyStatusOp, normalizeStatuses, type StatusOp } from './statuses.ts'
 import { keeperOf, mergeTasks, type MergeChoices } from './merge.ts'
 import { changesProblem, triageNote, withTriageNote, type TriageChanges } from './triage-view.ts'
 import { emptyFile, filterTasks, findTask, isClosed, makeTask, newId, normalizeTask, patchTask, restateTask, sourcesOf, fitStart, storedTask, TaskInputError } from './tasks.ts'
-import { SCHEMA, type Handoff, type NewTask, type ProjectSend, type StatusDef, type Task, type TaskFile, type TaskFilter, type TaskPatch } from './types.ts'
+import { SCHEMA, type LastTriage, type Handoff, type NewTask, type ProjectSend, type StatusDef, type Task, type TaskFile, type TaskFilter, type TaskPatch } from './types.ts'
 
 export const DATA_FILE = 'tasks.json'
+
+/** One accepted suggestion to apply: its changes, or `delete` to delete the task. */
+export interface TriageItem {
+  id: string
+  changes: TriageChanges
+  based_on?: string | null
+  /** Delete the task (the person pressed Delete): the changes are not applied. */
+  delete?: boolean
+}
+
+/** Deletes a task from the file: what `orca-tasks rm` does, also for a task deleted in triage. */
+function removeTask(file: TaskFile, task: Task): Task {
+  file.tasks.splice(file.tasks.indexOf(task), 1)
+  return task
+}
 export const INBOX_FILE = 'inbox.md'
 
 /** `ORCA_TASKS_HOME` when set (tests, a second list), else `~/.orca-tasks`. */
@@ -417,13 +432,20 @@ export class TaskStore {
    * is skipped with the reason; the rest apply. What they were before is kept so `undoTriage`
    * puts them back: accepting more of the same run adds to that.
    */
-  async applyTriage(run: string, items: readonly { id: string; changes: TriageChanges; based_on?: string | null }[], runDate: string): Promise<{ applied: Task[]; skipped: { id: string; reason: string }[] }> {
+  async applyTriage(run: string, items: readonly TriageItem[], runDate: string): Promise<{ applied: Task[]; deleted: Task[]; skipped: { id: string; reason: string }[] }> {
     const orca = await Promise.resolve(this.orcaProjects()).catch(() => [] as readonly OrcaProject[])
     return this.mutate((file) => {
       const statuses = file.statuses ?? normalizeStatuses(undefined)
       const applied: Task[] = []
+      const deleted: Task[] = []
       const skipped: { id: string; reason: string }[] = []
       const entries = file.last_triage?.run === run ? [...file.last_triage.entries] : []
+      /** What undo puts back for this task: its copy from before the run's first change to it. */
+      const keepBefore = (task: Task, entry: LastTriage['entries'][number]) => {
+        const earlier = entries.findIndex((e) => e.id === task.id)
+        if (earlier === -1) entries.push(entry)
+        else entries[earlier] = { ...entry, before: entries[earlier].before }
+      }
       for (const item of items) {
         const task = file.tasks.find((t) => t.id === item.id)
         if (!task) {
@@ -432,6 +454,14 @@ export class TaskStore {
         }
         if (item.based_on && item.based_on !== task.updated_at) {
           skipped.push({ id: item.id, reason: 'it changed after the suggestion was made; run triage again' })
+          continue
+        }
+        if (item.delete) {
+          // As `orca-tasks rm` deletes it; undo puts it back at the same place.
+          const index = file.tasks.indexOf(task)
+          removeTask(file, task)
+          keepBefore(task, { id: task.id, at: '', before: task, deleted: true, index })
+          deleted.push(task)
           continue
         }
         const problem = changesProblem(item.changes, statuses)
@@ -448,19 +478,17 @@ export class TaskStore {
           continue
         }
         file.tasks[file.tasks.indexOf(task)] = next
-        const earlier = entries.findIndex((e) => e.id === task.id)
-        if (earlier === -1) entries.push({ id: task.id, at: next.updated_at, before: task })
-        else entries[earlier] = { ...entries[earlier], at: next.updated_at }
+        keepBefore(task, { id: task.id, at: next.updated_at, before: task })
         applied.push(next)
       }
-      if (applied.length === 0) return { result: { applied, skipped }, write: false as const }
+      if (applied.length === 0 && deleted.length === 0) return { result: { applied, deleted, skipped }, write: false as const }
       file.last_triage = { run, entries }
-      return { applied, skipped }
+      return { applied, deleted, skipped }
     })
   }
 
-  /** Undoes the latest accepted AI triage: puts each task it changed back as it was, except a
-   *  task deleted or changed since (named in `kept`). */
+  /** Undoes the latest accepted AI triage: puts each task it changed back as it was, and each task
+   *  it deleted back at its place, except a task deleted or changed since (named in `kept`). */
   async undoTriage(): Promise<{ run: string; restored: Task[]; kept: { id: string; reason: string }[] }> {
     return this.mutate((file) => {
       const last = file.last_triage
@@ -468,7 +496,18 @@ export class TaskStore {
       const statuses = file.statuses ?? normalizeStatuses(undefined)
       const restored: Task[] = []
       const kept: { id: string; reason: string }[] = []
-      for (const entry of last.entries) {
+      // Deleted tasks go back first, lowest place first, so each lands where it was.
+      const back = last.entries.filter((e) => e.deleted).sort((a, b) => (a.index ?? Infinity) - (b.index ?? Infinity))
+      for (const entry of back) {
+        const before = normalizeTask(entry.before, statuses)
+        if (file.tasks.some((t) => t.id === entry.id)) kept.push({ id: entry.id, reason: 'a task with its id is in the list again' })
+        else if (!before) kept.push({ id: entry.id, reason: 'its earlier copy could not be read' })
+        else {
+          file.tasks.splice(Math.min(entry.index ?? file.tasks.length, file.tasks.length), 0, before)
+          restored.push(before)
+        }
+      }
+      for (const entry of last.entries.filter((e) => !e.deleted)) {
         const at = file.tasks.findIndex((t) => t.id === entry.id)
         if (at === -1) kept.push({ id: entry.id, reason: 'deleted since' })
         else if (file.tasks[at].updated_at !== entry.at) kept.push({ id: entry.id, reason: `"${file.tasks[at].title}" changed since; edit it by hand` })
@@ -509,11 +548,7 @@ export class TaskStore {
   }
 
   async remove(id: string): Promise<Task> {
-    return this.mutate((file) => {
-      const task = findTask(file.tasks, id)
-      file.tasks.splice(file.tasks.indexOf(task), 1)
-      return task
-    })
+    return this.mutate((file) => removeTask(file, findTask(file.tasks, id)))
   }
 
   /** Adds every task line of `text` (the Simple Todo inbox format). A line whose start is after

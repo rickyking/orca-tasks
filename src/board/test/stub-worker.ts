@@ -58,7 +58,7 @@ const PROJECTS = [
 ]
 const calls: { name: string; input: unknown }[] = []
 /** The last accepted triage, as the store keeps it: each task as it was. */
-let lastTriage: { run: string; before: Task[] } | null = null
+let lastTriage: { run: string; before: { task: Task; index?: number }[] } | null = null
 /** The run kept, as triage-suggestions.json holds it (with the person's review). */
 let triageFile: TriageResult | null = null
 /** The run going, as the worker holds it: it outlives the page. `until` is when it answers. */
@@ -134,19 +134,20 @@ function triageSuggestions(state: string) {
         't-reply001': { changes: { start: '2026-11-25' }, reason: 'Overdue reply; start Wed 2026-11-25, the first free morning.', confidence: 0.88 },
         't-roadmap1': { changes: { start: '2026-11-25', due: '2026-11-26' }, due_from: 'Comments due before the Thursday call', reason: 'The notes ask for comments before the Thursday call (Thu 2026-11-26).', confidence: 0.81 },
         't-tls00001': { changes: { priority: 'high' }, reason: 'An expiring certificate takes the site down; due Mon 2026-11-30.', confidence: 0.9 },
-        't-launch01': { changes: {}, duplicates: ['t-roadmap1'], reason: 'Overlaps with the roadmap review; check before planning twice.', confidence: 0.55 }
+        't-launch01': { changes: {}, duplicates: ['t-roadmap1'], reason: 'Overlaps with the roadmap review; check before planning twice.', confidence: 0.55 },
+        't-scratch1': { changes: {}, delete_reason: 'An empty test task: its title is "test" and it has no notes.', reason: 'Not a real task.', confidence: 0.82 }
       }
     : {
         't-alice': { changes: { priority: 'high', start: '2026-11-24' }, reason: 'A reply someone waits on, due Tue 2026-11-24.', confidence: 0.9 },
         't-memo': { changes: { start: '2026-11-25' }, reason: 'Due Wed 2026-11-25.', confidence: 0.8 },
-        't-plan': { changes: { priority: 'low' }, close: { state: 'cancelled', name: 'Cancelled', kind: 'cancelled' }, reason: 'The plan was replaced.', confidence: 0.6 }
+        't-plan': { changes: { priority: 'low' }, close: { state: 'cancelled', name: 'Cancelled', kind: 'cancelled' }, delete_reason: 'Another plan replaced it.', reason: 'The plan was replaced.', confidence: 0.6 }
       }
   return tasks
     .filter((t) => t.state === state && plan[t.id])
     .map((t) => {
       const p = plan[t.id]
       const def = currentStatus(t, statuses)
-      return { id: t.id, title: t.title, before: { priority: t.priority, start: t.start ?? null, due: t.due, state: def.id, state_name: def.name, waiting_on: t.waiting_on, project: t.project }, changes: p.changes, due_from: p.due_from ?? null, close: p.close ?? null, duplicates: p.duplicates ?? [], reason: p.reason, confidence: p.confidence, based_on: t.updated_at }
+      return { id: t.id, title: t.title, before: { priority: t.priority, start: t.start ?? null, due: t.due, state: def.id, state_name: def.name, waiting_on: t.waiting_on, project: t.project }, changes: p.changes, due_from: p.due_from ?? null, close: p.close ?? null, delete_reason: p.delete_reason ?? null, duplicates: p.duplicates ?? [], reason: p.reason, confidence: p.confidence, based_on: t.updated_at }
     })
 }
 const listeners = new Map<string, ((payload: unknown) => void)[]>()
@@ -290,33 +291,48 @@ const handlers: Record<string, (input: never) => unknown> = {
     return { cancelled: running }
   },
   // What TaskStore.applyTriage does, without the file: each as an edit, a line in the notes.
-  'tasks.applyTriage': (input: { run: string; runDate: string; items: { id: string; changes: TriageChanges; based_on?: string }[] }) => {
+  'tasks.applyTriage': (input: { run: string; runDate: string; items: { id: string; changes: TriageChanges; based_on?: string; delete?: boolean }[] }) => {
     const applied: Task[] = []
+    const deleted: Task[] = []
     const skipped: { id: string; reason: string }[] = []
-    const before: Task[] = lastTriage?.run === input.run ? [...lastTriage.before] : []
+    const before = lastTriage?.run === input.run ? [...lastTriage.before] : []
     for (const item of input.items) {
       const at = find(item.id)
+      const was = tasks[at]
       try {
-        const next = patchTask(tasks[at], { ...item.changes, notes: withTriageNote(tasks[at].notes, triageNote(item.changes, statuses, input.runDate)) }, stamp(), [], statuses)
-        if (!before.some((t) => t.id === item.id)) before.push(tasks[at])
-        tasks[at] = next
-        applied.push(next)
+        if (item.delete) {
+          tasks.splice(at, 1)
+          deleted.push(was)
+        } else {
+          tasks[at] = patchTask(was, { ...item.changes, notes: withTriageNote(was.notes, triageNote(item.changes, statuses, input.runDate)) }, stamp(), [], statuses)
+          applied.push(tasks[at])
+        }
+        const earlier = before.findIndex((b) => b.task.id === item.id)
+        if (earlier === -1) before.push({ task: was, ...(item.delete ? { index: at } : {}) })
+        else if (item.delete) before[earlier] = { ...before[earlier], index: at }
       } catch (error) {
         skipped.push({ id: item.id, reason: (error as Error).message })
       }
     }
-    if (applied.length) lastTriage = { run: input.run, before }
-    changeReview(input.run, (review) => markRows(review, applied.map((t) => t.id), true))
+    if (applied.length || deleted.length) lastTriage = { run: input.run, before }
+    changeReview(input.run, (review) => markRows(review, applied.map((t) => t.id), 'accepted'))
+    changeReview(input.run, (review) => markRows(review, deleted.map((t) => t.id), 'deleted'))
     keep()
     changed()
-    return { applied, skipped }
+    return { applied, deleted, skipped }
   },
+  // As TaskStore.undoTriage: deleted tasks back at their place, lowest first, then the others.
   'tasks.undoTriage': () => {
     if (!lastTriage) throw new Error('there is no AI triage to undo')
     const run = lastTriage.run
-    const restored = lastTriage.before.map((t) => (tasks[find(t.id)] = t))
+    const restored: Task[] = []
+    for (const b of lastTriage.before.filter((x) => x.index !== undefined).sort((x, y) => (x.index as number) - (y.index as number))) {
+      tasks.splice(Math.min(b.index as number, tasks.length), 0, b.task)
+      restored.push(b.task)
+    }
+    for (const b of lastTriage.before.filter((x) => x.index === undefined)) restored.push((tasks[find(b.task.id)] = b.task))
     lastTriage = null
-    changeReview(run, (review) => markRows(review, restored.map((t) => t.id), false))
+    changeReview(run, (review) => markRows(review, restored.map((t) => t.id), 'pending'))
     keep()
     changed()
     return { run, restored, kept: [] }

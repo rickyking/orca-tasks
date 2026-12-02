@@ -1652,6 +1652,68 @@ test('Triage with AI comes back: a run going when the panel is left shows again 
   }
 })
 
+test('Delete in the triage review: asks once in the row, Keep it and Esc keep the task, Accept all shown never deletes, undo puts the task back in its place, and a deleted row comes back as deleted', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
+  const { server, port } = await serve()
+  const browser = await Browser.open()
+  const base = `http://127.0.0.1:${port}`
+  const row = (id: string) => browser.eval<string>(`document.querySelector('.triage-row[data-id="${id}"]')?.textContent ?? ''`)
+  const inRow = (id: string, label: string) => browser.eval(`(() => { const b = [...document.querySelectorAll('.triage-row[data-id="${id}"] button')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error('no ${label} on ${id}'); b.click() })()`)
+  const press = (label: string) => browser.eval(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.getAttribute('aria-label') === ${JSON.stringify(label)} || x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error('no button ' + ${JSON.stringify(label)}); b.click() })()`)
+  const ids = () => browser.eval<string[]>(`window.__tasks.map((t) => t.id)`)
+  const applied = async () => (await browser.eval<{ items: { id: string; delete?: boolean }[] }[]>(CALLS('tasks.applyTriage'))).map((c) => c.items.map((i) => `${i.id}${i.delete ? ':delete' : ''}`))
+  try {
+    await browser.load(`${base}/sidebar?keep`, 420, 1000)
+    const order = await ids()
+    await press('Triage with AI: To Do')
+    await sleep(500)
+    // The AI's flag: shown with its reason; only the person's press deletes.
+    assert.match(await row('t-plan'), /Looks safe to delete: Another plan replaced it\./)
+    // Delete asks once, in the row; Keep it keeps the task.
+    await inRow('t-alice', 'Delete')
+    await sleep(50)
+    assert.match(await row('t-alice'), /Delete "Reply to Alice"\? Undo last triage puts it back\./)
+    assert.equal(await browser.eval(`document.activeElement?.textContent`), 'Delete task', 'the confirm takes the focus')
+    await inRow('t-alice', 'Keep it')
+    await sleep(50)
+    assert.doesNotMatch(await row('t-alice'), /Delete "Reply to Alice"\?/)
+    // Esc answers No before it closes the review.
+    await inRow('t-alice', 'Delete')
+    await sleep(50)
+    await browser.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    await sleep(100)
+    assert.doesNotMatch(await row('t-alice'), /Delete "Reply to Alice"\?/)
+    assert.notEqual(await row('t-alice'), '', 'the review is still shown')
+    assert.deepEqual(await applied(), [], 'nothing deleted by asking')
+    // Delete task: the task goes, the row says Deleted.
+    await inRow('t-alice', 'Delete')
+    await sleep(50)
+    await inRow('t-alice', 'Delete task')
+    await sleep(200)
+    assert.deepEqual(await applied(), [['t-alice:delete']])
+    assert.equal((await ids()).includes('t-alice'), false)
+    assert.match(await row('t-alice'), /Deleted/)
+    // Leaving and coming back while rows still wait: the deleted row is shown as deleted.
+    await browser.send('Page.navigate', { url: `${base}/sidebar?keep` })
+    await sleep(600)
+    assert.match(await row('t-alice'), /Deleted/)
+    // Accept all shown never deletes, also the task the AI flagged.
+    await press('Accept all shown')
+    await sleep(200)
+    assert.deepEqual((await applied()).at(-1)?.sort(), ['t-memo', 't-plan'])
+    assert.equal((await ids()).includes('t-plan'), true)
+    // Undo last triage: the deleted task back in its place, with the run's other changes undone.
+    await press('Undo last triage')
+    await sleep(200)
+    assert.deepEqual(await ids(), order)
+    assert.doesNotMatch(await row('t-alice'), /Deleted/)
+    assert.equal(await browser.eval(`window.__tasks.find((t) => t.id === 't-memo').start ?? null`), null)
+  } finally {
+    await browser.close()
+    server.close()
+  }
+})
+
 // AGENT_TASKS_README_SHOTS=docs/screenshots npm run test:browser
 const README_SHOTS = process.env.AGENT_TASKS_README_SHOTS
 test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome found (set CHROME_BIN)' : !README_SHOTS ? 'set AGENT_TASKS_README_SHOTS=<folder> to take them' : false }, async () => {
@@ -1725,19 +1787,48 @@ test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome foun
       await browser.eval(`document.querySelector('.card[data-id="t-notes001"] .status-button').click()`)
       await sleep(300)
       await save(`triage-board-${theme}`)
-      // Triage with AI: the action on the To Do column, then the review list with one accepted.
+      // Triage with AI: the action on the To Do column.
+      const reviewRow = (id: string, label: string) => browser.eval(`[...document.querySelectorAll('.triage-row[data-id="${id}"] button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)}).click()`)
       await browser.load(`${base}/board?demo&theme=${theme}`, 1400, 860)
       await clickButton('', 'Board')
       await sleep(200)
       await browser.eval(`document.querySelector('.column-head .triage-ai').focus()`)
       await sleep(100)
       await save(`ai-triage-action-${theme}`)
+      // The review list: one accepted, one skipped, and a task the AI flagged, asking before Delete.
+      await browser.load(`${base}/board?demo&theme=${theme}`, 1280, 1180)
+      await clickButton('', 'Board')
+      await sleep(200)
       await browser.eval(`document.querySelector('.column-head .triage-ai').click()`)
       await sleep(600)
-      await browser.eval(`[...document.querySelectorAll('.triage-row[data-id="t-tls00001"] button')].find((b) => b.textContent.trim() === 'Accept').click()`)
+      await reviewRow('t-tls00001', 'Accept')
       await sleep(300)
+      await reviewRow('t-launch01', 'Skip')
+      await reviewRow('t-scratch1', 'Delete…')
+      await sleep(200)
       await browser.eval(`document.activeElement?.blur()`)
       await save(`ai-triage-review-${theme}`)
+      // Coming back to a run still going: its progress shows again.
+      await browser.load(`${base}/board?demo&keep&theme=${theme}`, 1280, 700)
+      await browser.eval(`window.__triageDelay = 60000`)
+      await browser.eval(`document.querySelector('.triage-ai').click()`)
+      await sleep(300)
+      await browser.send('Page.navigate', { url: `${base}/board?demo&keep&theme=${theme}` })
+      await sleep(2300)
+      await save(`ai-triage-running-${theme}`)
+      await browser.eval(`window.orca.plugin.request('tasks.cancelTriage')`)
+      await browser.eval(`sessionStorage.clear()`)
+      // Closed with rows waiting: the To Do column offers them back.
+      await browser.load(`${base}/board?demo&theme=${theme}`, 1400, 860)
+      await clickButton('', 'Board')
+      await sleep(200)
+      await browser.eval(`document.querySelector('.column-head .triage-ai').click()`)
+      await sleep(600)
+      await reviewRow('t-tls00001', 'Accept')
+      await sleep(300)
+      await clickButton('.ai-triage', 'Close')
+      await sleep(300)
+      await save(`ai-triage-waiting-${theme}`)
       // Where to open the board: ▾ beside the sidebar's Board button.
       await browser.load(`${base}/sidebar?demo&theme=${theme}`, 380, 800)
       await browser.eval(`document.querySelector('[aria-label="Where to open the board"]').click()`)

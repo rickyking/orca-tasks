@@ -1,8 +1,9 @@
 // AI triage: Claude Code reads the tasks in one status (To Do unless another is named) and suggests,
 // per task, a priority, a planned start day, a due day (only one the task's own text gives), a move
-// to a hold status (with what it waits on), a project, or a flag to close it or to merge it. Nothing
-// is changed here: the person accepts suggestions (the panel's review list, or
-// `orca-tasks apply-triage`), and the store applies them as an edit would (store.applyTriage).
+// to a hold status (with what it waits on), a project, or a flag to close, merge or delete it.
+// Nothing is changed here: the person accepts suggestions (the panel's review list, or
+// `orca-tasks apply-triage`), and the store applies them as an edit would (store.applyTriage); a
+// task is deleted only when the person presses Delete (or passes --delete).
 //
 // The agent runs as Suggest merges runs it (suggest.ts, runAgent): `claude --print` once per batch
 // of tasks, no tools, no MCP servers, no saved session, in the temp folder, the prompt on standard
@@ -136,11 +137,12 @@ export function triagePrompt(batch: readonly TriageInput[], ctx: PromptContext):
     `- status: "${names('hold').join('" or "')}" when the task says it waits on someone or something, with waiting_on saying on what. "${[...names('done'), ...names('cancelled')].join('" or "')}" only when the task\'s text says it is finished or no longer needed; the person confirms that one.`,
     `- project: only one of these projects, when the task clearly belongs to it: ${JSON.stringify(ctx.projects)}.`,
     '- duplicate_of: ids of other tasks in this list that are the same job written twice.',
+    '- delete: one short line saying why the task looks safe to delete, only when it is plainly not a real task (an empty or test task such as "test" or "asdf") or its own text says it is obsolete or no longer needed. The person decides; when in doubt, leave it out. A task that is finished is Done, not deleted.',
     '- reason: one short line (under 140 characters) saying why. Write any day as it is in the calendar ("Wed 2026-12-02"), never as a relative word like today, tomorrow or next week. When you give a due day, say where in the task it comes from.',
     '- confidence: 0 to 1, how sure you are.',
     '',
     'Answer with JSON only, no other text, in exactly this shape:',
-    '{"suggestions":[{"id":"t-...","priority":"high","start":"YYYY-MM-DD","due":null,"due_from":null,"status":null,"waiting_on":null,"project":null,"duplicate_of":[],"reason":"one short line","confidence":0.8}]}',
+    '{"suggestions":[{"id":"t-...","priority":"high","start":"YYYY-MM-DD","due":null,"due_from":null,"status":null,"waiting_on":null,"project":null,"duplicate_of":[],"delete":null,"reason":"one short line","confidence":0.8}]}',
     'Use null (or leave the field out) for anything that should stay as it is. If there is nothing to suggest, answer {"suggestions":[]}.',
     '',
     `Calendar: ${calendar.join(', ')}`,
@@ -283,7 +285,12 @@ export function parseTriage(output: string, batch: readonly TriageInput[], ctx: 
       else if (!duplicates.includes(other)) duplicates.push(other)
     }
 
-    if (Object.keys(changes).length === 0 && !close && duplicates.length === 0) continue
+    let deleteReason: string | null = null
+    if (typeof s.delete === 'string' && s.delete.trim() !== '') deleteReason = line(s.delete, 160)
+    else if (s.delete === true) deleteReason = 'It looks safe to delete.'
+    else if (s.delete !== undefined && s.delete !== null && s.delete !== false && s.delete !== '') drop('a delete flag that is not a reason; dropped.')
+
+    if (Object.keys(changes).length === 0 && !close && duplicates.length === 0 && !deleteReason) continue
     const def = currentStatus(task, ctx.statuses)
     suggestions.push({
       id,
@@ -292,6 +299,7 @@ export function parseTriage(output: string, batch: readonly TriageInput[], ctx: 
       changes,
       due_from: changes.due ? line(s.due_from, 200) : null,
       close,
+      delete_reason: deleteReason,
       duplicates,
       reason: line(s.reason, 200) || 'No reason given.',
       confidence: confidenceOf(s.confidence),

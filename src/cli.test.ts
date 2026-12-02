@@ -698,3 +698,32 @@ test('suggest-triage prints checked suggestions and changes nothing; apply-triag
     await t.done()
   }
 })
+
+test('apply-triage --delete: only with ids, never with --all; --all never deletes; --undo puts the deleted task back', async () => {
+  const t = await setup(new Date(2026, 11, 1, 10))
+  try {
+    const keepIt = (await t.cli('add', 'Write the quarterly report', '--json')).json.task
+    const scratch = (await t.cli('add', 'test', '--notes', 'asdf', '--json')).json.task
+    const answer = JSON.stringify({ suggestions: [{ id: keepIt.id, priority: 'high', reason: 'Big', confidence: 0.9 }, { id: scratch.id, delete: 'An empty test task.', reason: 'Test', confidence: 0.8 }] })
+    Object.assign(t.env, { ORCA_TASKS_SUGGEST_AGENT: await stubAgent(t.home), STUB_MODE: 'echo', STUB_ANSWER: answer, PATH: process.env.PATH ?? '' })
+    const text = await t.cli('suggest-triage')
+    assert.match(text.stdout, /flag: looks safe to delete: An empty test task\. \(only with apply-triage .* --delete\)/)
+    const all = await t.cli('apply-triage', '--all', '--json')
+    assert.deepEqual([all.json.applied.map((x: any) => x.id), all.json.deleted], [[keepIt.id], []], 'Accept all never deletes')
+    assert.equal((await t.cli('get', scratch.id, '--json')).code, 0)
+    assert.equal((await t.cli('apply-triage', '--all', '--delete')).code, 2, '--delete never with --all')
+    assert.equal((await t.cli('apply-triage', scratch.id, '--delete', '--confirm-close')).code, 2)
+    const listed = (await t.cli('list', '--json')).json.tasks.map((x: any) => x.id)
+    const gone = await t.cli('apply-triage', scratch.id, '--delete')
+    assert.equal(gone.code, 0, gone.stderr)
+    assert.match(gone.stdout, /Deleted 1 task in AI triage:[\s\S]*Undo with: orca-tasks apply-triage --undo/)
+    assert.equal((await t.cli('get', scratch.id)).code, 3, 'deleted, as rm deletes')
+    assert.equal(JSON.parse(await readFile(join(t.home, 'triage-suggestions.json'), 'utf8')).review.rows[scratch.id], 'deleted')
+    const undo = await t.cli('apply-triage', '--undo', '--json')
+    assert.deepEqual(undo.json.restored.map((x: any) => x.id).sort(), [keepIt.id, scratch.id].sort())
+    assert.deepEqual((await t.cli('list', '--json')).json.tasks.map((x: any) => x.id), listed, 'back, in the same order')
+    assert.deepEqual((await t.cli('get', scratch.id, '--json')).json.task, scratch, 'back exactly')
+  } finally {
+    await t.done()
+  }
+})

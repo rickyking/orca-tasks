@@ -78,20 +78,28 @@ within a couple of seconds, and when you tick one off the bot sees that too.
 
 ![The triage menu of a card on the board: its status, priority, start and due, each one-click day written with its weekday and its key beside it](docs/screenshots/triage-board-light.png)
 
+*Quick triage: the status dot on a task sets its status, priority, start and due in one menu.*
+
 Everything is described in detail in the [reference](docs/reference.md).
 
 ## Triage with AI
 
 ![The board's To Do column with its Triage with AI button](docs/screenshots/ai-triage-action-light.png)
 
+*Triage with AI sits on the To Do column (✦ on the sidebar's To Do header).*
+
 **Triage with AI** (✦ on the sidebar's To Do header, **Triage with AI** on the board's To Do
 column) asks Claude Code about every task in To Do, then shows a review list in place of the list
 or the board. While Claude Code works, the panel shows how long it has taken; **Cancel** stops it.
 
 - **Per task**, its suggested changes as before → after (`Start — → Wed 2026-12-02`), a one-line
-  reason and a confidence, with **Accept**, **Edit** and **Skip**. **Accept all shown** takes
-  every row still waiting, in one write; rows stay where they are when accepted. **Undo last
-  triage** puts back what you accepted from the run, in one step.
+  reason and a confidence, with **Accept**, **Edit**, **Skip** and **Delete**. **Accept all
+  shown** takes every row still waiting, in one write, and never deletes; rows stay where they
+  are when accepted. **Undo last triage** puts back what you accepted and deleted from the run, in
+  one step.
+- **Delete** asks once, in the row ("Delete …? Undo last triage puts it back."), then deletes the
+  task as `orca-tasks rm` does. Claude Code may flag a task as **Looks safe to delete** (an empty
+  test task, one its own text calls obsolete) with its reason; only your press deletes it.
 - **What it can change**: the priority; the planned start day, spread by priority and by the work
   already planned; the due day, only when the task's own text gives one (the row says which
   words); a move to Pending, with what it waits on; the project, only one of yours. **Done** or
@@ -100,11 +108,21 @@ or the board. While Claude Code works, the panel shows how long it has taken; **
   due day the task's text does not give are dropped, and the list says what was dropped.
 - **Leave and come back**: the run goes on while the panel is hidden, and the review comes back as
   you left it while rows still wait. After **Close**, the To Do header offers **Review last
-  triage (N waiting)**.
+  triage (N waiting)** (on the board: **Review (N waiting)**).
 - Each accepted task gets a line in its notes: `AI triage Tue 2026-12-01: priority high, start
   Wed 2026-12-02`.
 
-![The review list: each task's changes as before → after, the reason, Accept, Edit and Skip; one accepted](docs/screenshots/ai-triage-review-light.png)
+![The review list: each task's changes as before → after with the reason; one accepted, one skipped, and a task Claude Code flagged as safe to delete, asking once before Delete](docs/screenshots/ai-triage-review-light.png)
+
+*The review: each task's changes as before → after with the reason, and Accept, Edit, Skip and Delete; Accept all shown and Undo last triage at the top.*
+
+![A run in progress shown again after leaving the panel and coming back](docs/screenshots/ai-triage-running-dark.png)
+
+*Leave and come back: a run still going shows its progress again, then its review.*
+
+![The To Do column offering the closed review's waiting rows: Review (5 waiting)](docs/screenshots/ai-triage-waiting-light.png)
+
+*After Close, the To Do header offers the rows still waiting.*
 
 From a terminal or an agent:
 

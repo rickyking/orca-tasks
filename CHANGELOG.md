@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.9.2
+
+**Delete a task from the triage review**
+
+Updating does not ask you to approve the plugin again: the manifest changes only its version and
+its screenshots. The task file keeps its format: `last_triage` entries of deleted tasks carry
+`deleted` and `index`, which 0.9.1 reads (as a task deleted since).
+
+- **Delete** on each row of the Triage with AI review, beside Accept, Edit and Skip. It asks once
+  in the row ("Delete …? Undo last triage puts it back.", **Delete task** or **Keep it**; Esc keeps
+  it), then deletes the task as `orca-tasks rm` does, and the row shows Deleted. A row deleted and
+  left shows as deleted when the panel comes back.
+- **Undo last triage** puts deleted tasks back exactly as they were (id, fields, notes, history)
+  at their place in the list, together with the run's other changes.
+- **Claude Code may flag, never act.** It may mark a task **Looks safe to delete** (an empty test
+  task, one whose own text says it is obsolete) with a reason; the flag has a **Delete…** button
+  that asks as Delete does. **Accept all shown** never deletes. Duplicates still go through the
+  merge step.
+- **CLI.** `orca-tasks apply-triage <id...> --delete` deletes those tasks (only with ids; refused
+  with `--all` and with `--confirm-close`); `suggest-triage` prints the delete flags;
+  `apply-triage --undo` puts deleted tasks back.
+- **Screenshots** introduce quick triage, Triage with AI, the review list, coming back to a
+  review, and Review last triage on the To Do header, in light and dark.
+- The review rows have no keys of their own, so Delete has no key either.
+- Tests: the delete flag parsed and checked; delete and undo in the store (a deleted task back
+  exactly, at its place, with the run's other changes); the CLI's flags; the worker's review
+  marks; in Chrome, Delete with its confirm, Keep it and Esc, Accept all shown never deleting,
+  undo, and a deleted row after coming back.
+
 ## 0.9.1
 
 **Triage with AI comes back when you return to the panel**

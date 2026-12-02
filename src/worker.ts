@@ -39,7 +39,7 @@ import { writeProjectsCache } from './core/orca-projects.ts'
 import { checkNavLog, NAV_LOG_PER_MINUTE, NAV_LOG_SETTING, navLine, navStartLine } from './core/nav-log.ts'
 import type { BotOffer, ProjectOffer, ProjectPrefs, SendPrefs, TaskPaths, TriageRunning } from './protocol.ts'
 
-export const VERSION = '0.9.1'
+export const VERSION = '0.9.2'
 const TICK_MS = 2_000
 const STATUS_ITEM = 'today'
 const SIMPLE_TODO_SETTING = 'takeSimpleTodoInbox'
@@ -912,20 +912,22 @@ export function createWorker(options: WorkerOptions = {}) {
       // The review follows: applied rows accepted, refused ones waiting with why.
       await onTriageFile(() =>
         changeReview(home, run, (review) => {
-          const patch = markRows(review, result.applied.map((t) => t.id), true)
+          const accepted = markRows(review, result.applied.map((t) => t.id), 'accepted')
+          const removed = markRows(review, result.deleted.map((t) => t.id), 'deleted')
+          const patch = { rows: { ...accepted.rows, ...removed.rows }, failed: { ...accepted.failed, ...removed.failed } }
           // A refused row waits again with why, unless it was accepted already (a second press).
-          const refused = result.skipped.filter((k) => review.rows[k.id] !== 'accepted')
+          const refused = result.skipped.filter((k) => review.rows[k.id] !== 'accepted' && review.rows[k.id] !== 'deleted')
           return { ...patch, failed: { ...patch.failed, ...Object.fromEntries(refused.map((k) => [k.id, k.reason])) }, rows: { ...patch.rows, ...Object.fromEntries(refused.map((k) => [k.id, 'pending' as const])) } }
         })
       ).catch(() => null)
-      orca.log(`triage: applied ${result.applied.length}${result.skipped.length ? `, skipped ${result.skipped.length}` : ''}`)
+      orca.log(`triage: applied ${result.applied.length}${result.deleted.length ? `, deleted ${result.deleted.length}` : ''}${result.skipped.length ? `, skipped ${result.skipped.length}` : ''}`)
       await refresh(true)
       return result
     })
 
     orca.panels.handle('tasks.undoTriage', async () => {
       const result = await store.undoTriage()
-      await onTriageFile(() => changeReview(home, result.run, (review) => markRows(review, result.restored.map((t) => t.id), false))).catch(() => null)
+      await onTriageFile(() => changeReview(home, result.run, (review) => markRows(review, result.restored.map((t) => t.id), 'pending'))).catch(() => null)
       orca.log(`triage: undid ${result.restored.length}`)
       await refresh(true)
       return result

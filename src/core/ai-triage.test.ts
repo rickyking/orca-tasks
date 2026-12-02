@@ -325,3 +325,54 @@ test('the file keeps last_triage as an optional field that 0.8.0 reads and keeps
     await t.stop()
   }
 })
+
+test('the delete flag: a reason is kept for the person to act on, never as a change; a flag that is not a reason is dropped', async () => {
+  const t = await setup()
+  try {
+    const tasks = (await t.store.read()).tasks
+    const batch = triageInputs(tasks, 'todo')
+    const answer = JSON.stringify({
+      suggestions: [
+        { id: t.cleanup.id, delete: 'Its notes say it is done already; nothing is left to do.', reason: 'Obsolete', confidence: 0.7 },
+        { id: t.invoice.id, delete: true, priority: 'high', reason: 'Bill', confidence: 0.7 },
+        { id: t.review.id, delete: 42, reason: 'Odd', confidence: 0.5 }
+      ]
+    })
+    const { suggestions, warnings } = parseTriage(answer, batch, ctx(tasks))
+    const by = new Map(suggestions.map((s) => [s.id, s]))
+    assert.deepEqual([by.get(t.cleanup.id)?.delete_reason, by.get(t.cleanup.id)?.changes], ['Its notes say it is done already; nothing is left to do.', {}])
+    assert.deepEqual([by.get(t.invoice.id)?.delete_reason, by.get(t.invoice.id)?.changes], ['It looks safe to delete.', { priority: 'high' }])
+    assert.equal(by.has(t.review.id), false, 'nothing else to say: no suggestion')
+    assert.match(warnings.join('\n'), /a delete flag that is not a reason; dropped/)
+    assert.match(triagePrompt(batch, { runDate: '2026-12-01', status: statuses[0], statuses, projects: [], workload: [] }), /- delete: one short line saying why the task looks safe to delete/)
+  } finally {
+    await t.stop()
+  }
+})
+
+test('delete in a triage run: as rm does, undone with the run\'s other changes, the task back exactly and at its place', async () => {
+  const t = await setup()
+  try {
+    await t.store.update(t.review.id, { notes: 'Waiting on the draft.\n- [ ] read it', tags: ['docs'] })
+    const before = (await t.store.read()).tasks
+    const reviewBefore = before.find((x) => x.id === t.review.id) as Task
+    const place = before.indexOf(reviewBefore)
+    t.tick()
+    const first = await t.store.applyTriage('run-1', [{ id: t.report.id, changes: { priority: 'high' } }], '2026-12-01')
+    t.tick()
+    const second = await t.store.applyTriage('run-1', [{ id: t.review.id, changes: {}, delete: true, based_on: reviewBefore.updated_at }, { id: t.invoice.id, changes: { start: 'nonsense' }, delete: true }], '2026-12-01')
+    assert.deepEqual([first.applied.length, second.deleted.map((x) => x.id).sort()], [1, [t.invoice.id, t.review.id].sort()], 'delete ignores the changes')
+    const gone = (await t.store.read()).tasks
+    assert.equal(gone.some((x) => x.id === t.review.id || x.id === t.invoice.id), false)
+    assert.deepEqual((await t.store.read()).last_triage?.entries.map((e) => [e.id, e.deleted ?? false]), [[t.report.id, false], [t.review.id, true], [t.invoice.id, true]])
+    const undo = await t.store.undoTriage()
+    assert.deepEqual(undo.restored.map((x) => x.id).sort(), [t.report.id, t.review.id, t.invoice.id].sort())
+    const after = (await t.store.read()).tasks
+    assert.deepEqual(after.map((x) => x.id), before.map((x) => x.id), 'every task back in its place')
+    assert.deepEqual(after.find((x) => x.id === t.review.id), reviewBefore, 'the deleted task back exactly: id, fields, notes, history')
+    assert.equal(after.indexOf(after.find((x) => x.id === t.review.id) as Task), place)
+    assert.equal(after.find((x) => x.id === t.report.id)?.priority, 'none', 'the other change of the run is undone with it')
+  } finally {
+    await t.stop()
+  }
+})

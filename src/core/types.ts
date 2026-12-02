@@ -189,8 +189,9 @@ export interface LastTriage {
   /** The triage run the suggestions came from. */
   run: string
   /** Each task changed: when (its updated_at after the change; a task changed after it is not put
-   *  back) and as it was before. */
-  entries: { id: string; at: string; before: Task }[]
+   *  back) and as it was before. A task deleted from the review has `deleted` and its place in the
+   *  list (`index`), to go back there; 0.9.1 reads such an entry as a task deleted since. */
+  entries: { id: string; at: string; before: Task; deleted?: true; index?: number }[]
 }
 
 /** What undoing the latest merge puts back. */

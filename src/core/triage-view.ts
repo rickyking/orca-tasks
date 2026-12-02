@@ -40,6 +40,9 @@ export interface TriageSuggestion {
   due_from: string | null
   /** Done or cancelled: shown for the person to confirm, never applied with the rest. */
   close: { state: string; name: string; kind: 'done' | 'cancelled' } | null
+  /** Why the task looks safe to delete (an empty test task, one its own text calls obsolete):
+   *  shown for the person to press Delete, never done for them. Missing in runs kept by 0.9.1. */
+  delete_reason?: string | null
   /** Open tasks it may duplicate: for Suggest merges and merge, never merged here. */
   duplicates: string[]
   reason: string
@@ -70,7 +73,7 @@ export interface TriageResult {
 
 /** One row of the review: waiting for the person (the default), accepted, skipped, or being
  *  edited. */
-export type TriageRowState = 'pending' | 'accepted' | 'skipped' | 'editing'
+export type TriageRowState = 'pending' | 'accepted' | 'skipped' | 'editing' | 'deleted'
 
 /** The person's decisions on a run's suggestions. */
 export interface TriageReview {
@@ -116,11 +119,12 @@ export function patchReview(review: TriageReview, patch: ReviewPatch): TriageRev
   return { open: patch.open ?? review.open, rows: merge(review.rows, patch.rows), edits: merge(review.edits, patch.edits), failed: merge(review.failed, patch.failed) }
 }
 
-/** The patch for tasks applied (`accepted`) or put back by an undo: applied rows are accepted and
- *  lose their failure; put back, an accepted row waits again (a skipped one stays skipped). */
-export function markRows(review: TriageReview, ids: readonly string[], accepted: boolean): ReviewPatch {
-  if (accepted) return { rows: Object.fromEntries(ids.map((id) => [id, 'accepted'])), failed: Object.fromEntries(ids.map((id) => [id, null])) }
-  return { rows: Object.fromEntries(ids.filter((id) => review.rows[id] === 'accepted').map((id) => [id, 'pending'])) }
+/** The patch for tasks applied (`accepted`), deleted (`deleted`) or put back by an undo
+ *  (`pending`): applied and deleted rows lose their failure; put back, an accepted or deleted row
+ *  waits again (a skipped one stays skipped). */
+export function markRows(review: TriageReview, ids: readonly string[], row: 'accepted' | 'deleted' | 'pending'): ReviewPatch {
+  if (row !== 'pending') return { rows: Object.fromEntries(ids.map((id) => [id, row])), failed: Object.fromEntries(ids.map((id) => [id, null])) }
+  return { rows: Object.fromEntries(ids.filter((id) => review.rows[id] === 'accepted' || review.rows[id] === 'deleted').map((id) => [id, 'pending'])) }
 }
 
 /** Each task's updated_at by id, to tell whether a suggestion still fits. */
@@ -138,7 +142,7 @@ export function stillApplies(s: TriageSuggestion, stamps: ReadonlyMap<string, st
 export function isWaiting(s: TriageSuggestion, review: TriageReview, stamps: ReadonlyMap<string, string>, editing = true): boolean {
   const row = review.rows[s.id] ?? 'pending'
   const changes = review.edits[s.id] ?? s.changes
-  return (row === 'pending' || (editing && row === 'editing')) && (Object.keys(changes).length > 0 || s.close !== null) && stillApplies(s, stamps)
+  return (row === 'pending' || (editing && row === 'editing')) && (Object.keys(changes).length > 0 || s.close !== null || Boolean(s.delete_reason)) && stillApplies(s, stamps)
 }
 
 /** The rows of a run still waiting for the person. */

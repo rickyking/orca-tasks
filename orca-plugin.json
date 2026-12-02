@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "agent-tasks",
   "name": "Agent Tasks",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Scheduled bots collect tasks from your other apps into one board in Orca. From it, hand any task to a bot or start it in its project with a coding agent.",
   "license": "MIT",
   "author": {
@@ -24,19 +24,24 @@
       "caption": "The board, a column per status"
     },
     {
-      "path": "docs/screenshots/details-dark.png",
-      "alt": "The list in a dark theme with a task open in the details pane: status, due, priority, project, tags, checklist and notes.",
-      "caption": "A task's details, with its checklist"
+      "path": "docs/screenshots/triage-board-dark.png",
+      "alt": "The status dot's menu on a card: status, priority, start and due, each one-click day written with its weekday and its key.",
+      "caption": "Quick triage from the status dot"
+    },
+    {
+      "path": "docs/screenshots/ai-triage-review-light.png",
+      "alt": "The Triage with AI review: changes as before → after with reasons; Accept, Edit, Skip, Delete; one accepted, one skipped, one flagged safe to delete.",
+      "caption": "Triage with AI: review, accept or delete"
+    },
+    {
+      "path": "docs/screenshots/ai-triage-waiting-dark.png",
+      "alt": "The board's To Do column offering the closed review's waiting rows: Review (5 waiting).",
+      "caption": "Come back to the rows still waiting"
     },
     {
       "path": "docs/screenshots/send-light.png",
       "alt": "The send form in a task's details: send to the project's bot as a handoff, in its Home Chat, then move the task to In Progress.",
       "caption": "Send a task to an Orca bot"
-    },
-    {
-      "path": "docs/screenshots/board-dark.png",
-      "alt": "The board in a dark theme.",
-      "caption": "Follows Orca's theme, light and dark"
     }
   ],
   "engines": {

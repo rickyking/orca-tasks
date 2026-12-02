@@ -101,6 +101,7 @@ orca-tasks suggest-triage --json                       # suggestions for the To 
 orca-tasks suggest-triage --state Pending --limit 20   # another status, 20 tasks per Claude Code run
 orca-tasks apply-triage t-k3m9x2pa t-8fh2kq7c --json   # apply those suggestions of the last run
 orca-tasks apply-triage --all --confirm-close          # all of them, closes included
+orca-tasks apply-triage t-8fh2kq7c --delete            # delete that task (only with ids, never --all)
 orca-tasks apply-triage --undo --json                  # put back what the last apply changed
 
 # Bring in Simple Todo lines
@@ -367,17 +368,25 @@ shows what it suggests for you to review. Nothing changes until you accept.
   from "before the Thursday call"`), a one-line reason and a confidence, and:
   - **Accept** applies that row; **Edit** opens the priority, start and due fields (and checkboxes
     to keep the status or project change), then **Accept as edited**; **Skip** greys it
-    (**Restore** brings it back).
+    (**Restore** brings it back); **Delete** asks once, in the row ("Delete …? Undo last triage
+    puts it back.", with **Delete task** and **Keep it**; Esc keeps it too), then deletes the task
+    as `orca-tasks rm` does and shows the row as Deleted.
   - **Accept all shown** applies every row still waiting (not skipped, not being edited), in one
-    write.
+    write. It never deletes a task.
   - Rows keep their order (by start day, then priority) when accepted or skipped, so nothing moves
     under the pointer; an accepted row turns green, a row that could not be applied says why (the
     task changed after the suggestion, or its start would come after its due).
-  - **Undo last triage** puts back every task accepted from the run, in one step; a task changed
-    since stays as it is and the notice says so.
+  - **Undo last triage** puts back every task accepted or deleted from the run, in one step: a
+    deleted task comes back exactly as it was (id, fields, notes, history) at its place in the
+    list; a task changed since stays as it is and the notice says so. The file's `last_triage`
+    keeps the deleted task and its place (`deleted`, `index`); 0.9.1 reads such an entry as a task
+    deleted since.
   - A **Done** or **Cancelled** suggestion is a flag on the row with its own **Mark Done** button;
     **Accept** and **Accept all shown** never close a task. A likely duplicate offers **Review
-    merge…**, the merge step of [Merging](#merging).
+    merge…**, the merge step of [Merging](#merging). Claude Code may flag a task as **Looks safe to
+    delete** (plainly not a real task, such as an empty test task, or one whose own text says it
+    is obsolete), with its reason and a **Delete…** button that asks as Delete does; nothing is
+    deleted unless you press it.
   - The answer's parts that the checks dropped are listed under the rows.
 - **Leaving and coming back.** The run belongs to the plugin's worker, not to the panel: hiding the
   panel (another sidebar view or tab, closing the sidebar or the floating workspace) or Orca

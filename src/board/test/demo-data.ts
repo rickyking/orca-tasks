@@ -55,6 +55,7 @@ export function demoData(statuses: readonly StatusDef[]): { tasks: Task[]; bots:
     make('t-audit001', { title: 'Read the accessibility audit', tags: ['reading'] }),
     make('t-launch01', { title: 'Plan the January launch', priority: 'high', start: '2026-12-07', start_time: '09:30', project: 'online-store', notes: 'After the December freeze. Draft the timeline, then book the review.' }),
     make('t-guide001', { title: 'Update the onboarding guide', project: 'docs-site' }),
+    make('t-scratch1', { title: 'test' }),
     make('t-images01', { title: 'Move image uploads to the EU bucket', priority: 'high', due: '2026-11-25', due_time: '10:00', project: 'online-store' }, { state: 'in-progress' }),
     make('t-darkmd01', { title: 'Add dark mode to the settings screen', priority: 'medium', project: 'mobile-app' }, { state: 'in-progress' }),
     make('t-pricing1', { title: 'Finalize the pricing page copy', due: '2026-11-23', project: 'online-store' }, { waiting_on: "Bob's review" }),

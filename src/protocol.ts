@@ -171,10 +171,11 @@ declare module 'orca' {
     'tasks.triageReview': { input: { run: string; patch: ReviewPatch }; output: { review: TriageReview | null } }
     /** Stops the triage run that is going. */
     'tasks.cancelTriage': { output: { cancelled: boolean } }
-    /** Applies the suggestions the person accepted (as they edited them), in one write. */
+    /** Applies the suggestions the person accepted (as they edited them), and deletes the tasks the
+     *  person pressed Delete on (`delete`), in one write. */
     'tasks.applyTriage': {
-      input: { run: string; runDate: string; items: { id: string; changes: TriageChanges; based_on?: string | null }[] }
-      output: { applied: Task[]; skipped: { id: string; reason: string }[] }
+      input: { run: string; runDate: string; items: { id: string; changes: TriageChanges; based_on?: string | null; delete?: boolean }[] }
+      output: { applied: Task[]; deleted: Task[]; skipped: { id: string; reason: string }[] }
     }
     /** Undoes the latest accepted triage, except tasks changed since. */
     'tasks.undoTriage': { output: { run: string; restored: Task[]; kept: { id: string; reason: string }[] } }

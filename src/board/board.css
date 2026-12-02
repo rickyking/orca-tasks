@@ -1773,3 +1773,46 @@ html.adaptive .column {
   padding: 0 4px;
   gap: 3px;
 }
+/* Delete in the triage review: asked once in the row, then shown as deleted until undone. */
+.triage-actions .delete-task:hover {
+  color: var(--destructive);
+}
+.triage-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--destructive) 10%, transparent);
+}
+.triage-confirm > span {
+  flex: 1;
+  min-width: 0;
+}
+.row-badge.deleted {
+  color: var(--destructive);
+  font-weight: 600;
+}
+.triage-row.deleted {
+  opacity: 0.7;
+}
+.triage-row.deleted .suggestion-title strong {
+  text-decoration: line-through;
+}
+/* A long "Review last triage (N waiting)" never wraps the column's name: it shortens instead. */
+.column-head {
+  white-space: nowrap;
+}
+.column-head .triage-ai {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-block;
+  line-height: var(--control-sm);
+}
+.column-head .triage-ai .icon {
+  vertical-align: -2px;
+  margin-right: 4px;
+}
