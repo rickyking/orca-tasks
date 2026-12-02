@@ -162,6 +162,21 @@ export function appliedAction(label: string, review: TriageReview, items: readon
   return { label, items: taken, rows: Object.fromEntries(taken.map((item) => [item.id, { before: waitingState(review.rows[item.id]), after: marks.rows?.[item.id] as TriageRowState }])) }
 }
 
+/** The patch for an apply (markApplied) and, when it came from the review (`label`), the action it
+ *  adds to the history: what the worker, the panel and the test stand-in all keep. */
+export function appliedPatch(review: TriageReview, result: Parameters<typeof markApplied>[1], items: readonly TriageItem[], label?: string): ReviewPatch {
+  const marks = markApplied(review, result)
+  const action = label ? appliedAction(label, review, items, marks) : null
+  return action ? { ...marks, action } : marks
+}
+
+/** The patch for a Skip (or a Restore, `skip` false) of the row `id`, as one action of the
+ *  history named `label`. */
+export function skipPatch(review: TriageReview, id: string, skip: boolean, label: string): ReviewPatch {
+  const after: TriageRowState = skip ? 'skipped' : 'pending'
+  return { rows: { [id]: after }, action: { label, items: [], rows: { [id]: { before: waitingState(review.rows[id]), after } } } }
+}
+
 /** The row state an action puts back: as it was, an editor closed (its edits stay). */
 function waitingState(row: TriageRowState | undefined): TriageRowState {
   return !row || row === 'editing' ? 'pending' : row

@@ -184,10 +184,12 @@ export function keyAction(press: KeyPress, screen: KeyScreen): KeyResult {
   if (key === 'Escape') return { leave: false, action: escape(screen) }
   // ⌘Z / Ctrl+Z and the redo chords step through the review's actions (in a field they were the
   // field's own text undo, above), unless a question waits for its answer.
-  if (screen.review && mod && !press.alt && !(press.meta && press.ctrl) && (key === 'z' || key === 'y' || press.code === 'KeyZ' || press.code === 'KeyY')) {
-    if (screen.review.asking || screen.review.confirming || screen.menu) return NOTHING
-    const redo = key === 'y' || press.code === 'KeyY' ? press.ctrl && !press.shift : press.shift
-    if ((key === 'y' || press.code === 'KeyY') && !redo) return NOTHING
+  const isZ = key === 'z' || press.code === 'KeyZ'
+  const isY = key === 'y' || press.code === 'KeyY'
+  if (screen.review && mod && !press.alt && !(press.meta && press.ctrl) && (isZ || isY)) {
+    // Ctrl+Y redoes (as on Windows); Cmd+Y and Ctrl+Shift+Y mean nothing here.
+    const redo = isZ ? press.shift : press.ctrl && !press.shift
+    if ((isY && !redo) || screen.review.asking || screen.review.confirming || screen.menu) return NOTHING
     return { leave: false, action: redo ? 'redo-step' : 'undo-step' }
   }
   if (mod || press.alt) return NOTHING

@@ -8,7 +8,7 @@ import { dropOrder } from '../../core/sections.ts'
 import { jsonProblem } from '../../core/send-input.ts'
 import { applyStatusOp, DEFAULT_STATUSES, type StatusOp } from '../../core/statuses.ts'
 import { currentStatus, keepTriageEntry, makeTask, patchTask, restateTask, restoreEntries } from '../../core/tasks.ts'
-import { appliedAction, emptyReview, markApplied, markRestored, patchReview, redoPatch, reviewOf, triageNote, undoPatch, withTriageNote, type ReviewPatch, type TriageItem, type TriageResult, type TriageReview } from '../../core/triage-view.ts'
+import { appliedPatch, emptyReview, markApplied, markRestored, patchReview, redoPatch, reviewOf, triageNote, undoPatch, withTriageNote, type ReviewPatch, type TriageItem, type TriageResult, type TriageReview } from '../../core/triage-view.ts'
 import type { LastTriage, StatusDef, Task, TaskPatch } from '../../core/types.ts'
 import { DEMO_NOW, DEMO_PROJECTS, DEMO_TODAY, demoData } from './demo-data.ts'
 
@@ -111,6 +111,9 @@ async function finishRun(): Promise<TriageResult> {
 }
 
 /** Changes the review of the kept run, as the worker does (core/ai-triage.ts changeReview). */
+/** The tasks and statuses, as the store's file for its shared helpers. */
+const stubFile = () => ({ tasks, statuses }) as Parameters<typeof restoreEntries>[0]
+
 /** What TaskStore.applyTriage does to the tasks, without the file. */
 function applyItems(run: string, runDate: string, items: readonly TriageItem[]): { applied: Task[]; done: Task[]; deleted: Task[]; skipped: { id: string; reason: string }[] } {
   const applied: Task[] = []
@@ -332,11 +335,7 @@ const handlers: Record<string, (input: never) => unknown> = {
   // review's history as the worker keeps it.
   'tasks.applyTriage': (input: { run: string; runDate: string; items: TriageItem[]; label?: string }) => {
     const result = applyItems(input.run, input.runDate, input.items)
-    changeReview(input.run, (review) => {
-      const marks = markApplied(review, result)
-      const action = input.label ? appliedAction(input.label, review, input.items, marks) : null
-      return action ? { ...marks, action } : marks
-    })
+    changeReview(input.run, (review) => appliedPatch(review, result, input.items, input.label))
     keep()
     changed()
     return result
@@ -345,7 +344,7 @@ const handlers: Record<string, (input: never) => unknown> = {
   'tasks.undoTriage': () => {
     if (!lastTriage) throw new Error('there is no AI triage to undo')
     const run = lastTriage.run
-    const file = { tasks, statuses } as Parameters<typeof restoreEntries>[0]
+    const file = stubFile()
     const { restored, kept } = restoreEntries(file, lastTriage.entries)
     lastTriage = null
     changeReview(run, (review) => markRestored(review, restored.map((t) => t.id)))
@@ -362,7 +361,7 @@ const handlers: Record<string, (input: never) => unknown> = {
     if (action.items.length) {
       if (!lastTriage || lastTriage.run !== input.run) throw new Error('those changes were undone already')
       const ids = action.items.map((i) => i.id)
-      ;({ restored, kept } = restoreEntries({ tasks, statuses } as Parameters<typeof restoreEntries>[0], lastTriage.entries.filter((e) => ids.includes(e.id))))
+      ;({ restored, kept } = restoreEntries(stubFile(), lastTriage.entries.filter((e) => ids.includes(e.id))))
       const rest = lastTriage.entries.filter((e) => !ids.includes(e.id))
       lastTriage = rest.length ? { run: input.run, entries: rest } : null
     }

@@ -34,7 +34,7 @@ import { cx, h, icon, mountInto } from './dom.ts'
 import { autoScroll, ghostOf, insertionIndex, moveIndex, pointerDrag } from './drag.ts'
 import type { MergeSuggestion, SuggestResult } from '../core/suggest.ts'
 import type { TriageItem } from '../core/store.ts'
-import { appliedAction, BATCH_SIZE, changeRows, isSettled, isWaiting, markApplied, markRestored, patchReview, priorityLabel, reviewOf, stampsOf, stillApplies, waitingRows, type ReviewPatch, type TriageChanges, type TriageResult, type TriageReview, type TriageRowState, type TriageSuggestion } from '../core/triage-view.ts'
+import { appliedPatch, BATCH_SIZE, changeRows, isSettled, isWaiting, markRestored, patchReview, priorityLabel, reviewOf, skipPatch, stampsOf, stillApplies, waitingRows, type ReviewPatch, type TriageChanges, type TriageResult, type TriageReview, type TriageRowState, type TriageSuggestion } from '../core/triage-view.ts'
 import { backAction, forwardAction, MOUSE_NAV_EVENTS, MouseNav, ViewHistory, type View } from './history.ts'
 import { keyTarget as statusKeyTarget, QUICK_ROOM, quickIcon, quickStatuses } from './quick.ts'
 import { keyAction, moveCursor, shortcutList, type FieldPlace, type KeyAction, type KeyScreen, type KeyTarget } from './keys.ts'
@@ -1019,7 +1019,7 @@ function render(forceDetails = false): void {
           h('span', { style: { flex: '1' } }, state.notice.text),
           state.notice.undoMerge && state.canUndoMerge ? h('button', { class: 'btn sm', onclick: () => void undoMerge() }, 'Undo') : null,
           state.notice.step && state.aiTriage?.result
-            ? h('button', { class: 'btn sm', onclick: () => void (state.notice?.step === 'redo' ? redoStep : undoStep)(state.aiTriage as TriageView) }, state.notice.step === 'redo' ? 'Redo' : 'Undo', kbd(state.notice.step === 'redo' ? REDO_KEY : UNDO_KEY))
+            ? h('button', { class: 'btn sm', onclick: () => void stepReview(state.aiTriage as TriageView, state.notice?.step === 'redo' ? 'redo' : 'undo') }, state.notice.step === 'redo' ? 'Redo' : 'Undo', kbd(state.notice.step === 'redo' ? REDO_KEY : UNDO_KEY))
             : null,
           h('button', { class: 'btn ghost sm icon-only', 'aria-label': 'Dismiss', onclick: () => ((state.notice = null), render()) }, icon('close'))
         )
@@ -3073,9 +3073,7 @@ function setRow(view: TriageView, id: string, row: TriageRowState): void {
 
 /** Skips a row, or restores a skipped one: an action of the review's history (⌘Z). */
 function skipRow(view: TriageView, s: TriageSuggestion, skip: boolean): void {
-  const before = reviewIn(view).rows[s.id] ?? 'pending'
-  const after: TriageRowState = skip ? 'skipped' : 'pending'
-  keepReview(view, { rows: { [s.id]: after }, action: { label: `${skip ? 'Skip' : 'Restore'} on "${s.title}"`, items: [], rows: { [s.id]: { before: before === 'editing' ? 'pending' : before, after } } } })
+  keepReview(view, skipPatch(reviewIn(view), s.id, skip, `${skip ? 'Skip' : 'Restore'} on "${s.title}"`))
   render()
 }
 
@@ -3083,37 +3081,27 @@ function skipRow(view: TriageView, s: TriageSuggestion, skip: boolean): void {
 const UNDO_KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘Z' : 'Ctrl+Z'
 const REDO_KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? '⇧⌘Z' : 'Ctrl+Shift+Z'
 
-/** ⌘Z in the review: the worker takes back the last action of the run's history; the notice
- *  says which, with Redo. */
-async function undoStep(view: TriageView): Promise<void> {
+/** ⌘Z (`undo`) or ⇧⌘Z (`redo`) in the review: the worker takes back the last action of the
+ *  run's history, or takes again what ⌘Z took back; the notice says which, with the other. */
+async function stepReview(view: TriageView, step: 'undo' | 'redo'): Promise<void> {
   const result = view.result
   if (!result || view.working) return
   view.working = true
   render()
   try {
-    const answer = await request('tasks.undoTriageStep', { run: result.run })
-    if (answer.review) result.review = { ...answer.review, open: true }
-    const kept = answer.kept.length ? ` ${answer.kept.length === 1 ? 'Its task' : `${answer.kept.length} of its tasks`} changed since and stayed as ${answer.kept.length === 1 ? 'it is' : 'they are'}.` : ''
-    state.notice = { text: `Undid: ${answer.action.label}.${kept}`, error: answer.kept.length > 0, step: 'redo' }
-  } catch (error) {
-    state.notice = { text: message(error), error: true }
-  }
-  view.working = false
-  render()
-}
-
-/** ⇧⌘Z in the review: the action ⌘Z took back is taken again. */
-async function redoStep(view: TriageView): Promise<void> {
-  const result = view.result
-  if (!result || view.working) return
-  view.working = true
-  render()
-  try {
-    const answer = await request('tasks.redoTriageStep', { run: result.run, runDate: result.run_date })
-    if (answer.review) result.review = { ...answer.review, open: true }
-    state.notice = answer.skipped.length
-      ? { text: `Could not redo ${answer.action.label}: ${answer.skipped.map((k) => k.reason).join('; ')}.`, error: true }
-      : { text: `Redid: ${answer.action.label}.`, error: false, step: 'undo' }
+    if (step === 'undo') {
+      const answer = await request('tasks.undoTriageStep', { run: result.run })
+      if (answer.review) result.review = { ...answer.review, open: true }
+      const n = answer.kept.length
+      const kept = n ? ` ${n === 1 ? 'Its task' : `${n} of its tasks`} changed since and stayed as ${n === 1 ? 'it is' : 'they are'}.` : ''
+      state.notice = { text: `Undid: ${answer.action.label}.${kept}`, error: n > 0, step: 'redo' }
+    } else {
+      const answer = await request('tasks.redoTriageStep', { run: result.run, runDate: result.run_date })
+      if (answer.review) result.review = { ...answer.review, open: true }
+      state.notice = answer.skipped.length
+        ? { text: `Could not redo ${answer.action.label}: ${answer.skipped.map((k) => k.reason).join('; ')}.`, error: true }
+        : { text: `Redid: ${answer.action.label}.`, error: false, step: 'undo' }
+    }
   } catch (error) {
     state.notice = { text: message(error), error: true }
   }
@@ -3157,6 +3145,11 @@ function rowChanges(view: TriageView, s: TriageSuggestion): TriageChanges {
 /** A row to apply: its changes, Done, or Delete (the store's TriageItem, for the row's task). */
 type ApplyRow = { s: TriageSuggestion } & (TriageItem extends infer T ? (T extends unknown ? Omit<T, 'id' | 'based_on'> : never) : never)
 
+/** What Accept all shown is called in the review's history (also with one row shown). */
+function acceptAllLabel(count: number): string {
+  return `Accept all shown (${count} task${count === 1 ? '' : 's'})`
+}
+
 /** What an apply of one row is called in the review's history (and the undo notice). */
 function applyLabel(view: TriageView, row: ApplyRow): string {
   const verb = row.delete
@@ -3174,7 +3167,7 @@ function applyLabel(view: TriageView, row: ApplyRow): string {
 /** Sends accepted rows to the worker in one write; marks each accepted, done, deleted or refused
  *  (with why). Rows stay where they are. The apply is one action of the review's history (⌘Z),
  *  named `label` (by default after its one row). */
-async function acceptTriage(view: TriageView, rows: readonly ApplyRow[], label = rows.length === 1 ? applyLabel(view, rows[0]) : `Accept all shown (${rows.length} tasks)`): Promise<void> {
+async function acceptTriage(view: TriageView, rows: readonly ApplyRow[], label = rows.length === 1 ? applyLabel(view, rows[0]) : acceptAllLabel(rows.length)): Promise<void> {
   const result = view.result
   if (!result || rows.length === 0 || view.working) return
   const review = reviewIn(view)
@@ -3184,9 +3177,7 @@ async function acceptTriage(view: TriageView, rows: readonly ApplyRow[], label =
     const items = rows.map(({ s, ...item }) => ({ id: s.id, based_on: s.based_on, ...item }) as TriageItem)
     const answer = await request('tasks.applyTriage', { run: result.run, runDate: result.run_date, items, label })
     // As the worker marks the run's review and its history (one rule for both).
-    const marks = markApplied(review, answer)
-    const action = appliedAction(label, review, items, marks)
-    result.review = patchReview(review, action ? { ...marks, action } : marks)
+    result.review = patchReview(review, appliedPatch(review, answer, items, label))
     state.notice = answer.skipped.length ? { text: `${answer.skipped.length} suggestion${answer.skipped.length === 1 ? '' : 's'} could not be applied; see the rows marked.`, error: true } : null
   } catch (error) {
     state.notice = { text: message(error), error: true }
@@ -3497,7 +3488,10 @@ function answerRun(view: TriageView): void {
   if (view.working) return
   const question = view.asking
   view.asking = null
-  if (question === 'accept-all') void acceptTriage(view, shownRows(view), `Accept all shown (${shownRows(view).length} tasks)`)
+  if (question === 'accept-all') {
+    const rows = shownRows(view)
+    void acceptTriage(view, rows, acceptAllLabel(rows.length))
+  }
   else if (question === 'undo') void undoTriage(view)
   else render()
 }
@@ -3606,10 +3600,10 @@ function renderTriageReview(view: TriageView): HTMLElement {
     h('h2', null, icon('sparkles', 14), `Triage with AI · ${def.name}`),
     h('span', { class: 'spacer' }),
     view.result?.review?.history?.length
-      ? h('button', { class: 'btn ghost sm', disabled: view.working, title: `Undo ${view.result.review.history.at(-1)?.label}`, onclick: () => void undoStep(view) }, 'Undo', kbd(UNDO_KEY))
+      ? h('button', { class: 'btn ghost sm', disabled: view.working, title: `Undo ${view.result.review.history.at(-1)?.label}`, onclick: () => void stepReview(view, 'undo') }, 'Undo', kbd(UNDO_KEY))
       : null,
     view.result?.review?.redo?.length
-      ? h('button', { class: 'btn ghost sm', disabled: view.working, title: `Redo ${view.result.review.redo.at(-1)?.label}`, onclick: () => void redoStep(view) }, 'Redo', kbd(REDO_KEY))
+      ? h('button', { class: 'btn ghost sm', disabled: view.working, title: `Redo ${view.result.review.redo.at(-1)?.label}`, onclick: () => void stepReview(view, 'redo') }, 'Redo', kbd(REDO_KEY))
       : null,
     state.canUndoTriage ? h('button', { class: 'btn ghost sm', disabled: view.working, title: 'Put back what the last accepted triage changed', onclick: () => void undoTriage(view) }, 'Undo last triage', view.result ? kbd('u') : null) : null,
     view.busy ? null : h('button', { class: 'btn ghost sm', disabled: view.working, title: `Ask Claude Code again about the ${def.name} tasks`, onclick: () => void startTriage(def) }, 'Run again'),
@@ -3640,7 +3634,7 @@ function renderTriageReview(view: TriageView): HTMLElement {
     body = h(
       'div',
       null,
-      h('div', { class: 'triage-bar' }, h('span', { style: { flex: '1' } }, summary), h('button', { class: 'btn primary sm', disabled: shown.length === 0 || view.working, onclick: () => void acceptTriage(view, shown, `Accept all shown (${shown.length} tasks)`) }, `Accept all shown (${shown.length})`, kbd('⇧A'))),
+      h('div', { class: 'triage-bar' }, h('span', { style: { flex: '1' } }, summary), h('button', { class: 'btn primary sm', disabled: shown.length === 0 || view.working, onclick: () => void acceptTriage(view, shown, acceptAllLabel(shown.length)) }, `Accept all shown (${shown.length})`, kbd('⇧A'))),
       runQuestion(view, shown.length),
       result.suggestions.length && !view.focus ? h('div', { class: 'hint triage-keys' }, 'Keys: ↓ or J picks a row, then A accept, E edit, S skip, X done, ⌫ delete. ? lists them all.') : null,
       h('ol', { class: 'triage-list' }, result.suggestions.map((s, i) => triageRow(view, s, i === 0))),
@@ -3815,7 +3809,7 @@ function run(action: KeyAction, step?: TriageStep, review?: ReviewStep): void {
       break
     case 'undo-step':
     case 'redo-step':
-      if (state.aiTriage) void (action === 'undo-step' ? undoStep : redoStep)(state.aiTriage)
+      if (state.aiTriage) void stepReview(state.aiTriage, action === 'undo-step' ? 'undo' : 'redo')
       break
     case 'clear-picked':
       state.picked = []

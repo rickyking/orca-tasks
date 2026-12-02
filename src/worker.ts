@@ -31,7 +31,7 @@ import { botSendArgs, checkBotSend, checkProjectSend, initialChat, rememberedCha
 import { projectPrompt, projectTarget, workspaceName, workspaceStatus, type WorkspaceStatus } from './core/project-send.ts'
 import type { MergeChoices } from './core/merge.ts'
 import { agentFromEnv, dismissSuggestion, SuggestError, suggestMerges, type SuggestResult } from './core/suggest.ts'
-import { appliedAction, changeReview, emptyReview, markApplied, markRestored, readTriage, redoPatch, reviewOf, undoPatch, saveTriage, suggestTriage, TRIAGE_FILE, triageStatus, type TriageResult } from './core/ai-triage.ts'
+import { appliedPatch, changeReview, emptyReview, markApplied, markRestored, readTriage, redoPatch, reviewOf, undoPatch, saveTriage, suggestTriage, TRIAGE_FILE, triageStatus, type TriageResult } from './core/ai-triage.ts'
 import { normalizeStatuses } from './core/statuses.ts'
 import { botChatStatus, botChoices, defaultBot, defaultRunOrca, findHandoffChat, listBotChats, listBots, type BotChat, type BotStatus, type RunOrca } from './core/bots.ts'
 import { fromHostApi, matchOrcaProject, summarizeProjects, type OrcaProject } from './core/projects.ts'
@@ -911,14 +911,8 @@ export function createWorker(options: WorkerOptions = {}) {
       const result = await store.applyTriage(run, items, runDate)
       // The review follows: applied rows accepted, done ones done, deleted ones deleted, refused ones
       // waiting with why.
-      // An apply from the review is one action of its history, for ⌘Z.
-      await onTriageFile(() =>
-        changeReview(home, run, (review) => {
-          const marks = markApplied(review, result)
-          const action = typeof label === 'string' ? appliedAction(label, review, items, marks) : null
-          return action ? { ...marks, action } : marks
-        })
-      ).catch(() => null)
+      // An apply from the review (it has a label) is one action of its history, for ⌘Z.
+      await onTriageFile(() => changeReview(home, run, (review) => appliedPatch(review, result, items, typeof label === 'string' ? label : undefined))).catch(() => null)
       orca.log(`triage: applied ${result.applied.length}${result.done.length ? `, done ${result.done.length}` : ''}${result.deleted.length ? `, deleted ${result.deleted.length}` : ''}${result.skipped.length ? `, skipped ${result.skipped.length}` : ''}`)
       await refresh(true)
       return result
