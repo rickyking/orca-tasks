@@ -8,7 +8,7 @@ import { dropOrder } from '../../core/sections.ts'
 import { jsonProblem } from '../../core/send-input.ts'
 import { applyStatusOp, DEFAULT_STATUSES, type StatusOp } from '../../core/statuses.ts'
 import { currentStatus, makeTask, patchTask, restateTask } from '../../core/tasks.ts'
-import { dayWithWeekday } from '../../core/dates.ts'
+import { triageNote, withTriageNote, type TriageChanges } from '../../core/triage-view.ts'
 import type { StatusDef, Task, TaskPatch } from '../../core/types.ts'
 import { DEMO_NOW, DEMO_PROJECTS, DEMO_TODAY, demoData } from './demo-data.ts'
 
@@ -63,7 +63,6 @@ let triageAbort: (() => void) | null = null
 
 /** What Claude Code would suggest for the To Do tasks: made up here, in the shape the worker answers. */
 function triageSuggestions(state: string) {
-  const base = DEMO ? DEMO_TODAY : '2026-11-24'
   const plan: Record<string, Record<string, unknown>> = DEMO
     ? {
         't-audit001': { changes: { priority: 'low', start: '2026-11-30' }, reason: 'Reading with no deadline; Mon 2026-11-30 has room.', confidence: 0.74 },
@@ -83,7 +82,7 @@ function triageSuggestions(state: string) {
     .map((t) => {
       const p = plan[t.id]
       const def = currentStatus(t, statuses)
-      return { id: t.id, title: t.title, before: { priority: t.priority, start: t.start ?? null, due: t.due, state: def.id, state_name: def.name, waiting_on: t.waiting_on, project: t.project }, changes: p.changes, due_from: p.due_from ?? null, close: p.close ?? null, duplicates: p.duplicates ?? [], reason: p.reason, confidence: p.confidence, based_on: t.updated_at, base }
+      return { id: t.id, title: t.title, before: { priority: t.priority, start: t.start ?? null, due: t.due, state: def.id, state_name: def.name, waiting_on: t.waiting_on, project: t.project }, changes: p.changes, due_from: p.due_from ?? null, close: p.close ?? null, duplicates: p.duplicates ?? [], reason: p.reason, confidence: p.confidence, based_on: t.updated_at }
     })
 }
 const listeners = new Map<string, ((payload: unknown) => void)[]>()
@@ -214,7 +213,7 @@ const handlers: Record<string, (input: never) => unknown> = {
     triageAbort = null
     if (w.__triageMode === 'missing') throw Object.assign(new Error('Claude Code (the claude command) was not found. Install Claude Code (npm install -g @anthropic-ai/claude-code), sign in once with `claude`, and try again.'), { code: 'unavailable' })
     if (w.__triageMode === 'timeout') throw Object.assign(new Error('Claude Code did not answer within 180 s. Try again (with fewer open tasks it is quicker).'), { code: 'timeout' })
-    const suggestions = triageSuggestions(state).map(({ base: _base, ...rest }) => rest)
+    const suggestions = triageSuggestions(state)
     const considered = tasks.filter((t) => t.state === state).length
     return { run: 'run-1', run_date: DEMO ? DEMO_TODAY : '2026-11-24', status: { id: state, name: statuses.find((x) => x.id === state)?.name ?? state }, suggestions, warnings: DEMO ? [] : ['t-madeup: Unknown task id t-madeup: dropped.'], considered, batches: 1, agent: 'Claude Code' }
   },
@@ -226,15 +225,14 @@ const handlers: Record<string, (input: never) => unknown> = {
     return { cancelled: running }
   },
   // What TaskStore.applyTriage does, without the file: each as an edit, a line in the notes.
-  'tasks.applyTriage': (input: { run: string; runDate: string; items: { id: string; changes: TaskPatch; based_on?: string }[] }) => {
+  'tasks.applyTriage': (input: { run: string; runDate: string; items: { id: string; changes: TriageChanges; based_on?: string }[] }) => {
     const applied: Task[] = []
     const skipped: { id: string; reason: string }[] = []
     const before: Task[] = lastTriage?.run === input.run ? [...lastTriage.before] : []
     for (const item of input.items) {
       const at = find(item.id)
-      const parts = Object.entries(item.changes).filter(([k]) => k !== 'waiting_on').map(([k, v]) => `${k} ${k === 'start' || k === 'due' ? dayWithWeekday(String(v)) : v}`)
       try {
-        const next = patchTask(tasks[at], { ...item.changes, notes: `${tasks[at].notes ? `${tasks[at].notes}\n\n` : ''}AI triage ${dayWithWeekday(input.runDate)}: ${parts.join(', ')}` }, now, [], statuses)
+        const next = patchTask(tasks[at], { ...item.changes, notes: withTriageNote(tasks[at].notes, triageNote(item.changes, statuses, input.runDate)) }, now, [], statuses)
         if (!before.some((t) => t.id === item.id)) before.push(tasks[at])
         tasks[at] = next
         applied.push(next)

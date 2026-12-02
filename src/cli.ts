@@ -7,8 +7,7 @@ import { BotError, botChoices, defaultBot, handoffBody, handoffSubject, listBots
 import { checklist } from './core/checklist.ts'
 import { keeperOf, type MergeChoices } from './core/merge.ts'
 import { agentFromEnv, SuggestError, suggestMerges } from './core/suggest.ts'
-import { BATCH_SIZE, readTriage, saveTriage, suggestTriage, type TriageChanges, type TriageResult, type TriageSuggestion } from './core/ai-triage.ts'
-import { dayWithWeekday } from './core/dates.ts'
+import { BATCH_SIZE, changeRows, readTriage, shownDay, saveTriage, suggestTriage, type TriageChanges, type TriageResult } from './core/ai-triage.ts'
 import { projectPrompt, projectTarget, workspaceName } from './core/project-send.ts'
 import { createWorkspaceWithCli } from './core/workspace-cli.ts'
 import { formatLine, parseLine } from './core/line.ts'
@@ -828,7 +827,7 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
         })
         await saveTriage(store.home, result)
         if (!wantsJson) for (const warning of result.warnings) io.stderr(`orca-tasks: warning: ${warning}\n`)
-        out(result, triageText(result))
+        out(result, triageText(result, known))
         return 0
       }
       case 'apply-triage': {
@@ -941,33 +940,17 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
   }
 }
 
-/** A day as triage shows it, with its weekday; a dash for none. */
-function shownDay(day: string | null | undefined): string {
-  return day ? dayWithWeekday(day.slice(0, 10)) : '—'
-}
-
-/** What one suggestion changes, as before → after. */
-export function triageChangeLines(s: TriageSuggestion, statusName: (id: string) => string): string[] {
-  const c = s.changes
-  const lines: string[] = []
-  if (c.priority) lines.push(`priority ${s.before.priority} → ${c.priority}`)
-  if (c.start) lines.push(`start ${shownDay(s.before.start)} → ${shownDay(c.start)}`)
-  if (c.due) lines.push(`due ${shownDay(s.before.due)} → ${shownDay(c.due)} (from "${s.due_from ?? ''}")`)
-  if (c.state) lines.push(`status ${s.before.state_name} → ${statusName(c.state)}${c.waiting_on ? `, waiting on ${c.waiting_on}` : ''}`)
-  if (c.project) lines.push(`project ${s.before.project ?? '—'} → ${c.project}`)
-  return lines
-}
-
-function triageText(result: TriageResult): string {
-  const name = (id: string) => known.find((s) => s.id === id)?.name ?? id
+/** A triage run as the CLI prints it: each suggestion's changes as before → after. */
+function triageText(result: TriageResult, statuses: readonly StatusDef[]): string {
+  const name = (id: string) => statuses.find((s) => s.id === id)?.name ?? id
   if (result.considered === 0) return `No tasks in ${result.status.name} to triage.`
   const head = result.suggestions.length === 0
-    ? `No suggestions for the ${result.considered} tasks in ${result.status.name} (${result.agent}, run ${dayWithWeekday(result.run_date)}).`
-    : `${result.suggestions.length} suggestion${result.suggestions.length === 1 ? '' : 's'} for the ${result.considered} tasks in ${result.status.name} (${result.agent}, run ${dayWithWeekday(result.run_date)}${result.batches > 1 ? `, ${result.batches} batches` : ''}). Nothing changes until you apply them:`
+    ? `No suggestions for the ${result.considered} tasks in ${result.status.name} (${result.agent}, run ${shownDay(result.run_date)}).`
+    : `${result.suggestions.length} suggestion${result.suggestions.length === 1 ? '' : 's'} for the ${result.considered} tasks in ${result.status.name} (${result.agent}, run ${shownDay(result.run_date)}${result.batches > 1 ? `, ${result.batches} batches` : ''}). Nothing changes until you apply them:`
   const blocks = result.suggestions.map((s, i) =>
     [
       `${i + 1}. ${s.id} "${s.title}" (${Math.round(s.confidence * 100)}%)`,
-      ...triageChangeLines(s, name).map((l) => `   ${l}`),
+      ...changeRows(s, s.changes, name).map((r) => `   ${r.label.toLowerCase()} ${r.before} → ${r.after}${r.note ? ` (${r.note})` : ''}`),
       s.close ? `   flag: mark ${s.close.name}? (only with apply-triage ${s.id} --confirm-close)` : '',
       s.duplicates.length ? `   may duplicate ${s.duplicates.join(', ')}: see orca-tasks suggest-merges, or orca-tasks merge ${s.id} ${s.duplicates.join(' ')}` : '',
       `   why: ${s.reason}`

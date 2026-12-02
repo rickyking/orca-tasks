@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { backAction, forwardAction, MOUSE_BACK, MOUSE_FORWARD, MOUSE_NAV_EVENTS, MouseNav, ViewHistory, type View } from './history.ts'
 import { keyAction, shortcutList, type KeyPress, type KeyScreen } from './keys.ts'
 
-const SCREEN: KeyScreen = { sidebar: false, menu: false, help: false, form: null, suggestions: false, draft: false, armed: false, details: false, settings: false, picked: false }
+const SCREEN: KeyScreen = { sidebar: false, menu: false, help: false, form: null, suggestions: false, triage: false, draft: false, armed: false, details: false, settings: false, picked: false }
 const view = (more: Partial<View> = {}): View => ({ view: 'list', filter: 'all', project: '', selected: null, ...more })
 
 test('the back and forward buttons: every event is stopped, one step per press, from whichever events arrive', () => {

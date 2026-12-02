@@ -8,7 +8,7 @@ import type { NavLogInput } from './core/nav-log.ts'
 import type { BotSendInput, ProjectSendInput } from './core/send-input.ts'
 import type { FloatingBoards } from './core/board-place.ts'
 import type { SuggestResult } from './core/suggest.ts'
-import type { TriageChanges, TriageResult } from './core/ai-triage.ts'
+import type { TriageChanges, TriageResult } from './core/triage-view.ts'
 import type { StatusOp } from './core/statuses.ts'
 import type { Handoff, ProjectAgent, ProjectSend, SendType, StatusDef, Task, TaskPatch, View } from './core/types.ts'
 
@@ -150,7 +150,7 @@ declare module 'orca' {
      *  only ever called when the person presses Triage with AI. */
     'tasks.suggestTriage': { input: { state?: string | null }; output: TriageResult }
     /** Whether a triage run is going, and which batch. */
-    'tasks.triageStatus': { output: { running: boolean; batch: number; batches: number; started: string | null } }
+    'tasks.triageStatus': { output: { running: boolean; batch: number; batches: number } }
     /** Stops the triage run that is going. */
     'tasks.cancelTriage': { output: { cancelled: boolean } }
     /** Applies the suggestions the person accepted (as they edited them), in one write. */

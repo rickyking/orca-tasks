@@ -21,10 +21,13 @@
 
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { addDays, dayWithWeekday, isDay } from './dates.ts'
+import { addDays, dayTime, dayWithWeekday, isDay } from './dates.ts'
 import { findStatus, firstOfKind, resolveStatus } from './statuses.ts'
-import { AGENT_NAME, confidenceOf, jsonIn, NOTES_CHARS, runAgent, SuggestError, type AgentOptions } from './suggest.ts'
+import { agentNotes, AGENT_NAME, confidenceOf, jsonIn, runAgent, SuggestError, type AgentOptions } from './suggest.ts'
 import { currentStatus, isClosed, sourcesOf } from './tasks.ts'
+import { BATCH_SIZE, reviewOrder, type TriageChanges, type TriageResult, type TriageSuggestion } from './triage-view.ts'
+
+export * from './triage-view.ts'
 import { PRIORITIES, type Priority, type StatusDef, type Task } from './types.ts'
 
 /** What the agent is told about a task to triage: only these fields. */
@@ -49,74 +52,11 @@ export interface WorkloadTask {
   due: string | null
 }
 
-/** The changes a suggestion makes when accepted. Days are `YYYY-MM-DD`. */
-export interface TriageChanges {
-  priority?: Priority
-  start?: string
-  due?: string
-  /** A status id: a hold status (with `waiting_on`) in a suggestion; a done or cancelled one only
-   *  when the person confirmed the close flag. */
-  state?: string
-  waiting_on?: string
-  project?: string
-}
-
-/** A task's fields a suggestion can change, as they were when it was made. */
-export interface TriageBefore {
-  priority: Priority
-  start: string | null
-  due: string | null
-  state: string
-  state_name: string
-  waiting_on: string | null
-  project: string | null
-}
-
-export interface TriageSuggestion {
-  id: string
-  title: string
-  before: TriageBefore
-  /** What accepting it sets. */
-  changes: TriageChanges
-  /** The words of the task's own title, notes or source the due day comes from. */
-  due_from: string | null
-  /** Done or cancelled: shown for the person to confirm, never applied with the rest. */
-  close: { state: string; name: string; kind: 'done' | 'cancelled' } | null
-  /** Open tasks it may duplicate: for Suggest merges and merge, never merged here. */
-  duplicates: string[]
-  reason: string
-  /** 0 to 1. */
-  confidence: number
-  /** The task's updated_at when it was read: a task changed since is not changed by accepting. */
-  based_on: string
-}
-
-export interface TriageResult {
-  /** Tells runs apart: accepting several suggestions of one run is undone in one step. */
-  run: string
-  /** The day the suggestions were made for (`YYYY-MM-DD`). */
-  run_date: string
-  status: { id: string; name: string }
-  suggestions: TriageSuggestion[]
-  /** What was dropped from the agent's answer, and why. */
-  warnings: string[]
-  /** How many tasks were triaged. */
-  considered: number
-  /** How many times the agent ran. */
-  batches: number
-  agent: string
-}
-
-/** At most this many tasks go to the agent at once; more are triaged in batches. */
-export const BATCH_SIZE = 40
 /** At most this many other open tasks are given as workload. */
 export const MAX_WORKLOAD = 150
 /** The calendar in the prompt: this many days from the run date. */
 export const CALENDAR_DAYS = 42
 export const TRIAGE_FILE = 'triage-suggestions.json'
-/** The first words of the line accepting a suggestion adds to the task's notes. */
-export const NOTE_PREFIX = 'AI triage'
-
 /** The status to triage: the one named, else the first open one (To Do). */
 export function triageStatus(statuses: readonly StatusDef[], named?: string | null): StatusDef {
   return named ? resolveStatus(statuses, named) : firstOfKind(statuses, 'open')
@@ -130,13 +70,13 @@ export function triageInputs(tasks: readonly Task[], state: string): TriageInput
     .map((t) => ({
       id: t.id,
       title: t.title,
-      notes: t.notes.length > NOTES_CHARS ? `${t.notes.slice(0, NOTES_CHARS)}…` : t.notes,
+      notes: agentNotes(t.notes),
       sources: sourcesOf(t),
       tags: [...t.tags],
       project: t.project,
       priority: t.priority,
       start: t.start ?? null,
-      due: t.due ? `${t.due}${t.due_time ? ` ${t.due_time}` : ''}` : null,
+      due: t.due ? dayTime(t.due, t.due_time) : null,
       created: t.created_at
     }))
 }
@@ -357,16 +297,6 @@ export function parseTriage(output: string, batch: readonly TriageInput[], ctx: 
   return { suggestions, warnings }
 }
 
-const RANK: Record<Priority, number> = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
-
-/** The review order: by the start day it ends up with (none last), then the most pressing, then
- *  the title. Fixed once shown: accepting a suggestion does not move it. */
-export function reviewOrder(suggestions: readonly TriageSuggestion[]): TriageSuggestion[] {
-  const startOf = (s: TriageSuggestion) => s.changes.start ?? s.before.start ?? '9999-99-99'
-  const priorityOf = (s: TriageSuggestion) => RANK[s.changes.priority ?? s.before.priority]
-  return [...suggestions].sort((a, b) => startOf(a).localeCompare(startOf(b)) || priorityOf(a) - priorityOf(b) || a.title.localeCompare(b.title))
-}
-
 export interface TriageOptions extends AgentOptions {
   /** The status to triage, by name or id; default the first open one (To Do). */
   state?: string | null
@@ -405,40 +335,6 @@ export async function suggestTriage(tasks: readonly Task[], statuses: readonly S
   return { run, run_date: options.runDate, status: { id: status.id, name: status.name }, suggestions: reviewOrder(suggestions), warnings, considered: inputs.length, batches: batches.length, agent: AGENT_NAME }
 }
 
-/** The line accepting a suggestion adds to the task's notes, saying what AI triage changed. */
-export function triageNote(changes: TriageChanges, statuses: readonly StatusDef[], runDate: string): string {
-  const parts: string[] = []
-  if (changes.priority) parts.push(`priority ${changes.priority}`)
-  if (changes.start) parts.push(`start ${dayWithWeekday(changes.start)}`)
-  if (changes.due) parts.push(`due ${dayWithWeekday(changes.due)}`)
-  if (changes.state) parts.push(`status ${statuses.find((s) => s.id === changes.state)?.name ?? changes.state}${changes.waiting_on ? ` (waiting on ${changes.waiting_on})` : ''}`)
-  if (changes.project) parts.push(`project ${changes.project}`)
-  return `${NOTE_PREFIX} ${dayWithWeekday(runDate)}: ${parts.join(', ')}`
-}
-
-/** The notes with the triage line: in place of an earlier triage line at the end, else after the
- *  notes. */
-export function withTriageNote(notes: string, note: string): string {
-  const lines = notes.replace(/\s+$/, '').split('\n')
-  if (lines.length && lines.at(-1)?.startsWith(`${NOTE_PREFIX} `)) lines.pop()
-  const body = lines.join('\n').replace(/\s+$/, '')
-  return body ? `${body}\n\n${note}` : note
-}
-
-/** Checks changes given to apply (by the panel or the CLI): known fields, exact days, known
- *  statuses. Answers the problem, or null. */
-export function changesProblem(changes: unknown, statuses: readonly StatusDef[]): string | null {
-  if (!changes || typeof changes !== 'object' || Array.isArray(changes)) return 'changes must be an object'
-  const c = changes as Record<string, unknown>
-  for (const key of Object.keys(c)) if (!['priority', 'start', 'due', 'state', 'waiting_on', 'project'].includes(key)) return `unknown field ${key}`
-  if (c.priority !== undefined && !(PRIORITIES as readonly unknown[]).includes(c.priority)) return `priority must be one of ${PRIORITIES.join(', ')}`
-  for (const key of ['start', 'due'] as const) if (c[key] !== undefined && (typeof c[key] !== 'string' || !isDay(c[key] as string))) return `${key} must be a day, YYYY-MM-DD`
-  if (c.state !== undefined && (typeof c.state !== 'string' || !statuses.some((s) => s.id === c.state))) return `no status ${String(c.state)}`
-  for (const key of ['waiting_on', 'project'] as const) if (c[key] !== undefined && (typeof c[key] !== 'string' || (c[key] as string).trim() === '')) return `${key} must be text`
-  if (Object.keys(c).length === 0) return 'nothing to change'
-  return null
-}
-
 /** Keeps the last run, for `apply-triage`. */
 export async function saveTriage(home: string, result: TriageResult): Promise<void> {
   await writeFile(join(home, TRIAGE_FILE), `${JSON.stringify(result, null, 2)}\n`, 'utf8')
@@ -453,5 +349,3 @@ export async function readTriage(home: string): Promise<TriageResult | null> {
     return null
   }
 }
-
-export { SuggestError }

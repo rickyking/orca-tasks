@@ -1,0 +1,145 @@
+// What AI triage shares between the worker, the CLI and the panel, with no Node imports so the
+// panel's page can load it: the shape of a run and its suggestions, the review order, the rows a
+// suggestion shows (before → after), the line accepting one adds to a task's notes, and the check
+// of changes sent to apply. Running the agent and checking its answer are in ai-triage.ts.
+
+import { dayWithWeekday, isDay } from './dates.ts'
+import { PRIORITY_RANK } from './tasks.ts'
+import { PRIORITIES, type Priority, type StatusDef } from './types.ts'
+
+/** The changes a suggestion makes when accepted. Days are `YYYY-MM-DD`. */
+export interface TriageChanges {
+  priority?: Priority
+  start?: string
+  due?: string
+  /** A status id: a hold status (with `waiting_on`) in a suggestion; a done or cancelled one only
+   *  when the person confirmed the close flag. */
+  state?: string
+  waiting_on?: string
+  project?: string
+}
+
+/** A task's fields a suggestion can change, as they were when it was made. */
+export interface TriageBefore {
+  priority: Priority
+  start: string | null
+  due: string | null
+  state: string
+  state_name: string
+  waiting_on: string | null
+  project: string | null
+}
+
+export interface TriageSuggestion {
+  id: string
+  title: string
+  before: TriageBefore
+  /** What accepting it sets. */
+  changes: TriageChanges
+  /** The words of the task's own title, notes or source the due day comes from. */
+  due_from: string | null
+  /** Done or cancelled: shown for the person to confirm, never applied with the rest. */
+  close: { state: string; name: string; kind: 'done' | 'cancelled' } | null
+  /** Open tasks it may duplicate: for Suggest merges and merge, never merged here. */
+  duplicates: string[]
+  reason: string
+  /** 0 to 1. */
+  confidence: number
+  /** The task's updated_at when it was read: a task changed since is not changed by accepting. */
+  based_on: string
+}
+
+export interface TriageResult {
+  /** Tells runs apart: accepting several suggestions of one run is undone in one step. */
+  run: string
+  /** The day the suggestions were made for (`YYYY-MM-DD`). */
+  run_date: string
+  status: { id: string; name: string }
+  suggestions: TriageSuggestion[]
+  /** What was dropped from the agent's answer, and why. */
+  warnings: string[]
+  /** How many tasks were triaged. */
+  considered: number
+  /** How many times the agent ran. */
+  batches: number
+  agent: string
+}
+
+/** At most this many tasks go to the agent at once; more are triaged in batches. */
+export const BATCH_SIZE = 40
+/** The first words of the line accepting a suggestion adds to the task's notes. */
+export const NOTE_PREFIX = 'AI triage'
+
+
+/** The review order: by the start day it ends up with (none last), then the most pressing, then
+ *  the title. Fixed once shown: accepting a suggestion does not move it. */
+export function reviewOrder(suggestions: readonly TriageSuggestion[]): TriageSuggestion[] {
+  const startOf = (s: TriageSuggestion) => s.changes.start ?? s.before.start ?? '9999-99-99'
+  const priorityOf = (s: TriageSuggestion) => PRIORITY_RANK[s.changes.priority ?? s.before.priority]
+  return [...suggestions].sort((a, b) => startOf(a).localeCompare(startOf(b)) || priorityOf(a) - priorityOf(b) || a.title.localeCompare(b.title))
+}
+
+/** The line accepting a suggestion adds to the task's notes, saying what AI triage changed. */
+export function triageNote(changes: TriageChanges, statuses: readonly StatusDef[], runDate: string): string {
+  const parts: string[] = []
+  if (changes.priority) parts.push(`priority ${changes.priority}`)
+  if (changes.start) parts.push(`start ${dayWithWeekday(changes.start)}`)
+  if (changes.due) parts.push(`due ${dayWithWeekday(changes.due)}`)
+  if (changes.state) parts.push(`status ${statuses.find((s) => s.id === changes.state)?.name ?? changes.state}${changes.waiting_on ? ` (waiting on ${changes.waiting_on})` : ''}`)
+  if (changes.project) parts.push(`project ${changes.project}`)
+  return `${NOTE_PREFIX} ${dayWithWeekday(runDate)}: ${parts.join(', ')}`
+}
+
+/** The notes with the triage line: in place of an earlier triage line at the end, else after the
+ *  notes. */
+export function withTriageNote(notes: string, note: string): string {
+  const lines = notes.replace(/\s+$/, '').split('\n')
+  if (lines.length && lines.at(-1)?.startsWith(`${NOTE_PREFIX} `)) lines.pop()
+  const body = lines.join('\n').replace(/\s+$/, '')
+  return body ? `${body}\n\n${note}` : note
+}
+
+/** Checks changes given to apply (by the panel or the CLI): known fields, exact days, known
+ *  statuses. Answers the problem, or null. */
+export function changesProblem(changes: unknown, statuses: readonly StatusDef[]): string | null {
+  if (!changes || typeof changes !== 'object' || Array.isArray(changes)) return 'changes must be an object'
+  const c = changes as Record<string, unknown>
+  for (const key of Object.keys(c)) if (!['priority', 'start', 'due', 'state', 'waiting_on', 'project'].includes(key)) return `unknown field ${key}`
+  if (c.priority !== undefined && !(PRIORITIES as readonly unknown[]).includes(c.priority)) return `priority must be one of ${PRIORITIES.join(', ')}`
+  for (const key of ['start', 'due'] as const) if (c[key] !== undefined && (typeof c[key] !== 'string' || !isDay(c[key] as string))) return `${key} must be a day, YYYY-MM-DD`
+  if (c.state !== undefined && (typeof c.state !== 'string' || !statuses.some((s) => s.id === c.state))) return `no status ${String(c.state)}`
+  for (const key of ['waiting_on', 'project'] as const) if (c[key] !== undefined && (typeof c[key] !== 'string' || (c[key] as string).trim() === '')) return `${key} must be text`
+  if (Object.keys(c).length === 0) return 'nothing to change'
+  return null
+}
+
+
+/** A day as triage shows it, with its weekday (`Wed 2026-12-02`); a dash for none. */
+export function shownDay(day: string | null | undefined): string {
+  return day ? dayWithWeekday(day.slice(0, 10)) : '—'
+}
+
+/** A priority as triage shows it: `High`, `None`. */
+export function priorityLabel(p: Priority): string {
+  return p[0].toUpperCase() + p.slice(1)
+}
+
+/** One change a suggestion makes, as the review and the CLI show it. */
+export interface ChangeRow {
+  label: 'Priority' | 'Start' | 'Due' | 'Status' | 'Project'
+  before: string
+  after: string
+  /** Where a due day comes from, or what a hold status waits on. */
+  note: string | null
+}
+
+/** What `changes` does to the task `s` was made for, as before → after rows. */
+export function changeRows(s: TriageSuggestion, changes: TriageChanges, statusName: (id: string) => string): ChangeRow[] {
+  const rows: ChangeRow[] = []
+  if (changes.priority) rows.push({ label: 'Priority', before: priorityLabel(s.before.priority), after: priorityLabel(changes.priority), note: null })
+  if (changes.start) rows.push({ label: 'Start', before: shownDay(s.before.start), after: shownDay(changes.start), note: null })
+  if (changes.due) rows.push({ label: 'Due', before: shownDay(s.before.due), after: shownDay(changes.due), note: changes.due === s.changes.due && s.due_from ? `from "${s.due_from}"` : null })
+  if (changes.state) rows.push({ label: 'Status', before: s.before.state_name, after: statusName(changes.state), note: changes.waiting_on ? `waiting on ${changes.waiting_on}` : null })
+  if (changes.project) rows.push({ label: 'Project', before: s.before.project ?? '—', after: changes.project, note: null })
+  return rows
+}

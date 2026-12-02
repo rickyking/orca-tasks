@@ -19,6 +19,7 @@ import { execFile } from 'node:child_process'
 import { readFile, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { dayTime } from './dates.ts'
 import { isClosed, sourcesOf } from './tasks.ts'
 import type { Task } from './types.ts'
 
@@ -76,6 +77,11 @@ export const DISMISSED_FILE = 'merge-dismissed.json'
 export const AGENT_NAME = 'Claude Code'
 const INSTALL = 'Install Claude Code (npm install -g @anthropic-ai/claude-code, or see https://claude.com/claude-code), sign in once with `claude`, and try again.'
 
+/** A task's notes as an agent gets them: cut to NOTES_CHARS. */
+export function agentNotes(notes: string): string {
+  return notes.length > NOTES_CHARS ? `${notes.slice(0, NOTES_CHARS)}…` : notes
+}
+
 /** The open tasks as the agent gets them, and how many were left out. */
 export function agentTasks(tasks: readonly Task[], max = MAX_TASKS): { tasks: AgentTask[]; leftOut: number } {
   const open = tasks.filter((t) => !isClosed(t) && !t.merged_into)
@@ -84,11 +90,11 @@ export function agentTasks(tasks: readonly Task[], max = MAX_TASKS): { tasks: Ag
     tasks: picked.map((t) => ({
       id: t.id,
       title: t.title,
-      notes: t.notes.length > NOTES_CHARS ? `${t.notes.slice(0, NOTES_CHARS)}…` : t.notes,
+      notes: agentNotes(t.notes),
       sources: sourcesOf(t),
       tags: [...t.tags],
       project: t.project,
-      due: t.due ? `${t.due}${t.due_time ? ` ${t.due_time}` : ''}` : null,
+      due: t.due ? dayTime(t.due, t.due_time) : null,
       status: t.state_name
     })),
     leftOut: open.length - picked.length
