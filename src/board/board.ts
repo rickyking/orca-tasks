@@ -2941,7 +2941,14 @@ async function followTriage(view: TriageView, join: boolean): Promise<void> {
     const result = join ? await request('tasks.awaitTriage', undefined, { timeoutMs: triageWaitMs(view.count) }) : await request('tasks.suggestTriage', { state: view.status }, { timeoutMs: triageWaitMs(view.count) })
     Object.assign(view, { busy: false, result: shown(result) })
   } catch (error) {
-    Object.assign(view, { busy: false, error: message(error), errorCode: String((error as { code?: unknown })?.code ?? '') })
+    const code = String((error as { code?: unknown })?.code ?? '')
+    Object.assign(view, { busy: false, error: message(error), errorCode: code })
+    // Cancelled (here, or on another surface following the same run): nothing to show.
+    if (code === 'cancelled' && state.aiTriage === view) {
+      state.aiTriage = null
+      state.notice = { text: 'Triage with AI was cancelled. Nothing changed.', error: false }
+      render()
+    }
   }
   clearInterval(clock)
   // Closed (or cancelled) while it ran: nothing to show.
@@ -2985,8 +2992,8 @@ async function restoreTriage(): Promise<void> {
 
 /**
  * Another surface (the sidebar, the board), the CLI or the worker changed the run going or the run
- * kept: the review shown takes the worker's decisions (a row being edited here stays so), closes
- * when it was closed elsewhere, and the To Do header counts what waits.
+ * kept: the review shown takes the worker's decisions (a row being edited here stays so while it
+ * waits), a run made after it replaces it, and the To Do header counts what waits.
  */
 async function triageChanged(): Promise<void> {
   let last: TriageResult | null
@@ -2997,14 +3004,19 @@ async function triageChanged(): Promise<void> {
   }
   state.lastTriage = last
   const view = state.aiTriage
-  if (view?.result && last && view.result.run === last.run) {
+  if (view?.result && last && view.result.run !== last.run) {
+    // A run made after the one shown (on another surface or with the CLI) replaces it: accepting
+    // from the one shown would take over that run's undo.
+    if (reviewOf(last).open) return openReview(last)
+    state.aiTriage = null
+    state.notice = { text: 'Triage with AI ran again elsewhere; its review replaced this one. Review last triage on the To Do header shows it.', error: false }
+  } else if (view?.result && last) {
+    // The rows as decided anywhere; a row being edited here stays open while it still waits. The
+    // review stays shown here even when another surface closed it.
     const review = reviewOf(last)
-    if (!review.open) state.aiTriage = null
-    else {
-      for (const [id, row] of Object.entries(reviewIn(view).rows)) if (row === 'editing') review.rows[id] = row
-      view.result.review = { ...review, open: true }
-      state.lastTriage = view.result
-    }
+    for (const [id, row] of Object.entries(reviewIn(view).rows)) if (row === 'editing' && (review.rows[id] ?? 'pending') === 'pending') review.rows[id] = row
+    view.result.review = { ...review, open: true }
+    state.lastTriage = view.result
   }
   render()
 }

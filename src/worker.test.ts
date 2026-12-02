@@ -830,12 +830,25 @@ test('AI triage comes back: the run goes on without its panel, a panel that come
   await t.worker.request('tasks.applyTriage', { run: followed.run, runDate: followed.run_date, items: [{ id: a.id, changes: { priority: 'urgent' }, based_on: followed.suggestions.find((s) => s.id === a.id)?.based_on }] })
   let review = (await t.worker.request('tasks.triageState')).last?.review
   assert.deepEqual([review?.rows[a.id], review?.rows[b.id], review?.edits[a.id]], ['accepted', 'skipped', { priority: 'urgent' }])
+  // A second press on a row accepted already (another surface still had it open): it stays accepted.
+  const again = await t.worker.request('tasks.applyTriage', { run: followed.run, runDate: followed.run_date, items: [{ id: a.id, changes: { priority: 'urgent' }, based_on: 'the task as it was before the first press' }] })
+  assert.equal(again.skipped.length, 1)
+  review = (await t.worker.request('tasks.triageState')).last?.review
+  assert.deepEqual([review?.rows[a.id], review?.failed[a.id]], ['accepted', undefined])
   await t.worker.request('tasks.undoTriage')
   review = (await t.worker.request('tasks.triageState')).last?.review
   assert.deepEqual([review?.rows[a.id], review?.rows[b.id]], ['pending', 'skipped'], 'undo: the accepted row waits again; the skipped one stays skipped')
   // Close: kept closed.
   await t.worker.request('tasks.triageReview', { run: followed.run, patch: { open: false } })
   assert.equal((await t.worker.request('tasks.triageState')).last?.review?.open, false)
+  assert.deepEqual((await readdir(t.home)).filter((f) => f.endsWith('.tmp')), [], 'written beside and renamed: nothing left over')
+  // Cancelled: the panel hears `cancelled`, and nothing is kept.
+  env.STUB_MODE = 'slow'
+  const stopped = t.worker.request('tasks.suggestTriage', { state: 'todo' })
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  await t.worker.request('tasks.cancelTriage')
+  await assert.rejects(stopped, (error: unknown) => (error as { code?: string }).code === 'cancelled')
+  assert.equal((await t.worker.request('tasks.triageState')).last?.run, followed.run, 'the cancelled run is not kept')
   await t.stop()
   await rm(agentDir, { recursive: true, force: true })
 })

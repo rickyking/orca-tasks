@@ -19,7 +19,7 @@
 // the task's own text are dropped with a warning; a reply that is not the JSON asked for is an
 // error. The last run is kept in `<home>/triage-suggestions.json` for `apply-triage`.
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { addDays, dayTime, dayWithWeekday, isDay } from './dates.ts'
 import { findStatus, firstOfKind, resolveStatus } from './statuses.ts'
@@ -345,7 +345,14 @@ export async function suggestTriage(tasks: readonly Task[], statuses: readonly S
 /** Keeps the last run, for `apply-triage`. */
 export async function saveTriage(home: string, result: TriageResult): Promise<void> {
   await mkdir(home, { recursive: true })
-  await writeFile(join(home, TRIAGE_FILE), `${JSON.stringify(result, null, 2)}\n`, 'utf8')
+  // Written beside it and renamed over it, so a reader never sees half of it.
+  const path = join(home, TRIAGE_FILE)
+  const temp = `${path}.${process.pid}.${Math.floor(Math.random() * 1e9).toString(36)}.tmp`
+  await writeFile(temp, `${JSON.stringify(result, null, 2)}\n`, 'utf8')
+  await rename(temp, path).catch(async (error: unknown) => {
+    await unlink(temp).catch(() => undefined)
+    throw error
+  })
 }
 
 /** Changes the review of the kept run, when it is `run`; answers the run as kept, else null.

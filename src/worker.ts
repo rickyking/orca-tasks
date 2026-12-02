@@ -31,7 +31,7 @@ import { botSendArgs, checkBotSend, checkProjectSend, initialChat, rememberedCha
 import { projectPrompt, projectTarget, workspaceName, workspaceStatus, type WorkspaceStatus } from './core/project-send.ts'
 import type { MergeChoices } from './core/merge.ts'
 import { agentFromEnv, dismissSuggestion, SuggestError, suggestMerges, type SuggestResult } from './core/suggest.ts'
-import { changeReview, emptyReview, markRows, readTriage, saveTriage, suggestTriage, triageStatus, type TriageResult } from './core/ai-triage.ts'
+import { changeReview, emptyReview, markRows, readTriage, saveTriage, suggestTriage, TRIAGE_FILE, triageStatus, type TriageResult } from './core/ai-triage.ts'
 import { normalizeStatuses } from './core/statuses.ts'
 import { botChatStatus, botChoices, defaultBot, defaultRunOrca, findHandoffChat, listBotChats, listBots, type BotChat, type BotStatus, type RunOrca } from './core/bots.ts'
 import { fromHostApi, matchOrcaProject, summarizeProjects, type OrcaProject } from './core/projects.ts'
@@ -216,10 +216,11 @@ async function writeProjectPrefs(home: string, key: string, prefs: ProjectPrefs)
 }
 
 /** An error from running Claude Code, with the code the panel reads: `unavailable` when it is
- *  not installed, `timeout` when it did not answer in time, else `action_failed`. */
+ *  not installed, `timeout` when it did not answer in time, `cancelled` when it was stopped, else
+ *  `action_failed`. */
 function agentError(error: unknown): unknown {
   if (!(error instanceof SuggestError)) return error
-  return Object.assign(new Error(error.message), { code: error.code === 'timeout' ? 'timeout' : error.code === 'agent_missing' ? 'unavailable' : 'action_failed' })
+  return Object.assign(new Error(error.message), { code: error.code === 'timeout' ? 'timeout' : error.code === 'agent_missing' ? 'unavailable' : error.code === 'cancelled' ? 'cancelled' : 'action_failed' })
 }
 
 function invalid(message: string): Error {
@@ -848,6 +849,8 @@ export function createWorker(options: WorkerOptions = {}) {
               signal: abort.signal,
               onBatch: (batch, batches) => Object.assign(progress, { batch, batches })
             })
+            // Cancelled as Claude Code answered: nothing is kept, as the notice says.
+            if (abort.signal.aborted) throw new SuggestError('cancelled', 'Claude Code was stopped before it answered.')
             const kept = { ...result, review: emptyReview(true) }
             await onTriageFile(() => saveTriage(home, kept)).catch(() => undefined)
             return kept
@@ -910,7 +913,9 @@ export function createWorker(options: WorkerOptions = {}) {
       await onTriageFile(() =>
         changeReview(home, run, (review) => {
           const patch = markRows(review, result.applied.map((t) => t.id), true)
-          return { ...patch, failed: { ...patch.failed, ...Object.fromEntries(result.skipped.map((k) => [k.id, k.reason])) }, rows: { ...patch.rows, ...Object.fromEntries(result.skipped.map((k) => [k.id, 'pending' as const])) } }
+          // A refused row waits again with why, unless it was accepted already (a second press).
+          const refused = result.skipped.filter((k) => review.rows[k.id] !== 'accepted')
+          return { ...patch, failed: { ...patch.failed, ...Object.fromEntries(refused.map((k) => [k.id, k.reason])) }, rows: { ...patch.rows, ...Object.fromEntries(refused.map((k) => [k.id, 'pending' as const])) } }
         })
       ).catch(() => null)
       orca.log(`triage: applied ${result.applied.length}${result.skipped.length ? `, skipped ${result.skipped.length}` : ''}`)
@@ -1023,6 +1028,8 @@ export function createWorker(options: WorkerOptions = {}) {
       let debounce: ReturnType<typeof setTimeout> | undefined
       try {
         watcher = watch(home, (_event, name) => {
+          // The kept triage run, also as the CLI changes it: the panels ask again.
+          if (name === TRIAGE_FILE) return triageChanged()
           if (name && !name.startsWith('tasks.json')) return
           if (debounce) clearTimeout(debounce)
           debounce = setTimeout(() => void onFileEvent(), 100)
