@@ -475,7 +475,8 @@ export function matches(task: Task, filter: TaskFilter, today: string, time?: st
   return true
 }
 
-const PRIORITY_RANK: Record<Priority, number> = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
+/** Most pressing first: urgent 0 … none 4. */
+export const PRIORITY_RANK: Record<Priority, number> = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
 const KIND_RANK = { open: 0, hold: 1, done: 2 }
 
 /** Most pressing priority first. */

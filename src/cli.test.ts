@@ -658,7 +658,7 @@ test('suggest-triage prints checked suggestions and changes nothing; apply-triag
     const text = await t.cli('suggest-triage')
     assert.equal(text.code, 0, text.stderr)
     assert.match(text.stdout, /3 suggestions for the 3 tasks in To Do \(Claude Code, run Tue 2026-12-01\)\. Nothing changes until you apply them:/)
-    assert.match(text.stdout, /priority none → high/)
+    assert.match(text.stdout, /priority None → High/)
     assert.match(text.stdout, /start — → Wed 2026-12-02/)
     assert.match(text.stdout, /due — → Fri 2026-12-04 \(from "Due by Fri 2026-12-04"\)/)
     assert.match(text.stdout, /project — → online-store/)

@@ -17,7 +17,7 @@ import { parseLines } from './line.ts'
 import { canonicalProject, type OrcaProject } from './projects.ts'
 import { applyStatusOp, normalizeStatuses, type StatusOp } from './statuses.ts'
 import { keeperOf, mergeTasks, type MergeChoices } from './merge.ts'
-import { changesProblem, triageNote, withTriageNote, type TriageChanges } from './ai-triage.ts'
+import { changesProblem, triageNote, withTriageNote, type TriageChanges } from './triage-view.ts'
 import { emptyFile, filterTasks, findTask, isClosed, makeTask, newId, normalizeTask, patchTask, restateTask, sourcesOf, fitStart, storedTask, TaskInputError } from './tasks.ts'
 import { SCHEMA, type Handoff, type NewTask, type ProjectSend, type StatusDef, type Task, type TaskFile, type TaskFilter, type TaskPatch } from './types.ts'
 

@@ -27,13 +27,13 @@ import { PANEL_SORTS, sortTasks, type SortMode } from '../core/order.ts'
 import { boardLayout } from './layout.ts'
 import { floatingStatus, isUntitledBoard, renameHint, type BoardPlace, type FloatingBoards } from '../core/board-place.ts'
 import { DEFAULT_STATUSES, defaultSendStatus, firstOfKind, KIND_LABELS, type StatusOp } from '../core/statuses.ts'
-import { activeHandoff, compareTasks, currentStatus, doneDay, isClosed, isOverdue, lastChat, lastWorkspace, viewCounts } from '../core/tasks.ts'
+import { activeHandoff, compareTasks, currentStatus, doneDay, isClosed, isOverdue, lastChat, lastWorkspace, startProblem, viewCounts } from '../core/tasks.ts'
 import { PRIORITIES, STATUS_COLORS, STATUS_KINDS, type Handoff, type Priority, type ProjectAgent, type ProjectSend, type SendType, type StatusColor, type StatusDef, type StatusKind, type Task, type TaskPatch } from '../core/types.ts'
 import type { BotOffer, ProjectOffer, TaskPaths } from '../protocol.ts'
 import { cx, h, icon, mountInto } from './dom.ts'
 import { autoScroll, ghostOf, insertionIndex, moveIndex, pointerDrag } from './drag.ts'
 import type { MergeSuggestion, SuggestResult } from '../core/suggest.ts'
-import type { TriageChanges, TriageResult, TriageSuggestion } from '../core/ai-triage.ts'
+import { BATCH_SIZE, changeRows, priorityLabel, type TriageChanges, type TriageResult, type TriageSuggestion } from '../core/triage-view.ts'
 import { backAction, forwardAction, MOUSE_NAV_EVENTS, MouseNav, ViewHistory, type View } from './history.ts'
 import { keyTarget as statusKeyTarget, QUICK_ROOM, quickIcon, quickStatuses } from './quick.ts'
 import { keyAction, moveCursor, shortcutList, type FieldPlace, type KeyAction, type KeyScreen, type KeyTarget } from './keys.ts'
@@ -110,14 +110,15 @@ interface Saved {
   hintDismissed: boolean
 }
 
-/** One row of the triage review: waiting for the person, accepted, skipped, being edited, or
- *  refused when applied (with why). */
-type TriageRowState = 'pending' | 'accepted' | 'skipped' | 'editing' | 'failed'
+/** One row of the triage review: waiting for the person (the default), accepted, skipped, or
+ *  being edited. */
+type TriageRowState = 'pending' | 'accepted' | 'skipped' | 'editing'
 
 /** Triage with AI, as the review shows it. */
 interface TriageView {
-  /** The status being triaged (its id). */
+  /** The status being triaged (its id), and how many tasks it had. */
   status: string
+  count: number
   busy: boolean
   /** The batch Claude Code is on, of how many (0 before the first). */
   batch: number
@@ -125,13 +126,13 @@ interface TriageView {
   /** When the run started (ms), for the elapsed time. */
   started: number
   error: string | null
-  /** Why there is no answer: Claude Code missing, too slow, or another error. */
-  errorKind: 'missing' | 'timeout' | 'other' | null
+  /** The worker's code for it: `unavailable` (Claude Code missing), `timeout`, or another. */
+  errorCode: string | null
   result: TriageResult | null
   rows: Record<string, TriageRowState>
   /** The changes as the person edited them, by task id (else the suggestion's own). */
   edits: Record<string, TriageChanges>
-  /** Why applying a row was refused, by task id. */
+  /** Why applying a row was refused, by task id (the row waits again). */
   failed: Record<string, string>
   /** A request to the worker is going (Accept, Accept all, Undo). */
   working: boolean
@@ -2879,56 +2880,44 @@ function triageButton(def: StatusDef, iconOnly: boolean): HTMLElement {
   )
 }
 
-/** How long the panel waits: each batch of 40 gets Claude Code's 3 minutes, and a little. */
+/** How long the panel waits: Claude Code's 3 minutes (and a little) per batch. */
 function triageWaitMs(count: number): number {
-  return Math.max(1, Math.ceil(count / 40)) * 190_000 + 10_000
+  return Math.max(1, Math.ceil(count / BATCH_SIZE)) * SUGGEST_WAIT_MS
 }
 
-let triagePoll: ReturnType<typeof setInterval> | null = null
-
-function stopTriagePoll(): void {
-  if (triagePoll) clearInterval(triagePoll)
-  triagePoll = null
-}
-
-/** Asks the worker to run Claude Code over the status's tasks and shows the review; the batch and
- *  the time taken show while it runs. */
+/** Asks the worker to run Claude Code over the status's tasks and shows the review. While it
+ *  runs, a local clock shows the time taken; with more than one batch, the worker is asked which
+ *  one it is on every few seconds. */
 async function startTriage(def: StatusDef): Promise<void> {
   if (state.aiTriage?.busy) return
   closeMenu?.()
   state.help = false
   state.settings = false
-  const view: TriageView = { status: def.id, busy: true, batch: 0, batches: 0, started: Date.now(), error: null, errorKind: null, result: null, rows: {}, edits: {}, failed: {}, working: false }
+  const count = state.tasks.filter((t) => t.state === def.id && !t.merged_into).length
+  const view: TriageView = { status: def.id, count, busy: true, batch: 0, batches: Math.ceil(count / BATCH_SIZE), started: Date.now(), error: null, errorCode: null, result: null, rows: {}, edits: {}, failed: {}, working: false }
   state.aiTriage = view
   render()
-  stopTriagePoll()
-  triagePoll = setInterval(() => {
-    if (state.aiTriage !== view || !view.busy) return stopTriagePoll()
-    request('tasks.triageStatus').then(
-      (status) => {
-        if (status.running) Object.assign(view, { batch: status.batch, batches: status.batches })
-        updateTriageProgress(view)
-      },
-      () => updateTriageProgress(view)
-    )
+  let ticks = 0
+  const clock = setInterval(() => {
+    if (state.aiTriage !== view || !view.busy) return clearInterval(clock)
+    ticks += 1
+    if (view.batches > 1 && ticks % 5 === 0) {
+      request('tasks.triageStatus').then(
+        (status) => (status.running ? Object.assign(view, { batch: status.batch }) : undefined),
+        () => undefined
+      )
+    }
+    updateTriageProgress(view)
   }, 1000)
-  const count = state.tasks.filter((t) => t.state === def.id && !t.merged_into).length
   try {
     const result = await request('tasks.suggestTriage', { state: def.id }, { timeoutMs: triageWaitMs(count) })
-    Object.assign(view, { busy: false, result, rows: Object.fromEntries(result.suggestions.map((s) => [s.id, 'pending' as TriageRowState])) })
+    Object.assign(view, { busy: false, result })
   } catch (error) {
-    const code = (error as { code?: unknown })?.code
-    const text = message(error)
-    if (code === 'cancelled' || /stopped before it answered/.test(text)) {
-      if (state.aiTriage === view) state.aiTriage = null
-      state.notice = { text: 'Triage with AI was cancelled. Nothing changed.', error: false }
-    } else {
-      const kind = code === 'unavailable' || /was not found/.test(text) ? 'missing' : code === 'timeout' || /did not answer within|timed out|timeout/i.test(text) ? 'timeout' : 'other'
-      Object.assign(view, { busy: false, error: text, errorKind: kind })
-    }
+    Object.assign(view, { busy: false, error: message(error), errorCode: String((error as { code?: unknown })?.code ?? '') })
   }
-  stopTriagePoll()
-  render()
+  clearInterval(clock)
+  // Closed (or cancelled) while it ran: nothing to show.
+  if (state.aiTriage === view) render()
 }
 
 function elapsed(view: TriageView): string {
@@ -2937,7 +2926,7 @@ function elapsed(view: TriageView): string {
 }
 
 function progressText(view: TriageView): string {
-  return `${view.batches > 1 ? `Batch ${view.batch} of ${view.batches} · ` : ''}${elapsed(view)}`
+  return `${view.batches > 1 ? `Batch ${Math.max(1, view.batch)} of ${view.batches} · ` : ''}${elapsed(view)}`
 }
 
 /** Updates the running line in place (no redraw). */
@@ -2946,10 +2935,12 @@ function updateTriageProgress(view: TriageView): void {
   if (el && view.busy) el.textContent = progressText(view)
 }
 
-/** Stops the run (when going) and closes the review. */
+/** Closes the review; a run still going is stopped, and the notice says nothing changed. */
 function closeTriage(): void {
-  if (state.aiTriage?.busy) void request('tasks.cancelTriage').catch(() => undefined)
-  stopTriagePoll()
+  if (state.aiTriage?.busy) {
+    void request('tasks.cancelTriage').catch(() => undefined)
+    state.notice = { text: 'Triage with AI was cancelled. Nothing changed.', error: false }
+  }
   state.aiTriage = null
 }
 
@@ -2962,18 +2953,17 @@ function rowChanges(view: TriageView, s: TriageSuggestion): TriageChanges {
  *  Rows stay where they are. */
 async function acceptTriage(view: TriageView, rows: readonly { s: TriageSuggestion; changes: TriageChanges }[]): Promise<void> {
   const result = view.result
-  const items = rows.filter((r) => Object.keys(r.changes).length > 0)
-  if (!result || items.length === 0 || view.working) return
+  if (!result || rows.length === 0 || view.working) return
   view.working = true
   render()
   try {
-    const answer = await request('tasks.applyTriage', { run: result.run, runDate: result.run_date, items: items.map((r) => ({ id: r.s.id, changes: r.changes, based_on: r.s.based_on })) })
+    const answer = await request('tasks.applyTriage', { run: result.run, runDate: result.run_date, items: rows.map((r) => ({ id: r.s.id, changes: r.changes, based_on: r.s.based_on })) })
     for (const t of answer.applied) {
       view.rows[t.id] = 'accepted'
       delete view.failed[t.id]
     }
     for (const k of answer.skipped) {
-      view.rows[k.id] = 'failed'
+      view.rows[k.id] = 'pending'
       view.failed[k.id] = k.reason
     }
     state.notice = answer.skipped.length ? { text: `${answer.skipped.length} suggestion${answer.skipped.length === 1 ? '' : 's'} could not be applied; see the rows marked.`, error: true } : null
@@ -2981,7 +2971,8 @@ async function acceptTriage(view: TriageView, rows: readonly { s: TriageSuggesti
     state.notice = { text: message(error), error: true }
   }
   view.working = false
-  await load()
+  // The worker's tasks.changed brings the tasks; the rows show at once.
+  render()
 }
 
 /** Puts back what the last accepted triage changed; its rows wait again. */
@@ -2995,34 +2986,21 @@ async function undoTriage(view: TriageView | null): Promise<void> {
     state.notice = { text: message(error), error: true }
   }
   if (view) view.working = false
-  await load()
-}
-
-function dayText(day: string | null | undefined): string {
-  return day ? dayWithWeekday(day.slice(0, 10)) : '—'
-}
-
-function priorityText(p: Priority): string {
-  return p === 'none' ? 'None' : p[0].toUpperCase() + p.slice(1)
+  render()
 }
 
 /** What a row changes, as before → after. */
 function changeLines(s: TriageSuggestion, changes: TriageChanges): HTMLElement[] {
-  const line = (label: string, before: string, after: string, note?: string) =>
-    h('div', { class: 'change' }, h('span', { class: 'change-label' }, label), h('span', { class: 'before' }, before), h('span', { class: 'arrow', 'aria-label': 'to' }, '→'), h('strong', { class: 'after' }, after), note ? h('span', { class: 'hint' }, note) : null)
-  const out: HTMLElement[] = []
-  if (changes.priority) out.push(line('Priority', priorityText(s.before.priority), priorityText(changes.priority)))
-  if (changes.start) out.push(line('Start', dayText(s.before.start), dayText(changes.start)))
-  if (changes.due) out.push(line('Due', dayText(s.before.due), dayText(changes.due), changes.due === s.changes.due && s.due_from ? `from "${s.due_from}"` : undefined))
-  if (changes.state) out.push(line('Status', s.before.state_name, `${state.statuses.find((d) => d.id === changes.state)?.name ?? changes.state}`, changes.waiting_on ? `waiting on ${changes.waiting_on}` : undefined))
-  if (changes.project) out.push(line('Project', s.before.project ?? '—', changes.project))
-  return out
+  const name = (id: string) => state.statuses.find((d) => d.id === id)?.name ?? id
+  return changeRows(s, changes, name).map((r) =>
+    h('div', { class: 'change' }, h('span', { class: 'change-label' }, r.label), h('span', { class: 'before' }, r.before), h('span', { class: 'arrow', 'aria-label': 'to' }, '→'), h('strong', { class: 'after' }, r.after), r.note ? h('span', { class: 'hint' }, r.note) : null)
+  )
 }
 
 /** The fields to change a row's suggestion before accepting it. */
 function triageEditor(view: TriageView, s: TriageSuggestion): HTMLElement {
   const c = { ...rowChanges(view, s) }
-  const priority = h('select', { class: 'select', 'aria-label': 'Priority' }, h('option', { value: '' }, 'Leave as it is'), PRIORITIES.map((p) => h('option', { value: p, selected: c.priority === p }, priorityText(p))))
+  const priority = h('select', { class: 'select', 'aria-label': 'Priority' }, h('option', { value: '' }, 'Leave as it is'), PRIORITIES.map((p) => h('option', { value: p, selected: c.priority === p }, priorityLabel(p))))
   priority.value = c.priority ?? ''
   const start = h('input', { class: 'input', type: 'date', 'aria-label': 'Start', value: c.start ?? '' })
   const due = h('input', { class: 'input', type: 'date', 'aria-label': 'Due', value: c.due ?? '' })
@@ -3035,8 +3013,9 @@ function triageEditor(view: TriageView, s: TriageSuggestion): HTMLElement {
     if (due.value) next.due = due.value
     if (keepState?.checked && c.state) Object.assign(next, { state: c.state, ...(c.waiting_on ? { waiting_on: c.waiting_on } : {}) })
     if (keepProject?.checked && c.project) next.project = c.project
-    if (next.start && (next.due ?? s.before.due) && next.start > (next.due ?? (s.before.due as string))) {
-      state.notice = { text: `The start (${dayText(next.start)}) is after the due day: move one of them.`, error: true }
+    const problem = startProblem({ start: next.start ?? s.before.start, due: next.due ?? s.before.due })
+    if (problem) {
+      state.notice = { text: `${problem[0].toUpperCase()}${problem.slice(1)}.`, error: true }
       render()
       return
     }
@@ -3063,10 +3042,11 @@ function triageRow(view: TriageView, s: TriageSuggestion): HTMLElement {
   const done = rowState === 'accepted'
   const title = (id: string) => state.tasks.find((t) => t.id === id)?.title ?? id
   const closeDef = s.close ? state.statuses.find((d) => d.id === s.close?.state) : null
-  const badge = done ? h('span', { class: 'row-badge ok' }, '✓ Accepted') : rowState === 'skipped' ? h('span', { class: 'row-badge' }, 'Skipped') : rowState === 'failed' ? h('span', { class: 'row-badge error' }, 'Not applied') : null
+  const failed = view.failed[s.id]
+  const badge = done ? h('span', { class: 'row-badge ok' }, '✓ Accepted') : rowState === 'skipped' ? h('span', { class: 'row-badge' }, 'Skipped') : failed ? h('span', { class: 'row-badge error' }, 'Not applied') : null
   return h(
     'li',
-    { class: cx('triage-row', rowState), 'data-id': s.id },
+    { class: cx('triage-row', rowState, failed && 'failed'), 'data-id': s.id },
     h('div', { class: 'suggestion-title' }, h('strong', null, s.title), h('span', { class: 'row-meta' }, badge, h('span', { class: 'confidence', title: 'How sure Claude Code is' }, `${Math.round(s.confidence * 100)}%`))),
     rowState === 'editing' ? triageEditor(view, s) : h('div', { class: 'changes' }, changeLines(s, changes)),
     s.close && !done
@@ -3076,7 +3056,7 @@ function triageRow(view: TriageView, s: TriageSuggestion): HTMLElement {
       ? h('div', { class: 'triage-flag' }, `May be the same task as ${s.duplicates.map((id) => `"${title(id)}"`).join(', ')}.`, h('button', { class: 'btn ghost sm', title: 'Open the merge step for these; nothing merges until you press Merge', onclick: () => openMerge([s.id, ...s.duplicates], s.id) }, icon('merge', 12), 'Review merge…'))
       : null,
     h('div', { class: 'suggestion-reason' }, s.reason),
-    rowState === 'failed' ? h('div', { class: 'hint error-text' }, view.failed[s.id]) : null,
+    failed && !done ? h('div', { class: 'hint error-text' }, failed) : null,
     rowState === 'editing' || done
       ? null
       : h(
@@ -3111,7 +3091,7 @@ function renderTriageReview(view: TriageView): HTMLElement {
   )
   let body: HTMLElement
   if (view.busy) {
-    const count = state.tasks.filter((t) => t.state === def.id && !t.merged_into).length
+    const count = view.count
     body = h(
       'div',
       { class: 'triage-busy', role: 'status' },
@@ -3121,12 +3101,12 @@ function renderTriageReview(view: TriageView): HTMLElement {
     )
   } else if (view.error) {
     const hint =
-      view.errorKind === 'missing'
+      view.errorCode === 'unavailable'
         ? 'Claude Code is not available on this computer. Install it (npm install -g @anthropic-ai/claude-code), run claude once in a terminal to sign in, then try again.'
-        : view.errorKind === 'timeout'
+        : view.errorCode === 'timeout'
           ? 'Claude Code did not answer in time. Try again; from a terminal, orca-tasks suggest-triage --limit 20 triages in smaller batches.'
           : 'Nothing changed. Try again.'
-    body = h('div', { class: 'notice error triage-error', role: 'alert' }, h('div', { style: { flex: '1' } }, h('strong', null, view.errorKind === 'missing' ? 'Claude Code is not available' : view.errorKind === 'timeout' ? 'Claude Code took too long' : 'No suggestions'), h('div', null, view.error), h('div', { class: 'hint' }, hint)), h('button', { class: 'btn sm', onclick: () => void startTriage(def) }, 'Try again'))
+    body = h('div', { class: 'notice error triage-error', role: 'alert' }, h('div', { style: { flex: '1' } }, h('strong', null, view.errorCode === 'unavailable' ? 'Claude Code is not available' : view.errorCode === 'timeout' ? 'Claude Code took too long' : 'No suggestions'), h('div', null, view.error), h('div', { class: 'hint' }, hint)), h('button', { class: 'btn sm', onclick: () => void startTriage(def) }, 'Try again'))
   } else {
     const result = view.result as TriageResult
     const accepted = Object.values(view.rows).filter((r) => r === 'accepted').length
@@ -3200,7 +3180,8 @@ function keyScreen(): KeyScreen {
     draft: hasDraft(),
     armed: state.escArmed,
     details: selectedTask() !== null,
-    settings: state.settings || state.aiTriage !== null,
+    triage: state.aiTriage !== null,
+    settings: state.settings,
     picked: state.picked.length > 0
   }
 }
@@ -3274,8 +3255,11 @@ function run(action: KeyAction, step?: TriageStep): void {
       break
     }
     case 'close-settings':
-      if (state.settings) state.settings = false
-      else closeTriage()
+      state.settings = false
+      render()
+      break
+    case 'close-triage':
+      closeTriage()
       render()
       break
     case 'clear-picked':

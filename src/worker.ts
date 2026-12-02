@@ -31,7 +31,8 @@ import { botSendArgs, checkBotSend, checkProjectSend, initialChat, rememberedCha
 import { projectPrompt, projectTarget, workspaceName, workspaceStatus, type WorkspaceStatus } from './core/project-send.ts'
 import type { MergeChoices } from './core/merge.ts'
 import { agentFromEnv, dismissSuggestion, SuggestError, suggestMerges, type SuggestResult } from './core/suggest.ts'
-import { changesProblem, saveTriage, suggestTriage, type TriageResult } from './core/ai-triage.ts'
+import { saveTriage, suggestTriage, type TriageResult } from './core/ai-triage.ts'
+import { normalizeStatuses } from './core/statuses.ts'
 import { botChatStatus, botChoices, defaultBot, defaultRunOrca, findHandoffChat, listBotChats, listBots, type BotChat, type BotStatus, type RunOrca } from './core/bots.ts'
 import { fromHostApi, matchOrcaProject, summarizeProjects, type OrcaProject } from './core/projects.ts'
 import { writeProjectsCache } from './core/orca-projects.ts'
@@ -67,7 +68,7 @@ export const BOARD_FILE = `${BOARD_TAB_NAME}${BOARD_EXTENSION}`
 
 /** The CLI's own files, copied beside the data so the installed command keeps working when the
  *  plugin's folder moves on an update. Paths are relative to this file's folder. */
-const CLI_FILES = ['cli-bin.ts', 'cli.ts', 'core/bots.ts', 'core/checklist.ts', 'core/dates.ts', 'core/line.ts', 'core/merge.ts', 'core/orca-projects.ts', 'core/order.ts', 'core/project-send.ts', 'core/projects.ts', 'core/sections.ts', 'core/statuses.ts', 'core/store.ts', 'core/suggest.ts', 'core/ai-triage.ts', 'core/tasks.ts', 'core/types.ts', 'core/workspace-cli.ts']
+const CLI_FILES = ['cli-bin.ts', 'cli.ts', 'core/bots.ts', 'core/checklist.ts', 'core/dates.ts', 'core/line.ts', 'core/merge.ts', 'core/orca-projects.ts', 'core/order.ts', 'core/project-send.ts', 'core/projects.ts', 'core/sections.ts', 'core/statuses.ts', 'core/store.ts', 'core/suggest.ts', 'core/ai-triage.ts', 'core/triage-view.ts', 'core/tasks.ts', 'core/types.ts', 'core/workspace-cli.ts']
 
 /** The capabilities sending a task to its project needs, as the manifest names them. */
 export const PROJECT_SEND_CAPABILITIES = ['workspace:create', 'agent:launch'] as const
@@ -212,6 +213,13 @@ async function writeProjectPrefs(home: string, key: string, prefs: ProjectPrefs)
   const all = await readProjectPrefs(home)
   all[key] = prefs
   await writeFile(join(home, SEND_PREFS_FILE), `${JSON.stringify({ ...file, toProject: all }, null, 2)}\n`, 'utf8')
+}
+
+/** An error from running Claude Code, with the code the panel reads: `unavailable` when it is
+ *  not installed, `timeout` when it did not answer in time, else `action_failed`. */
+function agentError(error: unknown): unknown {
+  if (!(error instanceof SuggestError)) return error
+  return Object.assign(new Error(error.message), { code: error.code === 'timeout' ? 'timeout' : error.code === 'agent_missing' ? 'unavailable' : 'action_failed' })
 }
 
 function invalid(message: string): Error {
@@ -791,7 +799,7 @@ export function createWorker(options: WorkerOptions = {}) {
             },
             (error: unknown) => {
               orca.log(`suggest merges: ${errorText(error)}`)
-              throw error instanceof SuggestError ? Object.assign(new Error(error.message), { code: error.code === 'timeout' ? 'timeout' : error.code === 'agent_missing' ? 'unavailable' : 'action_failed' }) : error
+              throw agentError(error)
             }
           )
           .finally(() => {
@@ -804,25 +812,24 @@ export function createWorker(options: WorkerOptions = {}) {
     // AI triage: Claude Code reads the tasks of one status (core/ai-triage.ts), in batches, and
     // answers checked suggestions. One run at a time: a second press waits for the same answer.
     // Cancel stops the agent. Nothing changes until the person accepts suggestions (applyTriage).
-    type TriageRun = { promise: Promise<TriageResult>; abort: AbortController; batch: number; batches: number; started: string }
-    let triaging: TriageRun | null = null
+    let triaging: { promise: Promise<TriageResult>; abort: AbortController; progress: { batch: number; batches: number } } | null = null
     orca.panels.handle('tasks.suggestTriage', async ({ state }) => {
       if (!triaging) {
         const abort = new AbortController()
         const agent = options.suggestAgent ?? { command: agentFromEnv(process.env) }
-        const run = { abort, batch: 0, batches: 0, started: now().toISOString() } as TriageRun
-        run.promise = store
+        const progress = { batch: 0, batches: 0 }
+        const promise: Promise<TriageResult> = store
           .read()
           .then(async (file) => {
             await refreshProjects().catch(() => undefined)
             const projects = summarizeProjects(file.tasks, orcaProjects).filter((p) => !p.hidden).map((p) => p.name)
-            const result = await suggestTriage(file.tasks, file.statuses ?? (await store.statuses()), {
+            const result = await suggestTriage(file.tasks, file.statuses ?? normalizeStatuses(undefined), {
               ...agent,
               state: typeof state === 'string' && state !== '' ? state : null,
               runDate: localDay(now()),
               projects,
               signal: abort.signal,
-              onBatch: (n, of) => Object.assign(run, { batch: n, batches: of })
+              onBatch: (batch, batches) => Object.assign(progress, { batch, batches })
             })
             await saveTriage(home, result).catch(() => undefined)
             return result
@@ -834,19 +841,18 @@ export function createWorker(options: WorkerOptions = {}) {
             },
             (error: unknown) => {
               orca.log(`triage: ${errorText(error)}`)
-              const code = error instanceof SuggestError ? ({ timeout: 'timeout', agent_missing: 'unavailable', cancelled: 'cancelled' } as Record<string, string>)[error.code] ?? 'action_failed' : 'action_failed'
-              throw Object.assign(new Error(errorText(error)), { code })
+              throw agentError(error)
             }
           )
           .finally(() => {
-            if (triaging === run) triaging = null
+            if (triaging?.promise === promise) triaging = null
           })
-        triaging = run
+        triaging = { promise, abort, progress }
       }
       return triaging.promise
     })
 
-    orca.panels.handle('tasks.triageStatus', () => (triaging ? { running: true, batch: triaging.batch, batches: triaging.batches, started: triaging.started } : { running: false, batch: 0, batches: 0, started: null }))
+    orca.panels.handle('tasks.triageStatus', () => ({ running: triaging !== null, ...(triaging?.progress ?? { batch: 0, batches: 0 }) }))
 
     orca.panels.handle('tasks.cancelTriage', () => {
       const running = triaging !== null
@@ -857,11 +863,8 @@ export function createWorker(options: WorkerOptions = {}) {
     orca.panels.handle('tasks.applyTriage', async ({ run, runDate, items }) => {
       if (typeof run !== 'string' || run === '' || typeof runDate !== 'string') throw invalid('Apply: the triage run is missing.')
       if (!Array.isArray(items) || items.length === 0) throw invalid('Apply: choose at least one suggestion.')
-      const statuses = await store.statuses()
-      for (const item of items) {
-        const problem = !item || typeof item.id !== 'string' ? 'a suggestion without a task' : changesProblem(item.changes, statuses)
-        if (problem) throw invalid(`Apply: ${problem}.`)
-      }
+      // The changes themselves are checked by the store, under the lock.
+      if (items.some((item) => !item || typeof item.id !== 'string')) throw invalid('Apply: a suggestion without a task.')
       const result = await store.applyTriage(run, items, runDate)
       orca.log(`triage: applied ${result.applied.length}${result.skipped.length ? `, skipped ${result.skipped.length}` : ''}`)
       await refresh(true)

@@ -14,7 +14,7 @@
 // `merged_into` set to the keeper, so `orca-tasks get <old id>` and `add --dedupe` find the keeper.
 
 import { firstOfKind } from './statuses.ts'
-import { fitStart, patchTask, sourcesOf, TaskInputError } from './tasks.ts'
+import { fitStart, patchTask, PRIORITY_RANK as RANK, sourcesOf, TaskInputError } from './tasks.ts'
 import { PRIORITIES, type Priority, type ProjectSend, type StatusDef, type Task } from './types.ts'
 
 /** Which due day the keeper gets: the earliest of all, the keeper's own, none, or a day. */
@@ -36,8 +36,6 @@ export interface MergePlan {
   /** The merged tasks as they will be (cancelled, `merged_into` the keeper). */
   merged: Task[]
 }
-
-const RANK: Record<Priority, number> = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
 
 /** The highest priority among tasks. */
 export function highestPriority(tasks: readonly Task[]): Priority {

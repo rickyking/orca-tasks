@@ -768,7 +768,8 @@ test('AI triage: one run for two presses, its batch while it runs, accept one th
   const undo = await t.worker.request('tasks.undoTriage')
   assert.deepEqual(undo.restored.map((x) => x.id), [a.id, b.id], 'both accepts of the run, in one step')
   assert.equal((await t.worker.request('tasks.list')).canUndoTriage, false)
-  await assert.rejects(t.worker.request('tasks.applyTriage', { run: first.run, runDate: first.run_date, items: [{ id: a.id, changes: { start: 'tomorrow' } }] }), /start must be a day/)
+  const bad = await t.worker.request('tasks.applyTriage', { run: first.run, runDate: first.run_date, items: [{ id: a.id, changes: { start: 'tomorrow' } }] })
+  assert.match(bad.skipped[0].reason, /start must be a day/)
   env.STUB_MODE = 'slow'
   const slow = t.worker.request('tasks.suggestTriage', {})
   setTimeout(() => void t.worker.request('tasks.cancelTriage'), 200)

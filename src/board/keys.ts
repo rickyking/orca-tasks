@@ -50,6 +50,8 @@ export interface KeyScreen {
   form: 'send' | 'project' | 'merge' | null
   /** The merge suggestions (Suggest merges) are shown. */
   suggestions: boolean
+  /** The Triage with AI review is shown in place of the tasks. */
+  triage: boolean
   /** The open send form has an instruction typed in it that has not been sent. */
   draft: boolean
   /** Esc was pressed once on that draft already: the next Esc discards it. */
@@ -72,6 +74,7 @@ export type KeyAction =
   | 'close-suggestions'
   | 'close-details'
   | 'close-settings'
+  | 'close-triage'
   | 'clear-picked'
   | 'next'
   | 'previous'
@@ -111,8 +114,8 @@ export interface KeyResult {
 const NOTHING: KeyResult = { leave: false, action: 'none' }
 
 /** What Esc closes, from the top down: the status menu, the shortcuts, a form (asking once when an
- *  instruction was typed in it), the merge suggestions, the details, Statuses, then the picked
- *  tasks. */
+ *  instruction was typed in it), the merge suggestions, the details, Statuses, the Triage with AI
+ *  review, then the picked tasks. */
 export function escape(screen: KeyScreen): KeyAction {
   if (screen.menu) return 'close-menu'
   if (screen.help) return 'close-help'
@@ -120,6 +123,7 @@ export function escape(screen: KeyScreen): KeyAction {
   if (screen.suggestions) return 'close-suggestions'
   if (screen.details) return 'close-details'
   if (screen.settings) return 'close-settings'
+  if (screen.triage) return 'close-triage'
   if (screen.picked) return 'clear-picked'
   return 'none'
 }
@@ -217,7 +221,7 @@ export function shortcutList(sidebar: boolean): [string, string][] {
     [sidebar ? 'N  or  /' : 'N', 'Add a task (quick add)'],
     ...(sidebar ? [] : ([['/', 'Search'], ['V', 'List or board']] as [string, string][])),
     ['Cmd/Ctrl+Enter', 'Save the field (notes, title); in a send form, send'],
-    ['Esc', 'Close the menu, the form, the merge suggestions, the details, Statuses; clear the picked tasks. In a field: leave it (details fields save)'],
+    ['Esc', 'Close the menu, the form, the merge suggestions, the details, Statuses, the AI triage review; clear the picked tasks. In a field: leave it (details fields save)'],
     ['Mouse back button, Cmd+[', 'Back: close the menu, the form, the details, Statuses, as Esc does; then the view before (Show, project' + (sidebar ? '' : ', list or board') + ')'],
     ['Mouse forward button, Cmd+]', 'Forward again: the view, or the task Back closed'],
     ['?', 'Show or hide these shortcuts']
