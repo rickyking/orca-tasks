@@ -853,6 +853,29 @@ test('AI triage comes back: the run goes on without its panel, a panel that come
   await rm(agentDir, { recursive: true, force: true })
 })
 
+test('AI triage done: the panel\'s Done marks the task done, the review shows it done, undo reopens it and the row waits again', async () => {
+  const agentDir = await mkdtemp(join(tmpdir(), 'orca-tasks-agent-'))
+  const command = await stubAgent(agentDir)
+  const env: Record<string, string | undefined> = { ...process.env, STUB_MODE: 'echo', STUB_ANSWER: '{"suggestions":[]}' }
+  const t = await start({ suggestAgent: { command, env, timeoutMs: 5000 } })
+  const a = (await t.worker.request('tasks.add', { text: 'Send the slides to Ana' })).task
+  const b = (await t.worker.request('tasks.add', { text: 'Pay the hosting invoice' })).task
+  env.STUB_ANSWER = JSON.stringify({ suggestions: [{ id: a.id, priority: 'high', reason: 'Someone waits on it', confidence: 0.7 }, { id: b.id, priority: 'low', reason: 'Small', confidence: 0.6 }] })
+  const run = await t.worker.request('tasks.suggestTriage', { state: 'todo' })
+  const before = (await t.worker.request('tasks.list')).tasks
+  const answer = await t.worker.request('tasks.applyTriage', { run: run.run, runDate: run.run_date, items: [{ id: a.id, based_on: a.updated_at, done: true }, { id: b.id, changes: { priority: 'low' }, based_on: b.updated_at }] })
+  assert.deepEqual([answer.done.map((x) => x.id), answer.applied.map((x) => x.id)], [[a.id], [b.id]])
+  assert.equal((await t.worker.request('tasks.list')).tasks.find((x) => x.id === a.id)?.state, 'done')
+  let review = (await t.worker.request('tasks.triageState')).last?.review
+  assert.deepEqual([review?.rows[a.id], review?.rows[b.id]], ['done', 'accepted'], 'kept beside the run, so coming back shows it done')
+  await t.worker.request('tasks.undoTriage')
+  assert.deepEqual((await t.worker.request('tasks.list')).tasks, before, 'every task back as it was')
+  review = (await t.worker.request('tasks.triageState')).last?.review
+  assert.deepEqual([review?.rows[a.id], review?.rows[b.id]], ['pending', 'pending'])
+  await t.stop()
+  await rm(agentDir, { recursive: true, force: true })
+})
+
 test('AI triage delete: the panel\'s Delete removes the task, the review shows it deleted, a second press keeps it so, undo puts it back and the row waits again', async () => {
   const agentDir = await mkdtemp(join(tmpdir(), 'orca-tasks-agent-'))
   const command = await stubAgent(agentDir)

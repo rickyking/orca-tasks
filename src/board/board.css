@@ -1814,3 +1814,60 @@ html.adaptive .column {
 .column-head .triage-ai {
   flex: none;
 }
+/* The review's keys: the row they act on wears a ring; each button shows its key. */
+.ai-triage .triage-row:focus {
+  outline: none;
+}
+.ai-triage .triage-row.focused {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring) 35%, transparent);
+}
+.ai-triage .btn kbd.key {
+  margin-left: 0;
+}
+.ai-triage .btn.primary kbd.key {
+  background: transparent;
+  color: inherit;
+  border-color: color-mix(in oklab, currentColor 45%, transparent);
+}
+.ai-triage .triage-row:not(.focused) .triage-actions kbd.key {
+  opacity: 0.6;
+}
+.triage-edit > label kbd.key {
+  margin-left: 0;
+}
+.triage-edit > label.armed {
+  color: var(--fg);
+  font-weight: 600;
+}
+.triage-edit > label.armed .input {
+  border-color: var(--ring);
+}
+.triage-days {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--muted-fg);
+}
+.triage-day {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.triage-day kbd.key {
+  margin-left: 0;
+}
+.triage-actions .done-task:hover {
+  color: var(--green);
+}
+.triage-keys {
+  margin: 0 0 6px;
+}
+/* A row marked done: its suggestion was not applied. */
+.triage-row.done .changes {
+  opacity: 0.5;
+}

@@ -37,6 +37,7 @@ import { BATCH_SIZE, changeRows, isSettled, isWaiting, markApplied, markRestored
 import { backAction, forwardAction, MOUSE_NAV_EVENTS, MouseNav, ViewHistory, type View } from './history.ts'
 import { keyTarget as statusKeyTarget, QUICK_ROOM, quickIcon, quickStatuses } from './quick.ts'
 import { keyAction, moveCursor, shortcutList, type FieldPlace, type KeyAction, type KeyScreen, type KeyTarget } from './keys.ts'
+import { afterAct, moveFocus, reviewShortcutList, type ReviewScreen, type ReviewStep, type RunQuestion } from './review-keys.ts'
 import { botChoices, opensSendMenu, projectChoices } from './send-menu.ts'
 import { datePatch, dayChoices, dayProblem, dayWithWeekday, FIELD_KEYS, PRIORITY_KEYS, triageKey, type DateField, type TriageStep } from './triage.ts'
 import { NAV_LOG_SETTING, NAV_PAGE_EVENTS, navMods, NavThrottle, navWorthy, type NavEntry, type NavLogInput } from '../core/nav-log.ts'
@@ -131,6 +132,14 @@ interface TriageView {
   joined?: boolean
   /** The row asking "Delete …?" before its task is deleted (by task id), or null. */
   confirmDelete?: string | null
+  /** The row the review's keys act on (by task id): the focus ring. */
+  focus?: string | null
+  /** The whole run's question shown (Accept all shown, Undo last triage), or null. */
+  asking?: RunQuestion | null
+  /** What each open editor holds, not yet accepted (by task id). */
+  drafts?: Record<string, TriageChanges>
+  /** The date row S or D armed in the focused row's editor. */
+  armed?: DateField | null
 }
 
 const SURFACE = SIDEBAR ? 'sidebar' : 'board'
@@ -1034,6 +1043,9 @@ function render(forceDetails = false): void {
       const top = els.main.scrollTop
       mountInto(els.main, renderTriageReview(state.aiTriage))
       els.main.scrollTop = top
+      // The keyboard goes back to the review's focused row once redrawn.
+      const row = state.aiTriage.focus ? taskEl(state.aiTriage.focus) : null
+      if (row && (!document.activeElement || document.activeElement === document.body || active?.closest('.ai-triage'))) row.focus({ preventScroll: true })
     }
   } else if (state.settings) {
     // Leave the settings alone while the person types a name there.
@@ -1257,9 +1269,10 @@ let pressing = false
 window.addEventListener('pointerdown', (e) => (pressing = !!(e.target as Element | null)?.closest?.('.triage-menu')), true)
 window.addEventListener('pointerup', () => setTimeout(() => (pressing = false), 0), true)
 
-/** A key shown beside a menu entry, to learn it there. */
+/** A key shown beside a menu entry or a button, to learn it there: a letter in capitals, a named
+ *  key (Esc, Enter) as written. */
 function kbd(key: string): HTMLElement {
-  return h('kbd', { class: 'key', 'aria-hidden': 'true' }, key.toUpperCase())
+  return h('kbd', { class: 'key', 'aria-hidden': 'true' }, key.length === 1 ? key.toUpperCase() : key)
 }
 
 /**
@@ -3087,16 +3100,23 @@ function rowChanges(view: TriageView, s: TriageSuggestion): TriageChanges {
   return reviewIn(view).edits[s.id] ?? s.changes
 }
 
-/** Sends accepted rows to the worker in one write; marks each accepted or refused (with why).
- *  Rows stay where they are. */
-async function acceptTriage(view: TriageView, rows: readonly ({ s: TriageSuggestion } & ({ changes: TriageChanges; delete?: never } | { delete: true; changes?: never }))[]): Promise<void> {
+/** A row to apply: its changes, Done, or Delete. */
+type ApplyRow = { s: TriageSuggestion } & ({ changes: TriageChanges; done?: never; delete?: never } | { done: true; changes?: never; delete?: never } | { delete: true; changes?: never; done?: never })
+
+/** Sends accepted rows to the worker in one write; marks each accepted, done, deleted or refused
+ *  (with why). Rows stay where they are. */
+async function acceptTriage(view: TriageView, rows: readonly ApplyRow[]): Promise<void> {
   const result = view.result
   if (!result || rows.length === 0 || view.working) return
   const review = reviewIn(view)
   view.working = true
   render()
   try {
-    const answer = await request('tasks.applyTriage', { run: result.run, runDate: result.run_date, items: rows.map((r) => (r.delete ? { id: r.s.id, based_on: r.s.based_on, delete: true as const } : { id: r.s.id, changes: r.changes, based_on: r.s.based_on })) })
+    const answer = await request('tasks.applyTriage', {
+      run: result.run,
+      runDate: result.run_date,
+      items: rows.map((r) => (r.delete ? { id: r.s.id, based_on: r.s.based_on, delete: true as const } : r.done ? { id: r.s.id, based_on: r.s.based_on, done: true as const } : { id: r.s.id, changes: r.changes, based_on: r.s.based_on }))
+    })
     // As the worker marks the run's review (one rule for both).
     result.review = patchReview(review, markApplied(review, answer))
     state.notice = answer.skipped.length ? { text: `${answer.skipped.length} suggestion${answer.skipped.length === 1 ? '' : 's'} could not be applied; see the rows marked.`, error: true } : null
@@ -3131,54 +3151,193 @@ function changeLines(s: TriageSuggestion, changes: TriageChanges): HTMLElement[]
   )
 }
 
-/** The fields to change a row's suggestion before accepting it. */
-function triageEditor(view: TriageView, s: TriageSuggestion): HTMLElement {
-  const c = { ...rowChanges(view, s) }
-  const priority = h('select', { class: 'select', 'aria-label': 'Priority' }, h('option', { value: '' }, 'Leave as it is'), PRIORITIES.map((p) => h('option', { value: p, selected: c.priority === p }, priorityLabel(p))))
-  priority.value = c.priority ?? ''
-  const start = h('input', { class: 'input', type: 'date', 'aria-label': 'Start', value: c.start ?? '' })
-  const due = h('input', { class: 'input', type: 'date', 'aria-label': 'Due', value: c.due ?? '' })
-  const keepState = c.state ? h('input', { type: 'checkbox', checked: true }) : null
-  const keepProject = c.project ? h('input', { type: 'checkbox', checked: true }) : null
-  const save = () => {
-    const next: TriageChanges = {}
-    if (priority.value) next.priority = priority.value as Priority
-    if (start.value) next.start = start.value
-    if (due.value) next.due = due.value
-    if (keepState?.checked && c.state) Object.assign(next, { state: c.state, ...(c.waiting_on ? { waiting_on: c.waiting_on } : {}) })
-    if (keepProject?.checked && c.project) next.project = c.project
-    if (Object.keys(next).length === 0) {
-      // Everything cleared: nothing to accept, so the row is skipped.
-      setRow(view, s.id, 'skipped')
-      return
-    }
-    const problem = startProblem({ start: next.start ?? s.before.start, due: next.due ?? s.before.due })
-    if (problem) {
-      state.notice = { text: `${problem[0].toUpperCase()}${problem.slice(1)}.`, error: true }
-      render()
-      return
-    }
-    keepReview(view, { edits: { [s.id]: next }, rows: { [s.id]: 'pending' } })
-    void acceptTriage(view, [{ s, changes: next }])
+/** What a row's open editor holds: its draft, kept in the view so a redraw (a key, another panel's
+ *  change) does not lose it; at first the row's changes. */
+function draftOf(view: TriageView, s: TriageSuggestion): TriageChanges {
+  view.drafts ??= {}
+  return (view.drafts[s.id] ??= { ...rowChanges(view, s) })
+}
+
+/** Opens a row's editor. */
+function editRow(view: TriageView, id: string): void {
+  view.armed = null
+  setRow(view, id, 'editing')
+}
+
+/** Leaves a row's editor: its draft is dropped and the row waits as before. */
+function cancelEdit(view: TriageView, id: string): void {
+  if (view.drafts) delete view.drafts[id]
+  view.armed = null
+  setRow(view, id, 'pending')
+}
+
+/** Accepts a row's editor as it is. Everything cleared skips the row; a start after the due says
+ *  so and the editor stays. */
+function saveEdit(view: TriageView, s: TriageSuggestion): void {
+  const next = Object.fromEntries(Object.entries(draftOf(view, s)).filter(([, v]) => v !== undefined && v !== '')) as TriageChanges
+  view.armed = null
+  if (Object.keys(next).length === 0) {
+    delete view.drafts?.[s.id]
+    actOn(view, s, () => setRow(view, s.id, 'skipped'))
+    return
   }
+  const problem = startProblem({ start: next.start ?? s.before.start, due: next.due ?? s.before.due })
+  if (problem) {
+    state.notice = { text: `${problem[0].toUpperCase()}${problem.slice(1)}.`, error: true }
+    render()
+    return
+  }
+  delete view.drafts?.[s.id]
+  keepReview(view, { edits: { [s.id]: next }, rows: { [s.id]: 'pending' } })
+  actOn(view, s, () => void acceptTriage(view, [{ s, changes: next }]))
+}
+
+/** A quick-triage key in a row's editor (triage.ts's grammar): the draft changes at once. */
+function editStep(view: TriageView, s: TriageSuggestion, step: TriageStep): void {
+  const draft = draftOf(view, s)
+  switch (step.kind) {
+    case 'priority':
+      draft.priority = step.priority
+      break
+    case 'arm':
+      view.armed = step.field
+      break
+    case 'day': {
+      const choice = dayChoices(state.today).find((c) => c.key === step.choice)
+      if (choice) draft[step.field] = choice.day
+      view.armed = null
+      break
+    }
+    case 'clear':
+      delete draft[step.field]
+      view.armed = null
+      break
+    case 'pick': {
+      view.armed = null
+      render()
+      const input = els.main.querySelector<HTMLInputElement>(`.triage-row[data-id="${CSS.escape(s.id)}"] .triage-edit input[data-field="${step.field}"]`)
+      input?.focus()
+      try {
+        input?.showPicker()
+      } catch {
+        // A frame of another origin may not open the picker; the focused field takes typing.
+      }
+      return
+    }
+  }
+  render()
+}
+
+/** The fields to change a row's suggestion before accepting it, each with its key. */
+function triageEditor(view: TriageView, s: TriageSuggestion): HTMLElement {
+  const draft = draftOf(view, s)
+  const was = rowChanges(view, s)
+  const armed = view.focus === s.id ? (view.armed ?? null) : null
+  const set = (field: 'priority' | DateField, value: string) => {
+    if (value) Object.assign(draft, { [field]: value })
+    else delete draft[field]
+  }
+  const priority = h(
+    'select',
+    { class: 'select', 'aria-label': 'Priority', onchange: (e: Event) => set('priority', (e.target as HTMLSelectElement).value) },
+    h('option', { value: '' }, 'Leave as it is'),
+    PRIORITIES.map((p) => h('option', { value: p, selected: draft.priority === p }, priorityLabel(p)))
+  )
+  priority.value = draft.priority ?? ''
+  const date = (field: DateField) =>
+    h(
+      'label',
+      { class: cx(armed === field && 'armed') },
+      kbd(FIELD_KEYS[field]),
+      field === 'start' ? 'Start' : 'Due',
+      h('input', {
+        class: 'input',
+        type: 'date',
+        'aria-label': field === 'start' ? 'Start' : 'Due',
+        'data-field': field,
+        value: draft[field] ?? '',
+        onchange: (e: Event) => {
+          // A date typed digit by digit passes through days that are not real: only a real day
+          // (or none) is kept.
+          const day = (e.target as HTMLInputElement).value
+          if (day === '' || isDay(day)) set(field, day)
+        }
+      })
+    )
+  const check = (on: boolean, label: string, toggle: (on: boolean) => void) =>
+    h('label', { class: 'check-line' }, h('input', { type: 'checkbox', checked: on, onchange: (e: Event) => toggle((e.target as HTMLInputElement).checked) }), label)
   return h(
     'div',
     { class: 'triage-edit' },
-    h('label', null, 'Priority', priority),
-    h('label', null, 'Start', start),
-    h('label', null, 'Due', due),
-    keepState ? h('label', { class: 'check-line' }, keepState, `Move to ${state.statuses.find((d) => d.id === c.state)?.name ?? c.state}`) : null,
-    keepProject ? h('label', { class: 'check-line' }, keepProject, `Project ${c.project}`) : null,
-    h('div', { class: 'triage-actions' }, h('button', { class: 'btn primary sm', onclick: save }, 'Accept as edited'), h('button', { class: 'btn ghost sm', onclick: () => setRow(view, s.id, 'pending') }, 'Cancel'))
+    h('label', null, kbd('1 2 3 4 0'), 'Priority', priority),
+    date('start'),
+    date('due'),
+    was.state
+      ? check(draft.state !== undefined, `Move to ${state.statuses.find((d) => d.id === was.state)?.name ?? was.state}`, (on) => {
+          if (on) Object.assign(draft, { state: was.state, ...(was.waiting_on ? { waiting_on: was.waiting_on } : {}) })
+          else (delete draft.state, delete draft.waiting_on)
+        })
+      : null,
+    was.project ? check(draft.project !== undefined, `Project ${was.project}`, (on) => (on ? (draft.project = was.project) : delete draft.project)) : null,
+    armed
+      ? h(
+          'div',
+          { class: 'triage-days', role: 'note' },
+          h('span', null, `${armed === 'start' ? 'Start' : 'Due'}:`),
+          dayChoices(state.today).map((c) => h('span', { class: 'triage-day', title: c.words }, kbd(c.key), dayWithWeekday(c.day))),
+          h('span', { class: 'triage-day' }, kbd('p'), 'pick a day'),
+          h('span', { class: 'triage-day' }, kbd('0'), 'clear')
+        )
+      : null,
+    h(
+      'div',
+      { class: 'triage-actions' },
+      h('button', { class: 'btn primary sm', disabled: view.working, onclick: () => saveEdit(view, s) }, 'Accept as edited', kbd('Enter')),
+      h('button', { class: 'btn ghost sm', onclick: () => cancelEdit(view, s.id) }, 'Cancel', kbd('Esc'))
+    )
   )
 }
 
-/** One task in the review: its changes as before → after, the reason, and Accept / Edit / Skip. */
-function triageRow(view: TriageView, s: TriageSuggestion): HTMLElement {
+/** Acts on a row (accept, skip, done, delete): when it has the review's focus, the focus first
+ *  moves on to the next row still waiting. */
+function actOn(view: TriageView, s: TriageSuggestion, act: () => void): void {
+  const result = view.result
+  if (result && view.focus === s.id) {
+    const review = reviewIn(view)
+    const waiting = result.suggestions.filter((x) => isWaiting(x, review, taskStamps())).map((x) => x.id)
+    moveReviewFocus(view, afterAct(result.suggestions.map((x) => x.id), waiting, s.id))
+  }
+  act()
+}
+
+/** Gives the review's focus to the row of `id` and brings it into view. */
+function moveReviewFocus(view: TriageView, id: string): void {
+  if (view.focus !== id) view.armed = null
+  view.focus = id
+  render()
+  const row = taskEl(id)
+  row?.focus({ preventScroll: true })
+  row?.scrollIntoView({ block: 'nearest' })
+}
+
+/** The row the person clicked in or tabbed to takes the review's focus (no redraw: a click on its
+ *  button goes on). */
+function noteReviewFocus(view: TriageView, id: string): void {
+  if (view.focus === id) return
+  view.focus = id
+  view.armed = null
+  for (const row of Array.from(els.main.querySelectorAll<HTMLElement>('.ai-triage .triage-row'))) {
+    row.classList.toggle('focused', row.dataset.id === id)
+    row.tabIndex = row.dataset.id === id ? 0 : -1
+  }
+}
+
+/** One task in the review: its changes as before → after, the reason, and Accept / Edit / Skip /
+ *  Done / Delete, each with its key. */
+function triageRow(view: TriageView, s: TriageSuggestion, first: boolean): HTMLElement {
   const review = reviewIn(view)
   const rowState = review.rows[s.id] ?? 'pending'
   const changes = rowChanges(view, s)
-  const deleted = rowState === 'deleted'
   const done = isSettled(rowState)
   const confirming = view.confirmDelete === s.id && !done && stillApplies(s, taskStamps())
   // Its task changed after the run (by hand, an agent, another panel): the suggestion is stale.
@@ -3188,16 +3347,25 @@ function triageRow(view: TriageView, s: TriageSuggestion): HTMLElement {
   const closeDef = s.close ? state.statuses.find((d) => d.id === s.close?.state) : null
   const failed = review.failed[s.id]
   const [badgeClass, badgeText] =
-    ({ deleted: ['deleted', 'Deleted'], accepted: ['ok', '✓ Accepted'], skipped: ['', 'Skipped'] } as Partial<Record<TriageRowState, [string, string]>>)[rowState] ??
+    ({ deleted: ['deleted', 'Deleted'], accepted: ['ok', '✓ Accepted'], done: ['ok', '✓ Done'], skipped: ['', 'Skipped'] } as Partial<Record<TriageRowState, [string, string]>>)[rowState] ??
     (stale ? ['', 'Changed since'] : failed ? ['error', 'Not applied'] : ['', ''])
   const badge = badgeText ? h('span', { class: cx('row-badge', badgeClass) }, badgeText) : null
+  const focused = view.focus ? view.focus === s.id : first
   return h(
     'li',
-    { class: cx('triage-row', rowState, failed && 'failed', stale && 'stale'), 'data-id': s.id },
+    {
+      class: cx('triage-row', rowState, failed && 'failed', stale && 'stale', view.focus === s.id && 'focused'),
+      'data-id': s.id,
+      tabindex: focused ? '0' : '-1',
+      'aria-label': s.title,
+      onfocusin: () => noteReviewFocus(view, s.id)
+    },
     h('div', { class: 'suggestion-title' }, h('strong', null, s.title), h('span', { class: 'row-meta' }, badge, h('span', { class: 'confidence', title: 'How sure Claude Code is' }, `${Math.round(s.confidence * 100)}%`))),
     editing ? triageEditor(view, s) : h('div', { class: 'changes' }, changeLines(s, changes)),
     s.close && !done && !stale
-      ? h('div', { class: 'triage-flag' }, `Suggests ${s.close.name}: only if you confirm.`, h('button', { class: 'btn sm', disabled: view.working || !closeDef, title: `Move it to ${s.close.name}`, onclick: () => void acceptTriage(view, [{ s, changes: { ...changes, state: s.close?.state as string } }]) }, `Mark ${s.close.name}`))
+      ? s.close.kind === 'done'
+        ? h('div', { class: 'triage-flag' }, `Suggests ${s.close.name}: press Done below if you agree.`)
+        : h('div', { class: 'triage-flag' }, `Suggests ${s.close.name}: only if you confirm.`, h('button', { class: 'btn sm', disabled: view.working || !closeDef, title: `Move it to ${s.close.name}`, onclick: () => void acceptTriage(view, [{ s, changes: { ...changes, state: s.close?.state as string } }]) }, `Mark ${s.close.name}`))
       : null,
     s.delete_reason && !done && !stale
       ? h('div', { class: 'triage-flag' }, `Looks safe to delete: ${s.delete_reason.replace(/\.$/, '')}. Delete below if you agree.`)
@@ -3212,20 +3380,21 @@ function triageRow(view: TriageView, s: TriageSuggestion): HTMLElement {
           'div',
           { class: 'triage-confirm', role: 'alertdialog', 'aria-label': `Delete ${s.title}?` },
           h('span', null, `Delete "${s.title}"? Undo last triage puts it back.`),
-          h('button', { class: 'btn danger sm', disabled: view.working, onclick: () => ((view.confirmDelete = null), void acceptTriage(view, [{ s, delete: true }])) }, 'Delete task'),
-          h('button', { class: 'btn ghost sm', onclick: () => askDelete(view, null) }, 'Keep it')
+          h('button', { class: 'btn danger sm', disabled: view.working, onclick: () => confirmDelete(view, s) }, 'Delete task', kbd('Enter')),
+          h('button', { class: 'btn ghost sm', onclick: () => askDelete(view, null) }, 'Keep it', kbd('Esc'))
         )
       : editing || done || stale
       ? null
       : h(
           'div',
           { class: 'triage-actions' },
-          Object.keys(changes).length ? h('button', { class: 'btn sm', disabled: view.working, onclick: () => void acceptTriage(view, [{ s, changes }]) }, 'Accept') : null,
-          h('button', { class: 'btn ghost sm', disabled: view.working, onclick: () => setRow(view, s.id, 'editing') }, 'Edit'),
+          Object.keys(changes).length ? h('button', { class: 'btn sm', disabled: view.working, onclick: () => actOn(view, s, () => void acceptTriage(view, [{ s, changes }])) }, 'Accept', kbd('a')) : null,
+          h('button', { class: 'btn ghost sm', disabled: view.working, onclick: () => editRow(view, s.id) }, 'Edit', kbd('e')),
           rowState === 'skipped'
-            ? h('button', { class: 'btn ghost sm', onclick: () => setRow(view, s.id, 'pending') }, 'Restore')
-            : h('button', { class: 'btn ghost sm', disabled: view.working, onclick: () => setRow(view, s.id, 'skipped') }, 'Skip'),
-          h('button', { class: 'btn ghost sm delete-task', disabled: view.working, title: 'Delete the task (asks once; Undo last triage puts it back)', onclick: () => askDelete(view, s.id) }, 'Delete')
+            ? h('button', { class: 'btn ghost sm', onclick: () => setRow(view, s.id, 'pending') }, 'Restore', kbd('s'))
+            : h('button', { class: 'btn ghost sm', disabled: view.working, onclick: () => actOn(view, s, () => setRow(view, s.id, 'skipped')) }, 'Skip', kbd('s')),
+          h('button', { class: 'btn ghost sm done-task', disabled: view.working, title: 'Mark the task done (Undo last triage reopens it)', onclick: () => actOn(view, s, () => void acceptTriage(view, [{ s, done: true }])) }, 'Done', kbd('x')),
+          h('button', { class: 'btn ghost sm delete-task', disabled: view.working, title: 'Delete the task (asks once; Undo last triage puts it back)', onclick: () => askDelete(view, s.id) }, 'Delete', kbd('⌫'))
         )
   )
 }
@@ -3245,6 +3414,106 @@ function askDelete(view: TriageView, id: string | null): void {
   if (id) els.main.querySelector<HTMLElement>(`.triage-row[data-id="${CSS.escape(id)}"] .triage-confirm .btn.danger`)?.focus()
 }
 
+/** Yes to the row asking "Delete …?": its task is deleted. */
+function confirmDelete(view: TriageView, s: TriageSuggestion): void {
+  view.confirmDelete = null
+  actOn(view, s, () => void acceptTriage(view, [{ s, delete: true }]))
+}
+
+/** Asks before the whole run's action (Accept all shown, Undo last triage), when it can be done. */
+function askRun(view: TriageView, question: RunQuestion): void {
+  if (view.working || (question === 'accept-all' ? shownRows(view).length === 0 : !state.canUndoTriage)) return
+  view.asking = question
+  render()
+  els.main.querySelector<HTMLElement>('.ai-triage .run-question .btn.primary')?.focus()
+}
+
+/** Yes to the whole run's question. */
+function answerRun(view: TriageView): void {
+  const question = view.asking
+  view.asking = null
+  if (question === 'accept-all') void acceptTriage(view, shownRows(view))
+  else if (question === 'undo') void undoTriage(view)
+  else render()
+}
+
+/** No to the whole run's question: nothing changes. */
+function keepRun(view: TriageView): void {
+  view.asking = null
+  render()
+}
+
+/** What a key of the review does (review-keys.ts), on the focused row or the whole run. */
+function reviewStep(view: TriageView, step: ReviewStep): void {
+  const result = view.result
+  if (!result) return
+  const review = reviewIn(view)
+  const stamps = taskStamps()
+  const s = result.suggestions.find((x) => x.id === view.focus) ?? null
+  // The focused row can still be acted on: it waits (or is skipped or being edited), unchanged.
+  const open = s !== null && !view.working && !isSettled(review.rows[s.id]) && stillApplies(s, stamps)
+  const editing = open && review.rows[(s as TriageSuggestion).id] === 'editing'
+  switch (step.kind) {
+    case 'move': {
+      const order = result.suggestions.map((x) => x.id)
+      const rows = result.suggestions.filter((x) => !isSettled(review.rows[x.id]) && stillApplies(x, stamps)).map((x) => x.id)
+      const waiting = result.suggestions.filter((x) => isWaiting(x, review, stamps)).map((x) => x.id)
+      const to = moveFocus(order, rows, waiting, view.focus ?? null, step.to)
+      if (to) moveReviewFocus(view, to)
+      return
+    }
+    case 'confirm':
+      if (view.asking) answerRun(view)
+      else {
+        const asking = result.suggestions.find((x) => x.id === view.confirmDelete)
+        if (asking && confirmingRow()) confirmDelete(view, asking)
+      }
+      return
+    case 'run':
+      if (view.asking === step.question) answerRun(view)
+      else askRun(view, step.question)
+      return
+  }
+  if (!s || !open) return
+  switch (step.kind) {
+    case 'accept': {
+      const changes = rowChanges(view, s)
+      if (!editing && Object.keys(changes).length > 0) actOn(view, s, () => void acceptTriage(view, [{ s, changes }]))
+      return
+    }
+    case 'edit':
+      if (!editing) editRow(view, s.id)
+      return
+    case 'skip':
+      if (editing) return
+      if (review.rows[s.id] === 'skipped') setRow(view, s.id, 'pending')
+      else actOn(view, s, () => setRow(view, s.id, 'skipped'))
+      return
+    case 'done':
+      if (!editing) actOn(view, s, () => void acceptTriage(view, [{ s, done: true }]))
+      return
+    case 'delete':
+      if (!editing) askDelete(view, s.id)
+      return
+    case 'change':
+      if (editing) editStep(view, s, step.step)
+      return
+    case 'save':
+      if (editing) saveEdit(view, s)
+      return
+  }
+}
+
+/** Where the review is, for its keys: null while it does not take them (running, an error,
+ *  Statuses shown, or the focus in the details beside it). */
+function reviewScreen(): ReviewScreen | null {
+  const view = state.aiTriage
+  if (!view?.result || view.busy || state.settings || els.details.contains(document.activeElement)) return null
+  const s = view.result.suggestions.find((x) => x.id === view.focus)
+  const editing = s !== undefined && reviewIn(view).rows[s.id] === 'editing' && stillApplies(s, taskStamps())
+  return { editing, armed: editing ? (view.armed ?? null) : null, confirming: confirmingRow(), asking: view.asking ?? null }
+}
+
 /** The rows Accept all shown takes: waiting (not being edited), with something to change. */
 function shownRows(view: TriageView): { s: TriageSuggestion; changes: TriageChanges }[] {
   if (!view.result) return []
@@ -3255,8 +3524,21 @@ function shownRows(view: TriageView): { s: TriageSuggestion; changes: TriageChan
     .filter((r) => Object.keys(r.changes).length > 0)
 }
 
+/** The whole run's question, in place of nothing: Accept all shown or Undo last triage. */
+function runQuestion(view: TriageView, shown: number): HTMLElement | null {
+  if (!view.asking) return null
+  const all = view.asking === 'accept-all'
+  return h(
+    'div',
+    { class: 'triage-confirm run-question', role: 'alertdialog', 'aria-label': all ? 'Accept all shown?' : 'Undo last triage?' },
+    h('span', null, all ? `Accept all ${shown} shown? Each task changes as its row says.` : 'Undo last triage? Every task it changed, marked done or deleted goes back as it was.'),
+    h('button', { class: 'btn primary sm', disabled: view.working, onclick: () => answerRun(view) }, all ? `Accept ${shown}` : 'Undo', kbd('Enter')),
+    h('button', { class: 'btn ghost sm', onclick: () => keepRun(view) }, all ? 'Keep them waiting' : 'Keep the changes', kbd('Esc'))
+  )
+}
+
 /** The review, in place of the list or board: running, why there is no answer, or each task's
- *  suggestion to accept, edit or skip. Rows keep their place. */
+ *  suggestion to accept, edit, skip, mark done or delete. Rows keep their place. */
 function renderTriageReview(view: TriageView): HTMLElement {
   const def = state.statuses.find((d) => d.id === view.status) ?? triageTarget()
   const shown = shownRows(view)
@@ -3265,9 +3547,9 @@ function renderTriageReview(view: TriageView): HTMLElement {
     { class: 'triage-head' },
     h('h2', null, icon('sparkles', 14), `Triage with AI · ${def.name}`),
     h('span', { class: 'spacer' }),
-    state.canUndoTriage ? h('button', { class: 'btn ghost sm', disabled: view.working, title: 'Put back what the last accepted triage changed', onclick: () => void undoTriage(view) }, 'Undo last triage') : null,
+    state.canUndoTriage ? h('button', { class: 'btn ghost sm', disabled: view.working, title: 'Put back what the last accepted triage changed', onclick: () => void undoTriage(view) }, 'Undo last triage', view.result ? kbd('u') : null) : null,
     view.busy ? null : h('button', { class: 'btn ghost sm', disabled: view.working, title: `Ask Claude Code again about the ${def.name} tasks`, onclick: () => void startTriage(def) }, 'Run again'),
-    h('button', { class: 'btn ghost sm', onclick: () => (closeTriage(), render()) }, view.busy ? 'Cancel' : 'Close')
+    h('button', { class: 'btn ghost sm', onclick: () => (closeTriage(), render()) }, view.busy ? 'Cancel' : 'Close', kbd('Esc'))
   )
   let body: HTMLElement
   if (view.busy) {
@@ -3294,8 +3576,10 @@ function renderTriageReview(view: TriageView): HTMLElement {
     body = h(
       'div',
       null,
-      h('div', { class: 'triage-bar' }, h('span', { style: { flex: '1' } }, summary), h('button', { class: 'btn primary sm', disabled: shown.length === 0 || view.working, onclick: () => void acceptTriage(view, shown) }, `Accept all shown (${shown.length})`)),
-      h('ol', { class: 'triage-list' }, result.suggestions.map((s) => triageRow(view, s))),
+      h('div', { class: 'triage-bar' }, h('span', { style: { flex: '1' } }, summary), h('button', { class: 'btn primary sm', disabled: shown.length === 0 || view.working, onclick: () => void acceptTriage(view, shown) }, `Accept all shown (${shown.length})`, kbd('⇧A'))),
+      runQuestion(view, shown.length),
+      result.suggestions.length && !view.focus ? h('div', { class: 'hint triage-keys' }, 'Keys: ↓ or J picks a row, then A accept, E edit, S skip, X done, ⌫ delete. ? lists them all.') : null,
+      h('ol', { class: 'triage-list' }, result.suggestions.map((s, i) => triageRow(view, s, i === 0))),
       result.warnings.length ? h('details', { class: 'hint triage-warnings' }, h('summary', null, `${result.warnings.length} part${result.warnings.length === 1 ? '' : 's'} of the answer dropped by the checks`), h('ul', null, result.warnings.map((w) => h('li', null, w)))) : null
     )
   }
@@ -3322,6 +3606,8 @@ function shortcutsBox(): HTMLElement {
       { style: { flex: '1' } },
       h('div', { class: 'section-label' }, 'Keyboard shortcuts'),
       h('dl', null, shortcutList(SIDEBAR).flatMap(([keys, what]) => [h('dt', null, keys), h('dd', null, what)])),
+      h('div', { class: 'section-label' }, 'In the Triage with AI review'),
+      h('dl', null, reviewShortcutList().flatMap(([keys, what]) => [h('dt', null, keys), h('dd', null, what)])),
       h('div', { class: 'hint' }, 'They work while the focus is in this panel, and not while you type in a field (except Esc and Cmd/Ctrl+Enter).')
     ),
     h('button', { class: 'btn ghost sm icon-only', 'aria-label': 'Close the shortcuts', onclick: () => toggleHelp() }, icon('close'))
@@ -3362,6 +3648,7 @@ function keyScreen(): KeyScreen {
     details: selectedTask() !== null,
     triage: state.aiTriage !== null,
     confirming: confirmingRow(),
+    review: reviewScreen(),
     settings: state.settings,
     picked: state.picked.length > 0
   }
@@ -3407,7 +3694,7 @@ function goForward(): void {
   if (view) showView(view)
 }
 
-function run(action: KeyAction, step?: TriageStep): void {
+function run(action: KeyAction, step?: TriageStep, review?: ReviewStep): void {
   switch (action) {
     case 'close-menu':
       closeMenu?.()
@@ -3445,6 +3732,19 @@ function run(action: KeyAction, step?: TriageStep): void {
       break
     case 'keep-task':
       if (state.aiTriage) askDelete(state.aiTriage, null)
+      break
+    case 'keep-run':
+      if (state.aiTriage) keepRun(state.aiTriage)
+      break
+    case 'disarm':
+      if (state.aiTriage) state.aiTriage.armed = null
+      render()
+      break
+    case 'cancel-edit':
+      if (state.aiTriage?.focus) cancelEdit(state.aiTriage, state.aiTriage.focus)
+      break
+    case 'review':
+      if (state.aiTriage && review) reviewStep(state.aiTriage, review)
       break
     case 'clear-picked':
       state.picked = []
@@ -3708,7 +4008,7 @@ document.addEventListener('keydown', (e) => {
     if (holder?.dataset.id && els.main.contains(holder)) state.cursor = holder.dataset.id
   }
   if (e.key !== 'Escape') state.escArmed = false
-  const { leave, action, step } = keyAction(
+  const { leave, action, step, review } = keyAction(
     { key: e.key, code: e.code, meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, target, field: target === 'field' && el ? fieldPlace(el) : undefined },
     keyScreen()
   )
@@ -3717,7 +4017,7 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault()
   // Leaving a details field saves it (its blur handler), before anything closes.
   if (leave) el?.blur()
-  run(action, step)
+  run(action, step, review)
 })
 
 // ---- Start ----

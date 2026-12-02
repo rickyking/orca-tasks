@@ -1672,7 +1672,7 @@ test('Delete in the triage review: asks once in the row, Keep it and Esc keep th
     await inRow('t-alice', 'Delete')
     await sleep(50)
     assert.match(await row('t-alice'), /Delete "Reply to Alice"\? Undo last triage puts it back\./)
-    assert.equal(await browser.eval(`document.activeElement?.textContent`), 'Delete task', 'the confirm takes the focus')
+    assert.equal(await browser.eval(`document.activeElement?.firstChild?.textContent`), 'Delete task', 'the confirm takes the focus')
     await inRow('t-alice', 'Keep it')
     await sleep(50)
     assert.doesNotMatch(await row('t-alice'), /Delete "Reply to Alice"\?/)
@@ -1708,6 +1708,187 @@ test('Delete in the triage review: asks once in the row, Keep it and Esc keep th
     assert.deepEqual(await ids(), order)
     assert.doesNotMatch(await row('t-alice'), /Deleted/)
     assert.equal(await browser.eval(`window.__tasks.find((t) => t.id === 't-memo').start ?? null`), null)
+  } finally {
+    await browser.close()
+    server.close()
+  }
+})
+
+test('the Triage with AI review by keys: move past decided rows, accept, edit with the quick-triage keys, skip and restore, done, delete with its confirm, the whole run behind a confirm, not while typing; after coming back and on the board', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
+  const { server, port } = await serve()
+  const browser = await Browser.open()
+  const base = `http://127.0.0.1:${port}`
+  const VK: Record<string, number> = { Escape: 27, Enter: 13, ArrowDown: 40, ArrowUp: 38, Home: 36, End: 35, Delete: 46, Backspace: 8 }
+  /** A key press with its real key code; `shift` holds Shift. */
+  const key = async (name: string, shift = false) => {
+    const printable = name.length === 1
+    const code = !printable ? name : /\d/.test(name) ? `Digit${name}` : `Key${name.toUpperCase()}`
+    const vk = VK[name] ?? name.toUpperCase().charCodeAt(0)
+    const modifiers = shift ? 8 : 0
+    // Enter carries its text, as a real keyboard's does: a focused button takes it as a press.
+    const text = printable ? name : name === 'Enter' ? '\r' : null
+    await browser.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key: name, code, windowsVirtualKeyCode: vk, modifiers, ...(text ? { text } : {}) })
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code, windowsVirtualKeyCode: vk, modifiers })
+    await sleep(120)
+  }
+  const focused = () => browser.eval<string | null>(`document.querySelector('.triage-row.focused')?.dataset.id ?? null`)
+  const hasFocus = () => browser.eval<string | null>(`document.activeElement?.closest('.triage-row')?.dataset.id ?? null`)
+  const row = (id: string) => browser.eval<string>(`document.querySelector('.triage-row[data-id="${id}"]')?.textContent ?? ''`)
+  const keysOn = (selector: string) => browser.eval<string[]>(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((k) => k.textContent)`)
+  const items = async () => (await browser.eval<{ items: { id: string; changes?: unknown; done?: boolean; delete?: boolean }[] }[]>(CALLS('tasks.applyTriage'))).map((c) => c.items.map((i) => [i.id, i.delete ? 'delete' : i.done ? 'done' : i.changes]))
+  const task = (id: string) => browser.eval<{ state: string; priority: string } | null>(`window.__tasks.find((t) => t.id === '${id}') ?? null`)
+  try {
+    await browser.load(`${base}/sidebar?keep`, 420, 1100)
+    await browser.eval(`document.querySelector('.triage-ai').click()`)
+    await sleep(600)
+    // Each key shows beside its button; with no row focused, a line says how to start.
+    assert.deepEqual(await keysOn('.triage-row[data-id="t-alice"] .triage-actions kbd'), ['A', 'E', 'S', 'X', '⌫'])
+    assert.deepEqual(await keysOn('.triage-head kbd'), ['Esc'], 'Close; Undo last triage shows U once there is something to undo')
+    assert.deepEqual(await keysOn('.triage-bar kbd'), ['⇧A'])
+    assert.match(await browser.eval<string>(`document.querySelector('.triage-keys')?.textContent ?? ''`), /↓ or J picks a row/)
+    assert.equal(await focused(), null)
+
+    // Moving: J and K, the arrows, Home and End; the rows never move.
+    const order = await browser.eval<string[]>(`[...document.querySelectorAll('.ai-triage .triage-row')].map((r) => r.dataset.id)`)
+    assert.deepEqual(order, ['t-alice', 't-memo', 't-plan'])
+    await key('j')
+    assert.deepEqual([await focused(), await hasFocus()], ['t-alice', 't-alice'], 'a visible ring, and the keyboard focus')
+    assert.equal(await browser.eval(`!!document.querySelector('.triage-keys')`), false, 'the starting line goes once a row is focused')
+    await key('k')
+    assert.equal(await focused(), 't-alice', 'stays at the top')
+    await key('ArrowDown')
+    assert.equal(await focused(), 't-memo')
+    await key('End')
+    assert.equal(await focused(), 't-plan')
+    await key('Home')
+    assert.equal(await focused(), 't-alice')
+
+    // Not while typing: in quick add, A is a letter.
+    await browser.eval(`document.querySelector('input[aria-label="New task"]').focus()`)
+    const box = await browser.eval<string>(`document.activeElement?.tagName ?? ''`)
+    assert.equal(box, 'INPUT')
+    await key('a')
+    await key('x')
+    assert.deepEqual(await items(), [], 'nothing accepted or marked done while typing')
+    await key('Escape')
+    assert.notEqual(await row('t-alice'), '', 'Esc in the box leaves it; the review stays')
+    await browser.eval(`document.querySelector('.ai-triage .triage-row[data-id="t-alice"]').focus()`)
+
+    // E: the editor, changed with the quick-triage keys, Enter accepts it.
+    await key('e')
+    assert.equal(await browser.eval(`!!document.querySelector('.triage-row[data-id="t-alice"] .triage-edit')`), true)
+    assert.deepEqual(await keysOn('.triage-row[data-id="t-alice"] .triage-edit > label > kbd'), ['1 2 3 4 0', 'S', 'D'])
+    await key('1')
+    assert.equal(await browser.eval(`document.querySelector('.triage-row[data-id="t-alice"] select').value`), 'urgent')
+    await key('d')
+    assert.equal(await browser.eval(`document.querySelector('.triage-edit label.armed')?.textContent`), 'DDue')
+    assert.match(await browser.eval<string>(`document.querySelector('.triage-days')?.textContent ?? ''`), /1Wed 2026-11-25.*MMon 2026-11-30.*Ppick a day.*0clear/)
+    await key('m')
+    assert.equal(await browser.eval(`document.querySelector('.triage-row[data-id="t-alice"] input[data-field="due"]').value`), '2026-11-30')
+    assert.equal(await browser.eval(`!!document.querySelector('.triage-days')`), false, 'a day used up D')
+    await key('s')
+    await key('Escape')
+    assert.equal(await browser.eval(`!!document.querySelector('.triage-edit label.armed')`), false, 'Esc unmarks the date row first')
+    assert.equal(await browser.eval(`!!document.querySelector('.triage-row[data-id="t-alice"] .triage-edit')`), true, 'and keeps the editor')
+    await key('s')
+    await key('0')
+    assert.equal(await browser.eval(`document.querySelector('.triage-row[data-id="t-alice"] input[data-field="start"]').value`), '', '0 clears the field')
+    await key('x')
+    assert.deepEqual(await items(), [], 'X is not an edit: nothing marked done from the editor')
+    await key('Enter')
+    await sleep(150)
+    assert.deepEqual(await items(), [[['t-alice', { priority: 'urgent', due: '2026-11-30' }]]])
+    assert.match(await row('t-alice'), /✓ Accepted/)
+    assert.equal(await focused(), 't-memo', 'on to the next waiting row')
+
+    // S skips and moves on; K goes back past the accepted row to the skipped one; S restores it.
+    await key('s')
+    assert.match(await row('t-memo'), /Skipped/)
+    assert.equal(await focused(), 't-plan')
+    await key('k')
+    assert.equal(await focused(), 't-memo')
+    await key('k')
+    assert.equal(await focused(), 't-memo', 'never onto the accepted row')
+    await key('s')
+    assert.doesNotMatch(await row('t-memo'), /Skipped/)
+    assert.equal(await focused(), 't-memo', 'restoring keeps the focus')
+
+    // X: the task to Done at once; the row says so.
+    await key('x')
+    await sleep(150)
+    assert.deepEqual((await items()).at(-1), [['t-memo', 'done']])
+    assert.equal((await task('t-memo'))?.state, 'done')
+    assert.match(await row('t-memo'), /✓ Done/)
+    assert.equal(await focused(), 't-plan')
+    assert.doesNotMatch(await row('t-plan'), /Mark Done/, 'a Cancelled flag keeps its button; Done has its own')
+
+    // Leaving and coming back: the review as it was, its keys working.
+    await browser.send('Page.navigate', { url: `${base}/sidebar?keep` })
+    await sleep(800)
+    assert.match(await row('t-memo'), /✓ Done/, 'shown done after coming back')
+    assert.match(await row('t-alice'), /✓ Accepted/)
+    await key('j')
+    assert.equal(await focused(), 't-plan', 'the only row left to decide')
+
+    // Delete asks once; Esc keeps it; Backspace twice deletes.
+    await key('Delete')
+    assert.match(await row('t-plan'), /Delete "Review the Q4 plan"\?/)
+    const asked = (await items()).length
+    await key('a')
+    assert.equal((await items()).length, asked, 'while it asks, A does nothing')
+    await key('Escape')
+    assert.doesNotMatch(await row('t-plan'), /Delete "Review the Q4 plan"\?/)
+    assert.notEqual(await row('t-plan'), '', 'Esc kept the task and the review')
+    await key('Backspace')
+    await key('Backspace')
+    await sleep(150)
+    assert.deepEqual((await items()).at(-1), [['t-plan', 'delete']])
+    assert.match(await row('t-plan'), /Deleted/)
+
+    // U: Undo last triage, asked first; Esc says no, U again says yes.
+    assert.deepEqual(await keysOn('.triage-head kbd'), ['U', 'Esc'])
+    await key('u')
+    assert.match(await browser.eval<string>(`document.querySelector('.run-question')?.textContent ?? ''`), /Undo last triage\?/)
+    await key('Escape')
+    assert.equal(await browser.eval(`!!document.querySelector('.run-question')`), false)
+    assert.deepEqual(await browser.eval(CALLS('tasks.undoTriage')), [], 'nothing undone by asking')
+    assert.notEqual(await row('t-plan'), '', 'the review stays')
+    await key('u')
+    await key('u')
+    await sleep(200)
+    assert.equal((await browser.eval<unknown[]>(CALLS('tasks.undoTriage'))).length, 1)
+    assert.equal((await task('t-memo'))?.state, 'todo', 'the task marked done is back in To Do')
+    assert.ok(await task('t-plan'), 'the deleted task is back')
+    for (const id of ['t-alice', 't-memo', 't-plan']) assert.doesNotMatch(await row(id), /✓|Deleted/, `${id} waits again`)
+
+    // Shift+A: Accept all shown, asked first; Enter says yes.
+    await key('A', true)
+    assert.match(await browser.eval<string>(`document.querySelector('.run-question')?.textContent ?? ''`), /Accept all 3 shown\?/)
+    const before = (await items()).length
+    await sleep(50)
+    assert.equal(await browser.eval(`document.activeElement?.closest('.run-question') !== null`), true, 'the question has the keyboard')
+    assert.equal((await items()).length, before, 'nothing accepted by asking')
+    await key('Enter')
+    await sleep(200)
+    assert.deepEqual(((await items()).at(-1) ?? []).map(([id]) => id).sort(), ['t-alice', 't-memo', 't-plan'])
+
+    // Esc closes the review, as Close does.
+    await key('Escape')
+    assert.equal(await browser.eval(`!!document.querySelector('.ai-triage')`), false)
+    await browser.eval(`sessionStorage.clear()`)
+
+    // On the board: the same keys.
+    await browser.load(`${base}/board`, 1280, 900)
+    await browser.eval(`document.querySelector('.triage-ai').click()`)
+    await sleep(600)
+    await key('ArrowDown')
+    assert.equal(await focused(), 't-alice')
+    await key('a')
+    await sleep(150)
+    assert.deepEqual(await items(), [[['t-alice', { priority: 'high', start: '2026-11-24' }]]])
+    assert.equal(await focused(), 't-memo')
+    await key('Escape')
+    assert.equal(await browser.eval(`!!document.querySelector('.ai-triage')`), false)
   } finally {
     await browser.close()
     server.close()
@@ -1788,14 +1969,20 @@ test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome foun
       await sleep(300)
       await save(`triage-board-${theme}`)
       // Triage with AI: the action on the To Do column.
-      const reviewRow = (id: string, label: string) => browser.eval(`[...document.querySelectorAll('.triage-row[data-id="${id}"] button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)}).click()`)
+      const reviewRow = (id: string, label: string) => browser.eval(`[...document.querySelectorAll('.triage-row[data-id="${id}"] button')].find((b) => b.firstChild.textContent.trim() === ${JSON.stringify(label)}).click()`)
+      const press = async (name: string) => {
+        await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: name, code: `Key${name.toUpperCase()}`, windowsVirtualKeyCode: name.toUpperCase().charCodeAt(0), text: name })
+        await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code: `Key${name.toUpperCase()}`, windowsVirtualKeyCode: name.toUpperCase().charCodeAt(0) })
+        await sleep(150)
+      }
       await browser.load(`${base}/board?demo&theme=${theme}`, 1400, 860)
       await clickButton('', 'Board')
       await sleep(200)
       await browser.eval(`document.querySelector('.column-head .triage-ai').focus()`)
       await sleep(100)
       await save(`ai-triage-action-${theme}`)
-      // The review list: one accepted, one skipped, and a task the AI flagged, asking before Delete.
+      // The review list with each button's key: one accepted, one marked done, one skipped, and
+      // the focused row's editor (E) waiting for a due day (D).
       await browser.load(`${base}/board?demo&theme=${theme}`, 1280, 1180)
       await clickButton('', 'Board')
       await sleep(200)
@@ -1803,10 +1990,15 @@ test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome foun
       await sleep(600)
       await reviewRow('t-tls00001', 'Accept')
       await sleep(300)
+      await reviewRow('t-reply001', 'Done')
+      await sleep(300)
       await reviewRow('t-launch01', 'Skip')
-      await reviewRow('t-scratch1', 'Delete')
-      await sleep(200)
-      await browser.eval(`document.activeElement?.blur()`)
+      await sleep(100)
+      await browser.eval(`document.querySelector('.triage-row[data-id="t-roadmap1"]').focus()`)
+      await press('e')
+      await press('d')
+      await browser.eval(`window.scrollTo(0, 0); document.querySelector('.main, main')?.scrollTo?.(0, 0)`)
+      await sleep(100)
       await save(`ai-triage-review-${theme}`)
       // Coming back to a run still going: its progress shows again.
       await browser.load(`${base}/board?demo&keep&theme=${theme}`, 1280, 700)

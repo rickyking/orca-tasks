@@ -48,8 +48,9 @@ within a couple of seconds, and when you tick one off the bot sees that too.
 - **Triage with AI.** A button on the To Do status asks Claude Code to suggest, per task, a
   priority, a start day (spread over the days), a due day only where the task's own text gives
   one, a move to Pending, a project, or a flag to close or merge it, each with a reason. You
-  review the list (before → after), accept, edit or skip each, or accept all shown, and undo the
-  last triage in one step. Nothing changes until you accept. See [Triage with AI](#triage-with-ai).
+  review the list (before → after), accept, edit, skip, mark done or delete each, or accept all
+  shown, and undo the last triage in one step, by mouse or by keys. Nothing changes until you
+  accept. See [Triage with AI](#triage-with-ai).
 - **Manual or smart order.** Within each status you drag tasks into your own order, or switch the
   view to the smart order (see [Smart order](#smart-order)). The sidebar's list, the board's list
   and the board's columns each keep their own choice, and your manual order stays as you left it.
@@ -93,17 +94,20 @@ column) asks Claude Code about every task in To Do, then shows a review list in 
 or the board. While Claude Code works, the panel shows how long it has taken; **Cancel** stops it.
 
 - **Per task**, its suggested changes as before → after (`Start — → Wed 2026-12-02`), a one-line
-  reason and a confidence, with **Accept**, **Edit**, **Skip** and **Delete**. **Accept all
-  shown** takes every row still waiting, in one write, and never deletes; rows stay where they
-  are when accepted. **Undo last triage** puts back what you accepted and deleted from the run, in
-  one step.
+  reason and a confidence, with **Accept**, **Edit**, **Skip**, **Done** and **Delete**. **Accept
+  all shown** takes every row still waiting, in one write, and never marks done or deletes; rows
+  stay where they are when accepted. **Undo last triage** puts back what you accepted, marked done
+  and deleted from the run, in one step.
+- **Done** moves the task to Done at once, as `orca-tasks done` does, and the row shows ✓ Done;
+  Undo last triage puts it back in the status it had.
 - **Delete** asks once, in the row ("Delete …? Undo last triage puts it back."), then deletes the
   task as `orca-tasks rm` does. Claude Code may flag a task as **Looks safe to delete** (an empty
   test task, one its own text calls obsolete) with its reason; only your press deletes it.
 - **What it can change**: the priority; the planned start day, spread by priority and by the work
   already planned; the due day, only when the task's own text gives one (the row says which
-  words); a move to Pending, with what it waits on; the project, only one of yours. **Done** or
-  **Cancelled** is a flag you confirm on its own; a likely duplicate offers **Review merge…**.
+  words); a move to Pending, with what it waits on; the project, only one of yours. **Done** is a
+  flag pointing at the row's **Done**; **Cancelled** is a flag with its own **Mark Cancelled**; a
+  likely duplicate offers **Review merge…**.
 - **Checked**: unknown tasks, statuses or projects, days in the past, a start after the due, and a
   due day the task's text does not give are dropped, and the list says what was dropped.
 - **Leave and come back**: the run goes on while the panel is hidden, and the review comes back as
@@ -111,10 +115,27 @@ or the board. While Claude Code works, the panel shows how long it has taken; **
   triage (N waiting)** (on the board: **Review (N waiting)**).
 - Each accepted task gets a line in its notes: `AI triage Tue 2026-12-01: priority high, start
   Wed 2026-12-02`.
+- **Keys.** Each button shows its key. ↓ ↑ or J K move a ring between the rows still to decide
+  (Home and End: the first and last waiting row); then:
 
-![The review list: each task's changes as before → after with the reason; one accepted, one skipped, and a task Claude Code flagged as safe to delete, asking once before Delete](docs/screenshots/ai-triage-review-light.png)
+  | Key | In the review |
+  | --- | --- |
+  | A | Accept the row (then the ring moves to the next waiting row) |
+  | E | Edit it; in the editor 1 2 3 4 0 set the priority, S or D then 1 2 3 M W the start or due day (P picks a day, 0 clears the field), Enter accepts, Esc cancels |
+  | S | Skip it, or restore a skipped one |
+  | X | Mark the task done |
+  | Delete or ⌫ | Delete: asks once in the row; again or Enter deletes, Esc keeps it |
+  | Shift+A | Accept all shown, after a confirm (Shift+A again or Enter) |
+  | U | Undo last triage, after a confirm (U again or Enter) |
+  | Esc | Answer No, leave the editor, or close the review |
 
-*The review: each task's changes as before → after with the reason, and Accept, Edit, Skip and Delete; Accept all shown and Undo last triage at the top.*
+  They work in the sidebar, on the board and in the floating workspace, also after you leave and
+  come back, never while you type in a field; with a task's details open beside the review, the
+  keys act on that task while the focus is in its details.
+
+![The review list: each task's changes as before → after with the reason and each button's key; one accepted, one marked done, one skipped, and the focused row's editor waiting for a due day](docs/screenshots/ai-triage-review-light.png)
+
+*The review: each task's changes as before → after with the reason, and Accept, Edit, Skip, Done and Delete, each with its key; Accept all shown and Undo last triage at the top.*
 
 ![A run in progress shown again after leaving the panel and coming back](docs/screenshots/ai-triage-running-dark.png)
 
@@ -129,6 +150,7 @@ From a terminal or an agent:
 ```sh
 orca-tasks suggest-triage                   # print the suggestions; changes nothing
 orca-tasks apply-triage t-k3m9x2pa t-8fh2   # apply these (--all: every one)
+orca-tasks apply-triage t-8fh2 --done       # mark it done (--delete: delete it)
 orca-tasks apply-triage --undo              # put back what the last apply changed
 ```
 
@@ -394,7 +416,8 @@ You can change them in Settings → **Shortcuts**, group **Plugins**. In the pan
 J/K or the arrows move, Enter opens, X or Space ticks, P puts on hold, C cancels, T opens the
 triage menu, 1 2 3 4 0 set the priority, S or D then 1 2 3 M W set the start or due day, N adds, Esc
 closes, Cmd+[ goes back (closes what is on top, then the view before), Cmd+] goes forward, and ?
-lists them all. See [Shortcuts](docs/reference.md#shortcuts).
+lists them all. The Triage with AI review has keys of its own (see [Triage with AI](#triage-with-ai)).
+See [Shortcuts](docs/reference.md#shortcuts).
 
 **Tip: a mouse's back button.** Orca does not pass the mouse's back and forward buttons (buttons 4
 and 5) to plugin panels, so a thumb button does nothing there by itself. Have your mouse software

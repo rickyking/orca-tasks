@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "agent-tasks",
   "name": "Agent Tasks",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "description": "Scheduled bots collect tasks from your other apps into one board in Orca. From it, hand any task to a bot or start it in its project with a coding agent.",
   "license": "MIT",
   "author": {
@@ -30,8 +30,8 @@
     },
     {
       "path": "docs/screenshots/ai-triage-review-light.png",
-      "alt": "The Triage with AI review: changes as before → after with reasons; Accept, Edit, Skip, Delete; one accepted, one skipped, one flagged safe to delete.",
-      "caption": "Triage with AI: review, accept or delete"
+      "alt": "Triage with AI review: changes as before → after with reasons; Accept, Edit, Skip, Done, Delete, each with its key; one row edited by keys.",
+      "caption": "Triage with AI: review by keys or by mouse"
     },
     {
       "path": "docs/screenshots/ai-triage-waiting-dark.png",

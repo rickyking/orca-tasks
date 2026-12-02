@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.9.3
+
+**Keys for the Triage with AI review, and Done on every row**
+
+Updating does not ask you to approve the plugin again: the manifest changes only its version and
+a screenshot's words. The task file keeps its format. A row marked done is `done` in
+`triage-suggestions.json`'s review, which 0.9.2 shows as "Changed since".
+
+- **Move between rows.** ↓ ↑ or J K move a ring between the rows still to decide (waiting,
+  skipped, being edited), never onto one accepted, done, deleted or changed since; Home and End go
+  to the first and last waiting row. After A, S, X or a delete the ring moves to the next waiting
+  row. Rows still never reorder. A click in a row gives it the ring.
+- **Act on the focused row.** A accept, E edit, S skip (or restore), X done, Delete or Backspace
+  asks "Delete …?" in the row; Delete, Backspace or Enter again deletes it, Esc keeps it.
+- **In the editor**, the quick-triage keys of the status menu: 1 2 3 4 0 for the priority, S or D
+  then 1 2 3 M W for the start or due day (the row lists each date; P opens the date picker, 0
+  clears the field), Enter (or A) accepts as edited, Esc unmarks the date row and then cancels the
+  edit. What the editor holds survives a redraw (another panel's change, a key) until accepted
+  or cancelled.
+- **The whole run.** Shift+A asks "Accept all N shown?" and U asks "Undo last triage?" in the
+  review; the same key again or Enter says yes, Esc says no. The buttons still act at once with
+  the mouse. Esc closes the review, as Close does.
+- **Done on every row** (X), beside Accept, Edit, Skip and Delete: the task moves to Done at once,
+  as `orca-tasks done` does (no AI triage line in its notes), and the row shows ✓ Done, also after
+  you leave and come back. Undo last triage puts it back in the status it had, with the run's
+  other changes. Accept all shown never marks a task done. For a row Claude Code flagged as Done,
+  this replaces the separate Mark Done button; a Cancelled flag keeps Mark Cancelled.
+- **CLI.** `orca-tasks apply-triage <id...> --done` marks those tasks done (only with ids; refused
+  with `--all`, `--delete`, `--confirm-close` and `--undo`); `suggest-triage` names it on a Done
+  flag; `apply-triage --undo` reopens them.
+- **Learn them where they are.** Each button shows its key (A, E, S, X, ⌫, ⇧A, U, Esc, Enter),
+  as the status menu does; the review says "↓ or J picks a row" until one is focused; ? lists the
+  review's keys under the panel's own, and the README and the reference list them. None fires
+  while typing in a field, with Cmd, Ctrl or Alt, over a menu, or while the focus is in the details
+  beside the review (there S is still the open task's start). The same keys work in the sidebar,
+  on the board and in the floating workspace, and on a review shown again after coming back.
+- **Screenshot.** The review's screenshot shows the keys beside each button, a row done, and the
+  focused row's editor waiting for a due day.
+- Tests: each key, moving past decided rows, the editor's grammar, the confirms, nothing while
+  typing or with a modifier, no clash with the panel's keys (review-keys.test.ts); Done in the
+  store, the worker and the CLI, undone back to its earlier status; in Chrome, the whole review
+  driven by keys in the sidebar, after coming back, and on the board.
+
 ## 0.9.2
 
 **Delete a task from the triage review**

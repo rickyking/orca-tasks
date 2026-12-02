@@ -23,8 +23,13 @@ import { SCHEMA, type LastTriage, type Handoff, type NewTask, type ProjectSend, 
 
 export const DATA_FILE = 'tasks.json'
 
-/** One accepted suggestion to apply (its changes), or a task the person pressed Delete on. */
-export type TriageItem = { id: string; based_on?: string | null } & ({ changes: TriageChanges; delete?: never } | { delete: true; changes?: never })
+/** One accepted suggestion to apply (its changes), a task the person pressed Done on, or one they
+ *  pressed Delete on. */
+export type TriageItem = { id: string; based_on?: string | null } & (
+  | { changes: TriageChanges; done?: never; delete?: never }
+  | { done: true; changes?: never; delete?: never }
+  | { delete: true; changes?: never; done?: never }
+)
 
 /** Deletes a task (at `index` in the list) from the file: what `orca-tasks rm` does, also for a
  *  task deleted in triage. */
@@ -424,14 +429,16 @@ export class TaskStore {
    * Applies accepted AI triage suggestions (core/ai-triage.ts) in one write, each as an edit would
    * (patchTask), with a line in the task's notes saying what AI triage changed. A task that is gone,
    * changed after the suggestion (`based_on`), or whose change does not fit (a start after its due)
-   * is skipped with the reason; the rest apply. What they were before is kept so `undoTriage`
+   * is skipped with the reason; the rest apply. A `done` item marks its task done as `orca-tasks
+   * done` does; a `delete` item deletes it as `orca-tasks rm` does. What they were before is kept so `undoTriage`
    * puts them back: accepting more of the same run adds to that.
    */
-  async applyTriage(run: string, items: readonly TriageItem[], runDate: string): Promise<{ applied: Task[]; deleted: Task[]; skipped: { id: string; reason: string }[] }> {
+  async applyTriage(run: string, items: readonly TriageItem[], runDate: string): Promise<{ applied: Task[]; done: Task[]; deleted: Task[]; skipped: { id: string; reason: string }[] }> {
     const orca = await Promise.resolve(this.orcaProjects()).catch(() => [] as readonly OrcaProject[])
     return this.mutate((file) => {
       const statuses = file.statuses ?? normalizeStatuses(undefined)
       const applied: Task[] = []
+      const done: Task[] = []
       const deleted: Task[] = []
       const skipped: { id: string; reason: string }[] = []
       const entries = file.last_triage?.run === run ? [...file.last_triage.entries] : []
@@ -461,6 +468,18 @@ export class TaskStore {
           deleted.push(task)
           continue
         }
+        if (item.done) {
+          // As `orca-tasks done` marks it (setDone); undo puts it back in the status it had.
+          if (isClosed(task)) {
+            skipped.push({ id: item.id, reason: 'it is closed already' })
+            continue
+          }
+          const next = patchTask(task, { done_at: this.now().toISOString() }, this.now(), [], statuses)
+          file.tasks[file.tasks.indexOf(task)] = next
+          keepBefore(task, { id: task.id, at: next.updated_at, before: task })
+          done.push(next)
+          continue
+        }
         const problem = changesProblem(item.changes, statuses)
         if (problem) {
           skipped.push({ id: item.id, reason: problem })
@@ -478,9 +497,9 @@ export class TaskStore {
         keepBefore(task, { id: task.id, at: next.updated_at, before: task })
         applied.push(next)
       }
-      if (applied.length === 0 && deleted.length === 0) return { result: { applied, deleted, skipped }, write: false as const }
+      if (applied.length === 0 && done.length === 0 && deleted.length === 0) return { result: { applied, done, deleted, skipped }, write: false as const }
       file.last_triage = { run, entries }
-      return { applied, deleted, skipped }
+      return { applied, done, deleted, skipped }
     })
   }
 

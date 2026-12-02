@@ -368,21 +368,24 @@ shows what it suggests for you to review. Nothing changes until you accept.
   from "before the Thursday call"`), a one-line reason and a confidence, and:
   - **Accept** applies that row; **Edit** opens the priority, start and due fields (and checkboxes
     to keep the status or project change), then **Accept as edited**; **Skip** greys it
-    (**Restore** brings it back); **Delete** asks once, in the row ("Delete …? Undo last triage
-    puts it back.", with **Delete task** and **Keep it**; Esc keeps it too), then deletes the task
-    as `orca-tasks rm` does and shows the row as Deleted.
+    (**Restore** brings it back); **Done** (since 0.9.3) moves the task to Done at once, as
+    `orca-tasks done` does (no line in its notes), and shows the row as ✓ Done; **Delete** asks
+    once, in the row ("Delete …? Undo last triage puts it back.", with **Delete task** and **Keep
+    it**; Esc keeps it too), then deletes the task as `orca-tasks rm` does and shows the row as
+    Deleted.
   - **Accept all shown** applies every row still waiting (not skipped, not being edited), in one
-    write. It never deletes a task.
+    write. It never marks a task done or deletes it.
   - Rows keep their order (by start day, then priority) when accepted or skipped, so nothing moves
     under the pointer; an accepted row turns green, a row that could not be applied says why (the
     task changed after the suggestion, or its start would come after its due).
-  - **Undo last triage** puts back every task accepted or deleted from the run, in one step: a
+  - **Undo last triage** puts back every task accepted, marked done or deleted from the run, in
+    one step (a task marked done goes back to the status it had): a
     deleted task comes back exactly as it was (id, fields, notes, history) at its place in the
     list; a task changed since stays as it is and the notice says so. The file's `last_triage`
     keeps the deleted task and its place (`deleted`, `index`); 0.9.1 reads such an entry as a task
     deleted since.
-  - A **Done** or **Cancelled** suggestion is a flag on the row with its own **Mark Done** button;
-    **Accept** and **Accept all shown** never close a task. A likely duplicate offers **Review
+  - A **Done** suggestion is a flag pointing at the row's **Done**; a **Cancelled** one is a flag
+    with its own **Mark Cancelled** button; **Accept** and **Accept all shown** never close a task. A likely duplicate offers **Review
     merge…**, the merge step of [Merging](#merging). Claude Code may flag a task as **Looks safe to
     delete** (plainly not a real task, such as an empty test task, or one whose own text says it
     is obsolete), with its reason; the row's own **Delete** is the only way to act on it, and
@@ -421,7 +424,30 @@ shows what it suggests for you to review. Nothing changes until you accept.
   [--json]` prints the same suggestions (the warnings on standard error) and keeps the run in
   `~/.orca-tasks/triage-suggestions.json`; the panel's runs are kept there too. `orca-tasks
   apply-triage <id...>` or `--all` applies that run (`--confirm-close` also applies the close
-  flags), and `apply-triage --undo` undoes the last. A task that changed after the run is skipped.
+  flags), `apply-triage <id...> --done` marks those tasks done and `--delete` deletes them (only
+  with ids), and `apply-triage --undo` undoes the last. A task that changed after the run is
+  skipped.
+- **Keys** (since 0.9.3), in the review, while the focus is not in a field or in the details beside
+  it; each button shows its key, and **?** lists them:
+
+  | Key | In the review |
+  | --- | --- |
+  | ↓ ↑ or J K | Move a ring between the rows still to decide (waiting, skipped, being edited), never onto an accepted, done, deleted or changed one; the rows never move |
+  | Home, End | The first, the last waiting row |
+  | A | Accept the focused row; the ring moves to the next waiting row (as after S, X and Delete) |
+  | E | Edit it. In the editor: 1 2 3 4 0 the priority (urgent, high, medium, low, none); S or D, then 1 2 3 M W the start or due day (1, 2 or 3 days after the run date, the Monday after it, one week after it; the row lists each date), P the date picker, 0 clears the field (the day stays as it is); Enter or A accepts as edited, Esc unmarks the date row, then cancels the edit |
+  | S | Skip it, or restore a skipped one |
+  | X | Mark the task done (as the status menu's X) |
+  | Delete or Backspace (⌫) | Ask "Delete …?" in the row; Delete, Backspace or Enter again deletes, Esc keeps it |
+  | Shift+A | **Accept all shown**, after a question in the review (Shift+A again or Enter: yes; Esc: no) |
+  | U | **Undo last triage**, after a question (U again or Enter: yes; Esc: no) |
+  | Esc | No to a question, then out of the editor, then close the review as **Close** does |
+
+  The keys are the same in the sidebar, on the board and in the floating workspace, and work on a
+  review shown again after leaving and coming back. With the review shown, ?, N and / keep their
+  meaning; with a task's details open beside it, the panel's task keys (X, P, C, T, S, D, the
+  priority keys) act on that task while the focus is in its details. Clicking a row or its button
+  gives it the ring. `apply-triage` has `--done` for the same move from a terminal.
 - **What Claude Code gets**, run as for Suggest merges (`claude --print`, no tools, no MCP servers,
   no saved session, from the temp folder, the prompt on standard input), and only this: the run
   date with its weekday; a calendar of the 42 days from it, each with its weekday; for each task
@@ -606,7 +632,7 @@ focus (click in it first), and Orca's Settings → Shortcuts does not list them.
 | / | Search (the board) |
 | V | List or board (the board) |
 | Cmd+Enter (Ctrl+Enter) | In a field of the details (notes, title, tags): save it and stay. In a send form: send |
-| Esc | Close what is on top: the status (triage) menu, the shortcuts list, a send or merge form, the merge suggestions, the details, Statuses; then clear the picked tasks |
+| Esc | Close what is on top: the status (triage) menu, the shortcuts list, a send or merge form, the merge suggestions, a question in the Triage with AI review, the details, Statuses, the review; then clear the picked tasks |
 | Mouse back button, Cmd+[ | Back: close what is on top, as Esc does (the details first, then a form or menu on top of them); then go back to the view before: the Show filter, the project, list or board (the board). A Logitech MX Master's thumb button, or any mouse's button 4 ("back"), whichever of its pointer, mouse or `auxclick` events arrive (one step per press); the Browser Back key, Cmd+[ (also in a field) and Cmd+Left (not in a field) too |
 | Mouse forward button, Cmd+] | Forward again: the view Back left, or the task it closed; Cmd+Right too (not in a field) |
 | ? | Show or hide the list of these keys |
@@ -931,6 +957,9 @@ is).
 
 **0.9.0** adds no schema: the file's `last_triage` (what undoing the latest accepted AI triage
 puts back) is there only after one is accepted, and older versions keep it as an unknown field.
+**0.9.3** keeps that format: a task marked done from the review has an ordinary entry (its copy
+from before). Its review row is `done` in `triage-suggestions.json`, which 0.9.2 shows as
+"Changed since" (the task changed after the run), with nothing to accept.
 
 `revision` goes up by one on every write, so a reader can tell cheaply whether anything changed.
 Fields this version does not know, on the file or on a task, are kept when it writes.

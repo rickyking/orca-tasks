@@ -71,9 +71,9 @@ export interface TriageResult {
   review?: TriageReview
 }
 
-/** One row of the review: waiting for the person (the default), accepted, skipped, or being
- *  edited. */
-export type TriageRowState = 'pending' | 'accepted' | 'skipped' | 'editing' | 'deleted'
+/** One row of the review: waiting for the person (the default), accepted, skipped, being edited,
+ *  deleted, or marked done (its task moved to Done from the review). */
+export type TriageRowState = 'pending' | 'accepted' | 'skipped' | 'editing' | 'deleted' | 'done'
 
 /** The person's decisions on a run's suggestions. */
 export interface TriageReview {
@@ -119,17 +119,19 @@ export function patchReview(review: TriageReview, patch: ReviewPatch): TriageRev
   return { open: patch.open ?? review.open, rows: merge(review.rows, patch.rows), edits: merge(review.edits, patch.edits), failed: merge(review.failed, patch.failed) }
 }
 
-/** Whether a row is settled: its task was changed (accepted) or deleted from the review. */
+/** Whether a row is settled: its task was changed (accepted), marked done or deleted from the
+ *  review. */
 export function isSettled(row: TriageRowState | undefined): boolean {
-  return row === 'accepted' || row === 'deleted'
+  return row === 'accepted' || row === 'deleted' || row === 'done'
 }
 
-/** The patch for an apply: applied rows accepted, deleted ones deleted (both lose their
- *  failure), refused ones waiting with why, unless already settled (a second press). */
-export function markApplied(review: TriageReview, result: { applied: readonly { id: string }[]; deleted: readonly { id: string }[]; skipped?: readonly { id: string; reason: string }[] }): ReviewPatch {
+/** The patch for an apply: applied rows accepted, done ones done, deleted ones deleted (each
+ *  loses its failure), refused ones waiting with why, unless already settled (a second press). */
+export function markApplied(review: TriageReview, result: { applied: readonly { id: string }[]; done?: readonly { id: string }[]; deleted: readonly { id: string }[]; skipped?: readonly { id: string; reason: string }[] }): ReviewPatch {
   const rows: Record<string, TriageRowState> = {}
   const failed: Record<string, string | null> = {}
   for (const t of result.applied) [rows[t.id], failed[t.id]] = ['accepted', null]
+  for (const t of result.done ?? []) [rows[t.id], failed[t.id]] = ['done', null]
   for (const t of result.deleted) [rows[t.id], failed[t.id]] = ['deleted', null]
   for (const k of result.skipped ?? []) if (!isSettled(review.rows[k.id])) [rows[k.id], failed[k.id]] = ['pending', k.reason]
   return { rows, failed }

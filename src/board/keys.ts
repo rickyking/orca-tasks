@@ -3,6 +3,7 @@
 // keybindings, so they work only while the panel or the board has the focus and need no access.
 // Pure functions, so the rules are tested without a browser (keys.test.ts).
 
+import { reviewKey, type ReviewScreen, type ReviewStep } from './review-keys.ts'
 import { triageKey, type TriageStep } from './triage.ts'
 
 /** Where the key was pressed. */
@@ -54,6 +55,9 @@ export interface KeyScreen {
   triage: boolean
   /** A row of that review asks "Delete …?". */
   confirming?: boolean
+  /** The review's rows are shown and take the keys (the focus is not in the details beside it):
+   *  where it is (review-keys.ts). */
+  review?: ReviewScreen | null
   /** The open send form has an instruction typed in it that has not been sent. */
   draft: boolean
   /** Esc was pressed once on that draft already: the next Esc discards it. */
@@ -79,6 +83,14 @@ export type KeyAction =
   | 'close-triage'
   /** Esc on a review row asking "Delete …?": keep the task (the row stops asking). */
   | 'keep-task'
+  /** Esc on the review's question about the whole run (Accept all shown, Undo last triage): No. */
+  | 'keep-run'
+  /** Esc in a review row's editor with S or D pressed: unmark the date row. */
+  | 'disarm'
+  /** Esc in a review row's editor: leave it, the row waits as before. */
+  | 'cancel-edit'
+  /** A key of the Triage with AI review (`review` in the result). */
+  | 'review'
   | 'clear-picked'
   | 'next'
   | 'previous'
@@ -113,13 +125,16 @@ export interface KeyResult {
   action: KeyAction
   /** What a `triage` action does, in the menu's own terms (triage.ts). */
   step?: TriageStep
+  /** What a `review` action does (review-keys.ts). */
+  review?: ReviewStep
 }
 
 const NOTHING: KeyResult = { leave: false, action: 'none' }
 
 /** What Esc closes, from the top down: the status menu, the shortcuts, a form (asking once when an
  *  instruction was typed in it), the merge suggestions, a review row asking "Delete …?" (keeping
- *  the task), the details, Statuses, the Triage with AI review, then the picked tasks. */
+ *  the task), the review's question about the whole run, a date row armed in a review row's
+ *  editor, that editor, the details, Statuses, the Triage with AI review, then the picked tasks. */
 export function escape(screen: KeyScreen): KeyAction {
   if (screen.menu) return 'close-menu'
   if (screen.help) return 'close-help'
@@ -127,6 +142,9 @@ export function escape(screen: KeyScreen): KeyAction {
   if (screen.suggestions) return 'close-suggestions'
   // A review row asking "Delete …?" is answered No before anything else closes.
   if (screen.triage && screen.confirming) return 'keep-task'
+  if (screen.triage && screen.review?.asking) return 'keep-run'
+  if (screen.triage && screen.review?.armed) return 'disarm'
+  if (screen.triage && screen.review?.editing) return 'cancel-edit'
   if (screen.details) return 'close-details'
   if (screen.settings) return 'close-settings'
   if (screen.triage) return 'close-triage'
@@ -170,6 +188,12 @@ export function keyAction(press: KeyPress, screen: KeyScreen): KeyResult {
   if (press.target === 'button' && (key === 'Enter' || key === ' ')) return NOTHING
   // The menu has its own keys; the others wait until it is closed.
   if (screen.menu) return NOTHING
+  // The Triage with AI review's own keys come first while it takes the keys; what it leaves goes
+  // on (?, N, /, and the task keys for the task open beside it).
+  if (screen.triage && screen.review) {
+    const review = reviewKey(key, press.shift, screen.review)
+    if (review) return review.kind === 'none' ? NOTHING : { leave: false, action: 'review', review }
+  }
   // T, S, D and the priority keys read as they do in the triage menu (its X, P and C are the ones
   // below). Shift is allowed with a digit, for layouts whose digits need it.
   const step = triageKey(key, null, press.shift)
@@ -227,7 +251,7 @@ export function shortcutList(sidebar: boolean): [string, string][] {
     [sidebar ? 'N  or  /' : 'N', 'Add a task (quick add)'],
     ...(sidebar ? [] : ([['/', 'Search'], ['V', 'List or board']] as [string, string][])),
     ['Cmd/Ctrl+Enter', 'Save the field (notes, title); in a send form, send'],
-    ['Esc', 'Close the menu, the form, the merge suggestions, the details, Statuses, the AI triage review; clear the picked tasks. In a field: leave it (details fields save)'],
+    ['Esc', 'Close the menu, the form, the merge suggestions, the details, Statuses, the AI triage review (its keys are below); clear the picked tasks. In a field: leave it (details fields save)'],
     ['Mouse back button, Cmd+[', 'Back: close the menu, the form, the details, Statuses, as Esc does; then the view before (Show, project' + (sidebar ? '' : ', list or board') + ')'],
     ['Mouse forward button, Cmd+]', 'Forward again: the view, or the task Back closed'],
     ['?', 'Show or hide these shortcuts']

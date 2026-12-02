@@ -291,8 +291,9 @@ const handlers: Record<string, (input: never) => unknown> = {
     return { cancelled: running }
   },
   // What TaskStore.applyTriage does, without the file: each as an edit, a line in the notes.
-  'tasks.applyTriage': (input: { run: string; runDate: string; items: { id: string; changes?: TriageChanges; based_on?: string; delete?: true }[] }) => {
+  'tasks.applyTriage': (input: { run: string; runDate: string; items: { id: string; changes?: TriageChanges; based_on?: string; done?: true; delete?: true }[] }) => {
     const applied: Task[] = []
+    const done: Task[] = []
     const deleted: Task[] = []
     const skipped: { id: string; reason: string }[] = []
     const before = lastTriage?.run === input.run ? [...lastTriage.before] : []
@@ -303,6 +304,11 @@ const handlers: Record<string, (input: never) => unknown> = {
         if (item.delete) {
           tasks.splice(at, 1)
           deleted.push(was)
+        } else if (item.done) {
+          // As `orca-tasks done`: no line in the notes.
+          const when = stamp()
+          tasks[at] = patchTask(was, { done_at: when.toISOString() }, when, [], statuses)
+          done.push(tasks[at])
         } else {
           const changes = item.changes ?? {}
           tasks[at] = patchTask(was, { ...changes, notes: withTriageNote(was.notes, triageNote(changes, statuses, input.runDate)) }, stamp(), [], statuses)
@@ -315,11 +321,11 @@ const handlers: Record<string, (input: never) => unknown> = {
         skipped.push({ id: item.id, reason: (error as Error).message })
       }
     }
-    if (applied.length || deleted.length) lastTriage = { run: input.run, before }
-    changeReview(input.run, (review) => markApplied(review, { applied, deleted, skipped }))
+    if (applied.length || done.length || deleted.length) lastTriage = { run: input.run, before }
+    changeReview(input.run, (review) => markApplied(review, { applied, done, deleted, skipped }))
     keep()
     changed()
-    return { applied, deleted, skipped }
+    return { applied, done, deleted, skipped }
   },
   // As TaskStore.undoTriage: deleted tasks back at their place, lowest first, then the others.
   'tasks.undoTriage': () => {

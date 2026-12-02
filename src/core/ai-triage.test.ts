@@ -396,3 +396,34 @@ test('undo puts several deleted tasks back in their places, also one changed bef
     await t.stop()
   }
 })
+
+test('done in a triage run: as orca-tasks done marks it, no line in the notes, undone with the run\'s other changes back to the status it had', async () => {
+  const t = await setup()
+  try {
+    // One task on hold first: undo puts it back there, not in To Do.
+    await t.store.update(t.review.id, { waiting_on: 'Bob' })
+    const before = (await t.store.read()).tasks
+    const held = before.find((x) => x.id === t.review.id) as Task
+    t.tick()
+    await t.store.applyTriage('run-1', [{ id: t.report.id, changes: { priority: 'high' } }], '2026-12-01')
+    t.tick()
+    const result = await t.store.applyTriage('run-1', [{ id: t.review.id, done: true, based_on: held.updated_at }, { id: t.invoice.id, done: true }], '2026-12-01')
+    assert.deepEqual([result.done.map((x) => x.id).sort(), result.applied, result.deleted], [[t.invoice.id, t.review.id].sort(), [], []])
+    const marked = (await t.store.read()).tasks
+    for (const id of [t.review.id, t.invoice.id]) {
+      const task = marked.find((x) => x.id === id) as Task
+      assert.equal(task.state, 'done', 'in Done, as orca-tasks done puts it')
+      assert.ok(task.done_at, 'with the time it was done')
+      assert.equal(task.notes, before.find((x) => x.id === id)?.notes, 'no AI triage line: the person did it')
+    }
+    // A second press, on a task closed already: skipped, nothing written.
+    const again = await t.store.applyTriage('run-1', [{ id: t.invoice.id, done: true }], '2026-12-01')
+    assert.deepEqual([again.done, again.skipped.map((x) => x.reason)], [[], ['it is closed already']])
+    const undo = await t.store.undoTriage()
+    assert.deepEqual(undo.restored.map((x) => x.id).sort(), [t.report.id, t.review.id, t.invoice.id].sort())
+    const after = (await t.store.read()).tasks
+    assert.deepEqual(after, before, 'every task back as it was: the held one on hold again, the other in To Do')
+  } finally {
+    await t.stop()
+  }
+})

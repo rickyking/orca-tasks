@@ -1,0 +1,145 @@
+// The keys of the Triage with AI review: moving between its rows, acting on the focused row, the
+// quick-triage grammar inside a row's editor, and the whole run's two actions, each behind a
+// confirm. Pure, so the rules are tested without a browser (review-keys.test.ts); keys.ts asks
+// here first while the review takes the keys, and board.ts applies what comes back.
+//
+// Keys, with the review shown and the focus not in a field or in the details beside it:
+//   ↓ ↑  J K        the next or previous row that can still be acted on
+//   Home End        the first or last waiting row
+//   A               accept the focused row
+//   E               edit it
+//   S               skip it, or restore a skipped one
+//   X               mark its task done (as the status menu's X)
+//   Delete ⌫        ask "Delete …?"; again (or Enter) deletes, Esc keeps it
+//   Shift+A         Accept all shown, after a confirm (Shift+A again or Enter)
+//   U               Undo last triage, after a confirm (U again or Enter)
+//   Esc             close the review (after any question, edit or armed date row)
+// In a row's editor (quick triage, triage.ts):
+//   1 2 3 4 0       priority urgent, high, medium, low, none
+//   S, D            start or due; then 1 2 3 M W a day, P the date picker, 0 clears the field
+//   Enter, A        accept as edited
+
+import { triageKey, type DateField, type TriageStep } from './triage.ts'
+
+/** Where the review is, for its keys. */
+export interface ReviewScreen {
+  /** The focused row's editor is open. */
+  editing: boolean
+  /** The date row S or D armed in that editor, or null. */
+  armed: DateField | null
+  /** A row asks "Delete …?". */
+  confirming: boolean
+  /** The whole run's question shown: Accept all shown, or Undo last triage. */
+  asking: RunQuestion | null
+}
+
+export type RunQuestion = 'accept-all' | 'undo'
+
+/** What a key does in the review. */
+export type ReviewStep =
+  | { kind: 'move'; to: 'next' | 'previous' | 'first' | 'last' }
+  | { kind: 'accept' }
+  | { kind: 'edit' }
+  | { kind: 'skip' }
+  | { kind: 'done' }
+  /** Ask "Delete …?" on the focused row, or delete when a row already asks. */
+  | { kind: 'delete' }
+  /** Enter: yes to the question shown (the row's Delete, or the whole run's). */
+  | { kind: 'confirm' }
+  /** Ask about the whole run, or yes when that question is already shown. */
+  | { kind: 'run'; question: RunQuestion }
+  /** A quick-triage change in the editor. */
+  | { kind: 'change'; step: TriageStep }
+  /** Accept the editor's changes. */
+  | { kind: 'save' }
+  /** Taken, but nothing to do (a question waits, or the editor is open): the rest of the
+   *  panel does not act on it either. */
+  | { kind: 'none' }
+
+const NONE: ReviewStep = { kind: 'none' }
+
+/** What `key` does in the review, or null for a key it leaves to the rest of the panel (?, N, /,
+ *  and the task keys for the task open beside it). Modifier chords, typing in a field and Esc
+ *  never get here (keys.ts). */
+export function reviewKey(key: string, shift: boolean, review: ReviewScreen): ReviewStep | null {
+  const k = key.length === 1 ? key.toLowerCase() : key
+  // A question waits for its answer: only yes, the same key again, and Esc (keys.ts) count.
+  if (review.asking) {
+    if (k === 'Enter') return { kind: 'confirm' }
+    if (k === 'a' && shift) return { kind: 'run', question: 'accept-all' }
+    if (k === 'u' && !shift) return { kind: 'run', question: 'undo' }
+    return k === '?' ? null : NONE
+  }
+  if (review.confirming) return k === 'Enter' || k === 'Delete' || k === 'Backspace' ? { kind: 'confirm' } : k === '?' ? null : NONE
+  if (!shift || k.length > 1) {
+    const move = MOVES[k]
+    if (move) return { kind: 'move', to: move }
+  }
+  if (review.editing) {
+    if (k === 'Enter' || (k === 'a' && !shift)) return { kind: 'save' }
+    // The status menu's grammar, without its status keys (X, P, C) and T: they are not edits.
+    const step = triageKey(key, review.armed, shift)
+    if (step && step.kind !== 'status' && step.kind !== 'close') return { kind: 'change', step }
+    return k === '?' ? null : NONE
+  }
+  if (k === 'a') return shift ? { kind: 'run', question: 'accept-all' } : { kind: 'accept' }
+  if (shift && k.length === 1) return null
+  switch (k) {
+    case 'e':
+      return { kind: 'edit' }
+    case 's':
+      return { kind: 'skip' }
+    case 'x':
+      return { kind: 'done' }
+    case 'u':
+      return { kind: 'run', question: 'undo' }
+    case 'Delete':
+    case 'Backspace':
+      return { kind: 'delete' }
+    default:
+      return null
+  }
+}
+
+const MOVES: Record<string, 'next' | 'previous' | 'first' | 'last'> = { j: 'next', ArrowDown: 'next', k: 'previous', ArrowUp: 'previous', Home: 'first', End: 'last' }
+
+/**
+ * Where the focus goes for a move: J/K and the arrows through the rows that can still be acted on
+ * (`rows`: waiting, skipped or being edited, in the review's order, which never changes), stopping
+ * at the ends; Home and End to the first and last waiting row (`waiting`). From no focus, or from a
+ * row that cannot be acted on, the next goes to the first after it in `order`.
+ */
+export function moveFocus(order: readonly string[], rows: readonly string[], waiting: readonly string[], from: string | null, to: 'next' | 'previous' | 'first' | 'last'): string | null {
+  if (to === 'first') return waiting[0] ?? null
+  if (to === 'last') return waiting.at(-1) ?? null
+  if (rows.length === 0) return from
+  const at = from === null ? -1 : order.indexOf(from)
+  if (at === -1) return to === 'next' ? rows[0] : rows.at(-1) ?? null
+  const ahead = (list: readonly string[]) => list.filter((id) => order.indexOf(id) > at)
+  const behind = (list: readonly string[]) => list.filter((id) => order.indexOf(id) < at)
+  if (to === 'next') return ahead(rows)[0] ?? (rows.includes(from as string) ? from : rows.at(-1) ?? from)
+  return behind(rows).at(-1) ?? (rows.includes(from as string) ? from : rows[0] ?? from)
+}
+
+/** Where the focus goes after acting on the row `from`: the next waiting row after it, else the
+ *  last one before it, else it stays. */
+export function afterAct(order: readonly string[], waiting: readonly string[], from: string): string {
+  const at = order.indexOf(from)
+  const others = waiting.filter((id) => id !== from)
+  return others.find((id) => order.indexOf(id) > at) ?? others.filter((id) => order.indexOf(id) < at).at(-1) ?? from
+}
+
+/** The review's keys, as the ? list and the README show them. */
+export function reviewShortcutList(): [string, string][] {
+  return [
+    ['↑ ↓  or  J K', 'Move between the rows still to decide (Home, End: the first, the last waiting row)'],
+    ['A', 'Accept the row'],
+    ['E', 'Edit the row; in the editor 1 2 3 4 0 set the priority, S or D then 1 2 3 M W the start or due (P picks a day, 0 clears), Enter accepts, Esc cancels'],
+    ['S', 'Skip the row, or restore a skipped one'],
+    ['X', 'Mark the task done'],
+    ['Delete  or  ⌫', 'Delete the task: asks once in the row; again or Enter deletes, Esc keeps it'],
+    ['Shift+A', 'Accept all shown, after a confirm (Shift+A again or Enter)'],
+    ['U', 'Undo last triage, after a confirm (U again or Enter)'],
+    ['Esc', 'Answer No, leave the editor, or close the review']
+  ]
+}

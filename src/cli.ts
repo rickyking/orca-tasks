@@ -19,7 +19,7 @@ import { StoreError, TaskStore, type TriageItem } from './core/store.ts'
 import { activeHandoff, filterTasks, findTask, isClosed, lastChat, TaskInputError, TaskNotFoundError } from './core/tasks.ts'
 import { PRIORITIES, PROJECT_AGENTS, SEND_TYPES, type ProjectAgent, STATUS_COLORS, STATUS_KINDS, STATUSES, VIEWS, type NewTask, type SendType, type StatusColor, type StatusDef, type StatusKind, type TaskStatus, type Priority, type Task, type TaskFilter, type TaskPatch, type View } from './core/types.ts'
 
-export const VERSION = '0.9.2'
+export const VERSION = '0.9.3'
 
 export interface CliIo {
   stdout: (text: string) => void
@@ -179,6 +179,8 @@ AI triage (suggest-triage, apply-triage)
   --timeout <seconds>      suggest-triage: how long each run may take (default 180)
   --all                    apply-triage: every suggestion of the last run
   --confirm-close          apply-triage: also move the tasks flagged Done or Cancelled
+  --done                   apply-triage <id...>: mark these tasks done instead (as done does;
+                           only with ids, never with --all); apply-triage --undo reopens them
   --delete                 apply-triage <id...>: delete these tasks instead (as rm does; only
                            with ids, never with --all); apply-triage --undo puts them back
   --undo                   apply-triage: put back the tasks the last apply changed (a task changed
@@ -275,7 +277,7 @@ const SPECS: Record<string, OptionSpec> = {
   merge: { due: 'value', priority: 'value', created: 'value', 'dry-run': 'flag', undo: 'flag' },
   'suggest-merges': { timeout: 'value' },
   'suggest-triage': { timeout: 'value', state: 'value', limit: 'value' },
-  'apply-triage': { all: 'flag', 'confirm-close': 'flag', undo: 'flag', delete: 'flag' },
+  'apply-triage': { all: 'flag', 'confirm-close': 'flag', undo: 'flag', done: 'flag', delete: 'flag' },
   statuses: { name: 'value', kind: 'value', color: 'value', position: 'value', 'move-to': 'value' },
   'bot-status': {},
   'take-back': {},
@@ -839,16 +841,20 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
         const warnReview = (error: unknown) => io.stderr(`orca-tasks: warning: the review could not be updated: ${error instanceof Error ? error.message : String(error)}\n`)
         if (options.undo) {
           if (positional.length > 0 || options.all) throw new UsageError('apply-triage --undo takes no ids')
-          if (options.delete || options['confirm-close']) throw new UsageError('apply-triage --undo takes no --delete or --confirm-close')
+          if (options.done || options.delete || options['confirm-close']) throw new UsageError('apply-triage --undo takes no --done, --delete or --confirm-close')
           const { run: undone, restored, kept } = await store.undoTriage()
           await changeReview(store.home, undone, (review) => markRestored(review, restored.map((t) => t.id))).catch(warnReview)
           out({ restored, kept }, [`Put back ${restored.length} task${restored.length === 1 ? '' : 's'} as they were before AI triage:`, ...restored.map(describe), ...kept.map((k) => `Kept ${k.id}: ${k.reason}`)].join('\n'))
           return 0
         }
-        if (positional.length === 0 && !options.all) throw new UsageError('apply-triage takes task ids, or --all: orca-tasks apply-triage <id...> [--delete] | --all [--confirm-close]')
+        if (positional.length === 0 && !options.all) throw new UsageError('apply-triage takes task ids, or --all: orca-tasks apply-triage <id...> [--done | --delete] | --all [--confirm-close]')
         if (positional.length > 0 && options.all) throw new UsageError('give task ids or --all, not both')
-        if (options.delete && options.all) throw new UsageError('--delete takes the ids of the tasks to delete, never --all')
-        if (options.delete && options['confirm-close']) throw new UsageError('--delete and --confirm-close do not go together')
+        if (options.done && options.delete) throw new UsageError('--done and --delete do not go together')
+        for (const flag of ['done', 'delete'] as const) {
+          if (!options[flag]) continue
+          if (options.all) throw new UsageError(`--${flag} takes the ids of the tasks to ${flag === 'done' ? 'mark done' : 'delete'}, never --all`)
+          if (options['confirm-close']) throw new UsageError(`--${flag} and --confirm-close do not go together`)
+        }
         const last = await readTriage(store.home)
         if (!last) throw new TaskInputError('there is no triage run to apply; run orca-tasks suggest-triage first')
         const { tasks } = await store.read()
@@ -860,16 +866,19 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
         })
         const items: TriageItem[] = options.delete
           ? wanted.map((s) => ({ id: s.id, based_on: s.based_on, delete: true }))
+          : options.done
+          ? wanted.map((s) => ({ id: s.id, based_on: s.based_on, done: true }))
           : wanted
               .map((s) => ({ id: s.id, based_on: s.based_on, changes: { ...s.changes, ...(options['confirm-close'] && s.close ? { state: s.close.state } : {}) } as TriageChanges }))
               .filter((item) => Object.keys(item.changes).length > 0)
         if (items.length === 0) throw new TaskInputError('those suggestions change nothing on their own (a close flag needs --confirm-close; a task is deleted only with --delete; duplicates are merged with merge)')
-        const { applied, deleted, skipped } = await store.applyTriage(last.run, items, last.run_date)
-        await changeReview(store.home, last.run, (review) => markApplied(review, { applied, deleted })).catch(warnReview)
-        const head = options.delete ? `Deleted ${deleted.length} task${deleted.length === 1 ? '' : 's'} in AI triage:` : `Applied AI triage to ${applied.length} task${applied.length === 1 ? '' : 's'}:`
-        const done = applied.length + deleted.length
-        out({ applied, deleted, skipped }, [head, ...applied.map(describe), ...deleted.map((t) => `Deleted ${describe(t)}`), ...skipped.map((k) => `Skipped ${k.id}: ${k.reason}`), done ? 'Undo with: orca-tasks apply-triage --undo' : ''].filter(Boolean).join('\n'))
-        return done === 0 && skipped.length > 0 ? 1 : 0
+        const { applied, done, deleted, skipped } = await store.applyTriage(last.run, items, last.run_date)
+        await changeReview(store.home, last.run, (review) => markApplied(review, { applied, done, deleted })).catch(warnReview)
+        const plural = (n: number) => `${n} task${n === 1 ? '' : 's'}`
+        const head = options.delete ? `Deleted ${plural(deleted.length)} in AI triage:` : options.done ? `Marked ${plural(done.length)} done in AI triage:` : `Applied AI triage to ${plural(applied.length)}:`
+        const changed = applied.length + done.length + deleted.length
+        out({ applied, done, deleted, skipped }, [head, ...applied.map(describe), ...done.map(describe), ...deleted.map((t) => `Deleted ${describe(t)}`), ...skipped.map((k) => `Skipped ${k.id}: ${k.reason}`), changed ? 'Undo with: orca-tasks apply-triage --undo' : ''].filter(Boolean).join('\n'))
+        return changed === 0 && skipped.length > 0 ? 1 : 0
       }
       case 'bot-status': {
         if (positional.length !== 1) throw new UsageError('bot-status takes one task id')
@@ -966,7 +975,7 @@ function triageText(result: TriageResult, statuses: readonly StatusDef[]): strin
     [
       `${i + 1}. ${s.id} "${s.title}" (${Math.round(s.confidence * 100)}%)`,
       ...changeRows(s, s.changes, name).map((r) => `   ${r.label.toLowerCase()} ${r.before} → ${r.after}${r.note ? ` (${r.note})` : ''}`),
-      s.close ? `   flag: mark ${s.close.name}? (only with apply-triage ${s.id} --confirm-close)` : '',
+      s.close ? `   flag: mark ${s.close.name}? (only with apply-triage ${s.id} ${s.close.kind === 'done' ? '--done, or with ' : ''}--confirm-close)` : '',
       s.delete_reason ? `   flag: looks safe to delete: ${s.delete_reason} (only with apply-triage ${s.id} --delete)` : '',
       s.duplicates.length ? `   may duplicate ${s.duplicates.join(', ')}: see orca-tasks suggest-merges, or orca-tasks merge ${s.id} ${s.duplicates.join(' ')}` : '',
       `   why: ${s.reason}`

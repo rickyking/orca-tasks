@@ -699,6 +699,30 @@ test('suggest-triage prints checked suggestions and changes nothing; apply-triag
   }
 })
 
+test('apply-triage --done: only with ids, never with --all, --delete or --confirm-close; the flag for Done names it; --undo reopens the task', async () => {
+  const t = await setup(new Date(2026, 11, 1, 10))
+  try {
+    const sent = (await t.cli('add', 'Send the slides to Ana', '--notes', 'Sent them already.', '--json')).json.task
+    const other = (await t.cli('add', 'Pay the hosting invoice', '--json')).json.task
+    const answer = JSON.stringify({ suggestions: [{ id: sent.id, status: 'Done', reason: 'Its notes say it was sent', confidence: 0.8 }, { id: other.id, priority: 'low', reason: 'Small', confidence: 0.6 }] })
+    Object.assign(t.env, { ORCA_TASKS_SUGGEST_AGENT: await stubAgent(t.home), STUB_MODE: 'echo', STUB_ANSWER: answer, PATH: process.env.PATH ?? '' })
+    const text = await t.cli('suggest-triage')
+    assert.match(text.stdout, /flag: mark Done\? \(only with apply-triage .* --done, or with --confirm-close\)/)
+    for (const args of [['--all', '--done'], [sent.id, '--done', '--delete'], [sent.id, '--done', '--confirm-close'], ['--undo', '--done']]) assert.equal((await t.cli('apply-triage', ...args)).code, 2, args.join(' '))
+    const done = await t.cli('apply-triage', sent.id, '--done')
+    assert.equal(done.code, 0, done.stderr)
+    assert.match(done.stdout, /Marked 1 task done in AI triage:[\s\S]*Undo with: orca-tasks apply-triage --undo/)
+    const marked = (await t.cli('get', sent.id, '--json')).json.task
+    assert.deepEqual([marked.state, marked.notes], ['done', 'Sent them already.'], 'as done marks it, the notes as they were')
+    assert.equal(JSON.parse(await readFile(join(t.home, 'triage-suggestions.json'), 'utf8')).review.rows[sent.id], 'done')
+    const undo = await t.cli('apply-triage', '--undo', '--json')
+    assert.deepEqual(undo.json.restored.map((x: any) => x.id), [sent.id])
+    assert.deepEqual((await t.cli('get', sent.id, '--json')).json.task, sent, 'back exactly, in To Do')
+  } finally {
+    await t.done()
+  }
+})
+
 test('apply-triage --delete: only with ids, never with --all; --all never deletes; --undo puts the deleted task back', async () => {
   const t = await setup(new Date(2026, 11, 1, 10))
   try {
