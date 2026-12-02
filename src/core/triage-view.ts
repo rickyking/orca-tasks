@@ -84,6 +84,15 @@ export interface TriageReview {
   failed: Record<string, string>
 }
 
+/** A change to a review: the fields given replace those of the rows named; `null` clears a row's
+ *  edit or failure. */
+export interface ReviewPatch {
+  open?: boolean
+  rows?: Record<string, TriageRowState>
+  edits?: Record<string, TriageChanges | null>
+  failed?: Record<string, string | null>
+}
+
 /** A review with nothing decided. */
 export function emptyReview(open: boolean): TriageReview {
   return { open, rows: {}, edits: {}, failed: {} }
@@ -94,20 +103,48 @@ export function reviewOf(result: TriageResult): TriageReview {
   return { ...emptyReview(false), ...result.review }
 }
 
-/** Whether a suggestion still fits its task: the task is there and unchanged since it was read. */
-export function stillApplies(s: TriageSuggestion, tasks: readonly { id: string; updated_at: string }[]): boolean {
-  return tasks.some((t) => t.id === s.id && t.updated_at === s.based_on)
+/** The review with `patch` applied. */
+export function patchReview(review: TriageReview, patch: ReviewPatch): TriageReview {
+  const merge = <T>(into: Record<string, T>, from: Record<string, T | null> | undefined): Record<string, T> => {
+    const out = { ...into }
+    for (const [id, value] of Object.entries(from ?? {})) {
+      if (value === null) delete out[id]
+      else out[id] = value
+    }
+    return out
+  }
+  return { open: patch.open ?? review.open, rows: merge(review.rows, patch.rows), edits: merge(review.edits, patch.edits), failed: merge(review.failed, patch.failed) }
 }
 
-/** The rows still waiting for the person: not accepted or skipped, with something to accept,
- *  and their task unchanged since the run. */
-export function waitingRows(result: TriageResult, tasks: readonly { id: string; updated_at: string }[]): TriageSuggestion[] {
+/** The patch for tasks applied (`accepted`) or put back by an undo: applied rows are accepted and
+ *  lose their failure; put back, an accepted row waits again (a skipped one stays skipped). */
+export function markRows(review: TriageReview, ids: readonly string[], accepted: boolean): ReviewPatch {
+  if (accepted) return { rows: Object.fromEntries(ids.map((id) => [id, 'accepted'])), failed: Object.fromEntries(ids.map((id) => [id, null])) }
+  return { rows: Object.fromEntries(ids.filter((id) => review.rows[id] === 'accepted').map((id) => [id, 'pending'])) }
+}
+
+/** Each task's updated_at by id, to tell whether a suggestion still fits. */
+export function stampsOf(tasks: readonly { id: string; updated_at: string }[]): ReadonlyMap<string, string> {
+  return new Map(tasks.map((t) => [t.id, t.updated_at]))
+}
+
+/** Whether a suggestion still fits its task: the task is there and unchanged since it was read. */
+export function stillApplies(s: TriageSuggestion, stamps: ReadonlyMap<string, string>): boolean {
+  return stamps.get(s.id) === s.based_on
+}
+
+/** Whether a row waits for the person: not accepted or skipped (nor, without `editing`, being
+ *  edited), with something to accept, and its task unchanged since the run. */
+export function isWaiting(s: TriageSuggestion, review: TriageReview, stamps: ReadonlyMap<string, string>, editing = true): boolean {
+  const row = review.rows[s.id] ?? 'pending'
+  const changes = review.edits[s.id] ?? s.changes
+  return (row === 'pending' || (editing && row === 'editing')) && (Object.keys(changes).length > 0 || s.close !== null) && stillApplies(s, stamps)
+}
+
+/** The rows of a run still waiting for the person. */
+export function waitingRows(result: TriageResult, stamps: ReadonlyMap<string, string>): TriageSuggestion[] {
   const review = reviewOf(result)
-  return result.suggestions.filter((s) => {
-    const row = review.rows[s.id] ?? 'pending'
-    const changes = review.edits[s.id] ?? s.changes
-    return (row === 'pending' || row === 'editing') && (Object.keys(changes).length > 0 || s.close !== null) && stillApplies(s, tasks)
-  })
+  return result.suggestions.filter((s) => isWaiting(s, review, stamps))
 }
 
 /** At most this many tasks go to the agent at once; more are triaged in batches. */

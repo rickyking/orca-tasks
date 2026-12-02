@@ -7,7 +7,7 @@ import { BotError, botChoices, defaultBot, handoffBody, handoffSubject, listBots
 import { checklist } from './core/checklist.ts'
 import { keeperOf, type MergeChoices } from './core/merge.ts'
 import { agentFromEnv, SuggestError, suggestMerges } from './core/suggest.ts'
-import { BATCH_SIZE, changeRows, emptyReview, markTriageRows, readTriage, shownDay, saveTriage, suggestTriage, type TriageChanges, type TriageResult } from './core/ai-triage.ts'
+import { BATCH_SIZE, changeRows, changeReview, emptyReview, markRows, readTriage, shownDay, saveTriage, suggestTriage, type TriageChanges, type TriageResult } from './core/ai-triage.ts'
 import { projectPrompt, projectTarget, workspaceName } from './core/project-send.ts'
 import { createWorkspaceWithCli } from './core/workspace-cli.ts'
 import { formatLine, parseLine } from './core/line.ts'
@@ -835,7 +835,7 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
         if (options.undo) {
           if (positional.length > 0 || options.all) throw new UsageError('apply-triage --undo takes no ids')
           const { run: undone, restored, kept } = await store.undoTriage()
-          await markTriageRows(store.home, undone, restored.map((t) => t.id), 'pending', 'accepted')
+          await changeReview(store.home, undone, (review) => markRows(review, restored.map((t) => t.id), false))
           out({ restored, kept }, [`Put back ${restored.length} task${restored.length === 1 ? '' : 's'} as they were before AI triage:`, ...restored.map(describe), ...kept.map((k) => `Kept ${k.id}: ${k.reason}`)].join('\n'))
           return 0
         }
@@ -855,7 +855,7 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
           .filter((item) => Object.keys(item.changes).length > 0)
         if (items.length === 0) throw new TaskInputError('those suggestions change nothing on their own (a close flag needs --confirm-close; duplicates are merged with merge)')
         const { applied, skipped } = await store.applyTriage(last.run, items, last.run_date)
-        await markTriageRows(store.home, last.run, applied.map((t) => t.id), 'accepted')
+        await changeReview(store.home, last.run, (review) => markRows(review, applied.map((t) => t.id), true))
         out({ applied, skipped }, [`Applied AI triage to ${applied.length} task${applied.length === 1 ? '' : 's'}:`, ...applied.map(describe), ...skipped.map((k) => `Skipped ${k.id}: ${k.reason}`), applied.length ? 'Undo with: orca-tasks apply-triage --undo' : ''].filter(Boolean).join('\n'))
         return applied.length === 0 && skipped.length > 0 ? 1 : 0
       }

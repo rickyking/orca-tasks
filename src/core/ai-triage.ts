@@ -25,7 +25,7 @@ import { addDays, dayTime, dayWithWeekday, isDay } from './dates.ts'
 import { findStatus, firstOfKind, resolveStatus } from './statuses.ts'
 import { agentNotes, AGENT_NAME, confidenceOf, jsonIn, runAgent, SuggestError, type AgentOptions } from './suggest.ts'
 import { currentStatus, isClosed, sourcesOf } from './tasks.ts'
-import { BATCH_SIZE, reviewOf, reviewOrder, type TriageChanges, type TriageResult, type TriageReview, type TriageRowState, type TriageSuggestion } from './triage-view.ts'
+import { BATCH_SIZE, patchReview, reviewOf, reviewOrder, type ReviewPatch, type TriageChanges, type TriageResult, type TriageReview, type TriageSuggestion } from './triage-view.ts'
 
 export * from './triage-view.ts'
 import { PRIORITIES, type Priority, type StatusDef, type Task } from './types.ts'
@@ -348,29 +348,15 @@ export async function saveTriage(home: string, result: TriageResult): Promise<vo
   await writeFile(join(home, TRIAGE_FILE), `${JSON.stringify(result, null, 2)}\n`, 'utf8')
 }
 
-/** Marks rows of the kept run (when it is `run`) as `state`: accepted once applied, waiting again
- *  once undone. Answers whether it changed the file. */
-export async function markTriageRows(home: string, run: string, ids: readonly string[], state: TriageRowState, only?: TriageRowState): Promise<boolean> {
+/** Changes the review of the kept run, when it is `run`; answers the run as kept, else null.
+ *  Callers that may overlap (the worker) run these one at a time. */
+export async function changeReview(home: string, run: string, patch: (review: TriageReview) => ReviewPatch): Promise<TriageResult | null> {
   const last = await readTriage(home)
-  if (!last || last.run !== run || ids.length === 0) return false
+  if (!last || last.run !== run) return null
   const review = reviewOf(last)
-  let changed = false
-  for (const id of ids) {
-    if (only && (review.rows[id] ?? 'pending') !== only) continue
-    review.rows[id] = state
-    if (state === 'accepted') delete review.failed[id]
-    changed = true
-  }
-  if (changed) await saveTriage(home, { ...last, review })
-  return changed
-}
-
-/** Keeps the person's decisions on the kept run (when it is `run`). */
-export async function saveReview(home: string, run: string, review: TriageReview): Promise<boolean> {
-  const last = await readTriage(home)
-  if (!last || last.run !== run) return false
-  await saveTriage(home, { ...last, review })
-  return true
+  const kept = { ...last, review: patchReview(review, patch(review)) }
+  await saveTriage(home, kept)
+  return kept
 }
 
 /** The last run, or null. */

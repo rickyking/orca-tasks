@@ -1588,7 +1588,8 @@ test('Triage with AI comes back: a run going when the panel is left shows again 
     await comeBack()
     assert.match(await review(), /Asking Claude Code to triage 3 tasks in To Do…/, 'the run going shows again')
     assert.deepEqual(await browser.eval(CALLS('tasks.cancelTriage')), [], 'leaving cancels nothing')
-    assert.deepEqual(await browser.eval(CALLS('tasks.suggestTriage')), [{ state: 'todo', join: true }], 'it follows the same run, it does not start another')
+    assert.deepEqual(await browser.eval(CALLS('tasks.suggestTriage')), [], 'it does not start another run')
+    assert.equal((await browser.eval<unknown[]>(CALLS('tasks.awaitTriage'))).length, 1, 'it follows the run going')
     await sleep(1600)
     assert.match(await review(), /3 suggestions for 3 tasks · 0 accepted/)
 

@@ -16,7 +16,8 @@ last run), which 0.9.0 reads and ignores.
   review. The panel follows the same run; it never starts a second one.
 - **A review with rows still waiting** reopens as you left it: each row accepted, skipped, edited
   or waiting. The decisions are kept beside the run, in `triage-suggestions.json`, so the sidebar,
-  the board and the floating workspace show the same review, also after Orca reloads the panel.
+  the board and the floating workspace show the same review, also after Orca reloads the panel;
+  an open review follows what is decided on the other surface or with the CLI.
 - **After Close, or once no row waits,** it does not come back by itself. The To Do header then
   offers the run's waiting rows: **Review last triage (N waiting)** on the board, ✦ with the count in
   the sidebar. **Run again** in the review asks Claude Code afresh.

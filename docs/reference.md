@@ -385,7 +385,8 @@ shows what it suggests for you to review. Nothing changes until you accept.
   still going (then its review), or reopens the review as you left it (each row accepted, skipped,
   edited or waiting), while rows still wait. Your decisions are kept beside the run in
   `~/.orca-tasks/triage-suggestions.json` (`review`), so the sidebar, the board and the floating
-  workspace show the same review. After **Close**, or once no row waits, it does not come back by
+  workspace show the same review, and an open review follows what is decided on another surface
+  or with `orca-tasks apply-triage`. After **Close**, or once no row waits, it does not come back by
   itself; the To Do header then offers **Review last triage (N waiting)** (✦ with the count in the
   sidebar) while rows wait, and **Run again** in the review asks Claude Code afresh. A row whose
   task changed after the run shows "Changed since", with nothing to accept, and does not wait.

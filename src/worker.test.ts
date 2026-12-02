@@ -753,11 +753,11 @@ test('AI triage: one run for two presses, its batch while it runs, accept one th
   env.STUB_ANSWER = JSON.stringify({ suggestions: [{ id: a.id, priority: 'high', start: '2026-11-24', reason: 'Big', confidence: 0.9 }, { id: b.id, start: '2026-11-25', reason: 'Small', confidence: 0.6 }] })
   const before = JSON.stringify((await t.worker.request('tasks.list')).tasks)
   const pending = [t.worker.request('tasks.suggestTriage', {}), t.worker.request('tasks.suggestTriage', { state: null })]
-  assert.equal((await t.worker.request('tasks.triageStatus')).running, true)
+  assert.notEqual((await t.worker.request('tasks.triageState')).running, null)
   const [first, second] = await Promise.all(pending)
   assert.deepEqual(first, second, 'two presses, one run')
   assert.deepEqual([first.considered, first.status.name, first.suggestions.map((s) => s.id)], [2, 'To Do', [a.id, b.id]])
-  assert.equal((await t.worker.request('tasks.triageStatus')).running, false)
+  assert.equal((await t.worker.request('tasks.triageState')).running, null)
   assert.equal(JSON.stringify((await t.worker.request('tasks.list')).tasks), before, 'nothing changed')
   const item = (s: (typeof first.suggestions)[number]) => ({ id: s.id, changes: s.changes, based_on: s.based_on })
   const one = await t.worker.request('tasks.applyTriage', { run: first.run, runDate: first.run_date, items: [item(first.suggestions[0])] })
@@ -811,18 +811,22 @@ test('AI triage comes back: the run goes on without its panel, a panel that come
   assert.equal(going.running?.state, 'todo')
   assert.ok(going.running?.started)
   // The panel comes back while it goes: it follows the same run.
-  const followed = await t.worker.request('tasks.suggestTriage', { state: 'todo', join: true })
+  const followed = await t.worker.request('tasks.awaitTriage')
   assert.deepEqual(followed, await left)
   assert.equal(await readFile(count, 'utf8'), '1', 'Claude Code ran once')
   const kept = await t.worker.request('tasks.triageState')
   assert.equal(kept.running, null)
   assert.deepEqual([kept.last?.run, kept.last?.review?.open], [followed.run, true], 'kept with its review shown, for a panel that comes back after the end')
   // Coming back after the end: join answers the run kept, and starts none.
-  assert.equal((await t.worker.request('tasks.suggestTriage', { join: true })).run, followed.run)
+  assert.equal((await t.worker.request('tasks.awaitTriage')).run, followed.run)
   assert.equal(await readFile(count, 'utf8'), '1')
   // The person's decisions, kept beside the run.
-  assert.deepEqual(await t.worker.request('tasks.triageReview', { run: followed.run, review: { open: true, rows: { [b.id]: 'skipped' }, edits: { [a.id]: { priority: 'urgent' } }, failed: {} } }), { saved: true })
-  assert.deepEqual(await t.worker.request('tasks.triageReview', { run: 'another-run', review: { open: false, rows: {}, edits: {}, failed: {} } }), { saved: false }, 'only for the run kept')
+  const posted = t.worker.posts.filter((p) => p.event === 'tasks.triageChanged').length
+  const both = await Promise.all([t.worker.request('tasks.triageReview', { run: followed.run, patch: { rows: { [b.id]: 'skipped' } } }), t.worker.request('tasks.triageReview', { run: followed.run, patch: { edits: { [a.id]: { priority: 'urgent' } } } })])
+  assert.deepEqual(both[1].review?.rows, { [b.id]: 'skipped' }, 'changes made together both stay: the worker makes them one at a time')
+  assert.deepEqual(both[1].review?.edits, { [a.id]: { priority: 'urgent' } })
+  assert.deepEqual(await t.worker.request('tasks.triageReview', { run: 'another-run', patch: { open: false } }), { review: null }, 'only for the run kept')
+  assert.ok(t.worker.posts.filter((p) => p.event === 'tasks.triageChanged').length >= posted + 2, 'every change is told to the open panels')
   await t.worker.request('tasks.applyTriage', { run: followed.run, runDate: followed.run_date, items: [{ id: a.id, changes: { priority: 'urgent' }, based_on: followed.suggestions.find((s) => s.id === a.id)?.based_on }] })
   let review = (await t.worker.request('tasks.triageState')).last?.review
   assert.deepEqual([review?.rows[a.id], review?.rows[b.id], review?.edits[a.id]], ['accepted', 'skipped', { priority: 'urgent' }])
@@ -830,7 +834,7 @@ test('AI triage comes back: the run goes on without its panel, a panel that come
   review = (await t.worker.request('tasks.triageState')).last?.review
   assert.deepEqual([review?.rows[a.id], review?.rows[b.id]], ['pending', 'skipped'], 'undo: the accepted row waits again; the skipped one stays skipped')
   // Close: kept closed.
-  await t.worker.request('tasks.triageReview', { run: followed.run, review: { ...(review as NonNullable<typeof review>), open: false } })
+  await t.worker.request('tasks.triageReview', { run: followed.run, patch: { open: false } })
   assert.equal((await t.worker.request('tasks.triageState')).last?.review?.open, false)
   await t.stop()
   await rm(agentDir, { recursive: true, force: true })

@@ -8,7 +8,7 @@ import { dropOrder } from '../../core/sections.ts'
 import { jsonProblem } from '../../core/send-input.ts'
 import { applyStatusOp, DEFAULT_STATUSES, type StatusOp } from '../../core/statuses.ts'
 import { currentStatus, makeTask, patchTask, restateTask } from '../../core/tasks.ts'
-import { triageNote, withTriageNote, type TriageChanges, type TriageResult, type TriageReview } from '../../core/triage-view.ts'
+import { emptyReview, markRows, patchReview, reviewOf, triageNote, withTriageNote, type ReviewPatch, type TriageChanges, type TriageResult, type TriageReview } from '../../core/triage-view.ts'
 import type { StatusDef, Task, TaskPatch } from '../../core/types.ts'
 import { DEMO_NOW, DEMO_PROJECTS, DEMO_TODAY, demoData } from './demo-data.ts'
 
@@ -95,25 +95,34 @@ async function finishRun(): Promise<TriageResult> {
   })
   triageAbort = null
   triageRunning = null
+  keep()
+  triageChanged()
   if (w.__triageMode === 'missing') {
-    keep()
     throw Object.assign(new Error('Claude Code (the claude command) was not found. Install Claude Code (npm install -g @anthropic-ai/claude-code), sign in once with `claude`, and try again.'), { code: 'unavailable' })
   }
   if (w.__triageMode === 'timeout') {
-    keep()
     throw Object.assign(new Error('Claude Code did not answer within 180 s. Try again (with fewer open tasks it is quicker).'), { code: 'timeout' })
   }
   const state = run.state
-  triageFile = { run: `run-${tick}`, run_date: DEMO ? DEMO_TODAY : '2026-11-24', status: { id: state, name: statuses.find((x) => x.id === state)?.name ?? state }, suggestions: triageSuggestions(state) as TriageResult['suggestions'], warnings: DEMO ? [] : ['t-madeup: Unknown task id t-madeup: dropped.'], considered: tasks.filter((t) => t.state === state).length, batches: 1, agent: 'Claude Code', review: { open: true, rows: {}, edits: {}, failed: {} } }
+  triageFile = { run: `run-${tick}`, run_date: DEMO ? DEMO_TODAY : '2026-11-24', status: { id: state, name: statuses.find((x) => x.id === state)?.name ?? state }, suggestions: triageSuggestions(state) as TriageResult['suggestions'], warnings: DEMO ? [] : ['t-madeup: Unknown task id t-madeup: dropped.'], considered: tasks.filter((t) => t.state === state).length, batches: 1, agent: 'Claude Code', review: emptyReview(true) }
   keep()
+  triageChanged()
   return triageFile as TriageResult
 }
 
-/** Marks rows of the kept run, as the worker does after an apply or an undo. */
-function markRows(run: string, ids: readonly string[], row: 'accepted' | 'pending'): void {
-  if (!triageFile || triageFile.run !== run) return
-  const review = (triageFile.review ??= { open: false, rows: {}, edits: {}, failed: {} })
-  for (const id of ids) if (row === 'accepted' || review.rows[id] === 'accepted') review.rows[id] = row
+/** Changes the review of the kept run, as the worker does (core/ai-triage.ts changeReview). */
+function changeReview(run: string, patch: (review: TriageReview) => ReviewPatch): TriageReview | null {
+  if (!triageFile || triageFile.run !== run) return null
+  const review = reviewOf(triageFile)
+  triageFile.review = patchReview(review, patch(review))
+  keep()
+  triageChanged()
+  return triageFile.review
+}
+
+/** Tells the open page, as the worker's tasks.triageChanged does. */
+function triageChanged(): void {
+  setTimeout(() => (listeners.get('tasks.triageChanged') ?? []).forEach((fn) => fn({})), 0)
 }
 
 /** What Claude Code would suggest for the To Do tasks: made up here, in the shape the worker answers. */
@@ -257,26 +266,21 @@ const handlers: Record<string, (input: never) => unknown> = {
   'tasks.dismissMerge': () => ({ dismissed: true }),
   // As the worker answers once Claude Code has triaged the status; `window.__triageMode` is
   // 'missing' (not installed), 'timeout', or 'slow' (until cancelled); `window.__triageDelay` ms.
-  // With `join`, the run going (or the one kept), never a run of its own.
-  'tasks.suggestTriage': async (input: { state?: string | null; join?: boolean }) => {
-    if (input.join && !triageRunning) {
-      if (!triageFile) throw new Error('Triage with AI: there is no run to show.')
-      return triageFile
-    }
+  'tasks.suggestTriage': async (input: { state?: string | null }) => {
     if (!triageRunning) {
       triageRunning = { state: input.state ?? 'todo', started: new Date().toISOString(), until: Date.now() + (w.__triageMode === 'slow' ? 60_000 : Number(w.__triageDelay ?? 250)) }
       keep()
     }
     return finishRun()
   },
-  'tasks.triageStatus': () => ({ running: triageRunning !== null, batch: 1, batches: 1 }),
-  'tasks.triageState': () => ({ running: triageRunning ? { state: triageRunning.state, batch: 1, batches: 1, started: triageRunning.started } : null, last: triageFile }),
-  'tasks.triageReview': (input: { run: string; review: TriageReview }) => {
-    if (!triageFile || triageFile.run !== input.run) return { saved: false }
-    triageFile.review = input.review
-    keep()
-    return { saved: true }
+  // The run going (or the one kept), never a run of its own.
+  'tasks.awaitTriage': async () => {
+    if (triageRunning) return finishRun()
+    if (!triageFile) throw new Error('Triage with AI: there is no run to show.')
+    return triageFile
   },
+  'tasks.triageState': () => ({ running: triageRunning ? { state: triageRunning.state, batch: 1, batches: 1, started: triageRunning.started } : null, last: triageFile }),
+  'tasks.triageReview': (input: { run: string; patch: ReviewPatch }) => ({ review: changeReview(input.run, () => input.patch) }),
   'tasks.cancelTriage': () => {
     const running = triageRunning !== null
     triageAbort?.()
@@ -302,7 +306,7 @@ const handlers: Record<string, (input: never) => unknown> = {
       }
     }
     if (applied.length) lastTriage = { run: input.run, before }
-    markRows(input.run, applied.map((t) => t.id), 'accepted')
+    changeReview(input.run, (review) => markRows(review, applied.map((t) => t.id), true))
     keep()
     changed()
     return { applied, skipped }
@@ -312,7 +316,7 @@ const handlers: Record<string, (input: never) => unknown> = {
     const run = lastTriage.run
     const restored = lastTriage.before.map((t) => (tasks[find(t.id)] = t))
     lastTriage = null
-    markRows(run, restored.map((t) => t.id), 'pending')
+    changeReview(run, (review) => markRows(review, restored.map((t) => t.id), false))
     keep()
     changed()
     return { run, restored, kept: [] }

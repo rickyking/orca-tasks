@@ -33,7 +33,7 @@ import type { BotOffer, ProjectOffer, TaskPaths } from '../protocol.ts'
 import { cx, h, icon, mountInto } from './dom.ts'
 import { autoScroll, ghostOf, insertionIndex, moveIndex, pointerDrag } from './drag.ts'
 import type { MergeSuggestion, SuggestResult } from '../core/suggest.ts'
-import { BATCH_SIZE, changeRows, priorityLabel, reviewOf, stillApplies, waitingRows, type TriageChanges, type TriageResult, type TriageReview, type TriageRowState, type TriageSuggestion } from '../core/triage-view.ts'
+import { BATCH_SIZE, changeRows, isWaiting, patchReview, priorityLabel, reviewOf, stampsOf, stillApplies, waitingRows, type ReviewPatch, type TriageChanges, type TriageResult, type TriageReview, type TriageRowState, type TriageSuggestion } from '../core/triage-view.ts'
 import { backAction, forwardAction, MOUSE_NAV_EVENTS, MouseNav, ViewHistory, type View } from './history.ts'
 import { keyTarget as statusKeyTarget, QUICK_ROOM, quickIcon, quickStatuses } from './quick.ts'
 import { keyAction, moveCursor, shortcutList, type FieldPlace, type KeyAction, type KeyScreen, type KeyTarget } from './keys.ts'
@@ -2854,10 +2854,18 @@ function triageTarget(): StatusDef {
   return firstOfKind(state.statuses, 'open')
 }
 
+let stampCache: { tasks: Task[]; stamps: ReadonlyMap<string, string> } | null = null
+
+/** Each task's updated_at by id, worked out once per task list. */
+function taskStamps(): ReadonlyMap<string, string> {
+  if (stampCache?.tasks !== state.tasks) stampCache = { tasks: state.tasks, stamps: stampsOf(state.tasks) }
+  return stampCache.stamps
+}
+
 /** The last run's rows still waiting, when it was for `def` and the review is not shown. */
 function waitingOnHeader(def: StatusDef): number {
   const last = state.lastTriage
-  return !state.aiTriage && last && last.status.id === def.id ? waitingRows(last, state.tasks).length : 0
+  return !state.aiTriage && last && last.status.id === def.id ? waitingRows(last, taskStamps()).length : 0
 }
 
 /** The Triage with AI action on a status's header (the sidebar's section, the board's column):
@@ -2876,7 +2884,10 @@ function triageButton(def: StatusDef, iconOnly: boolean): HTMLElement {
       'aria-label': `${label}: ${def.name}`,
       onclick: (e: Event) => {
         e.stopPropagation()
-        if (waiting && state.lastTriage) openReview(state.lastTriage, true)
+        if (waiting && state.lastTriage) {
+          openReview(state.lastTriage)
+          keepReview(state.aiTriage as TriageView, { open: true })
+        }
         else void startTriage(def)
       }
     },
@@ -2919,18 +2930,16 @@ async function followTriage(view: TriageView, join: boolean): Promise<void> {
     if (state.aiTriage !== view || !view.busy) return clearInterval(clock)
     ticks += 1
     if (view.batches > 1 && ticks % 5 === 0) {
-      request('tasks.triageStatus').then(
-        (status) => (status.running ? Object.assign(view, { batch: status.batch }) : undefined),
+      request('tasks.triageState').then(
+        ({ running }) => (running ? Object.assign(view, { batch: running.batch }) : undefined),
         () => undefined
       )
     }
     updateTriageProgress(view)
   }, 1000)
   try {
-    const result = await request('tasks.suggestTriage', { state: view.status, ...(join ? { join: true } : {}) }, { timeoutMs: triageWaitMs(view.count) })
-    result.review = { ...reviewOf(result), open: true }
-    state.lastTriage = result
-    Object.assign(view, { busy: false, result })
+    const result = join ? await request('tasks.awaitTriage', undefined, { timeoutMs: triageWaitMs(view.count) }) : await request('tasks.suggestTriage', { state: view.status }, { timeoutMs: triageWaitMs(view.count) })
+    Object.assign(view, { busy: false, result: shown(result) })
   } catch (error) {
     Object.assign(view, { busy: false, error: message(error), errorCode: String((error as { code?: unknown })?.code ?? '') })
   }
@@ -2939,14 +2948,18 @@ async function followTriage(view: TriageView, join: boolean): Promise<void> {
   if (state.aiTriage === view) render()
 }
 
-/** Shows a kept run's review as the person left it; `keep` records that it is shown again. */
-function openReview(result: TriageResult, keep: boolean): void {
-  closeMenu?.()
-  state.settings = false
+/** The run as the review shows it (its review open), kept as the last run. */
+function shown(result: TriageResult): TriageResult {
   result.review = { ...reviewOf(result), open: true }
   state.lastTriage = result
-  state.aiTriage = { status: result.status.id, count: result.considered, busy: false, batch: 0, batches: result.batches, started: Date.now(), error: null, errorCode: null, result, working: false }
-  if (keep) keepReview(state.aiTriage)
+  return result
+}
+
+/** Shows a kept run's review as the person left it. */
+function openReview(result: TriageResult): void {
+  closeMenu?.()
+  state.settings = false
+  state.aiTriage = { status: result.status.id, count: result.considered, busy: false, batch: 0, batches: result.batches, started: Date.now(), error: null, errorCode: null, result: shown(result), working: false }
   render()
 }
 
@@ -2966,25 +2979,53 @@ async function restoreTriage(): Promise<void> {
   if (state.aiTriage) return render()
   const { running, last } = answer
   if (running) return followTriage(busyView(running.state || triageTarget().id, Date.parse(running.started) || Date.now(), running.batch, running.batches), true)
-  if (last && reviewOf(last).open && waitingRows(last, state.tasks).length > 0) return openReview(last, false)
+  if (last && reviewOf(last).open && waitingRows(last, taskStamps()).length > 0) return openReview(last)
+  render()
+}
+
+/**
+ * Another surface (the sidebar, the board), the CLI or the worker changed the run going or the run
+ * kept: the review shown takes the worker's decisions (a row being edited here stays so), closes
+ * when it was closed elsewhere, and the To Do header counts what waits.
+ */
+async function triageChanged(): Promise<void> {
+  let last: TriageResult | null
+  try {
+    last = (await request('tasks.triageState')).last
+  } catch {
+    return
+  }
+  state.lastTriage = last
+  const view = state.aiTriage
+  if (view?.result && last && view.result.run === last.run) {
+    const review = reviewOf(last)
+    if (!review.open) state.aiTriage = null
+    else {
+      for (const [id, row] of Object.entries(reviewIn(view).rows)) if (row === 'editing') review.rows[id] = row
+      view.result.review = { ...review, open: true }
+      state.lastTriage = view.result
+    }
+  }
   render()
 }
 
 /** The review of the view shown (its run's decisions). */
 function reviewIn(view: TriageView): TriageReview {
-  const result = view.result as TriageResult
-  return (result.review ??= { ...reviewOf(result), open: true })
+  return (view.result as TriageResult).review as TriageReview
 }
 
-/** Has the worker keep the person's decisions beside the run, for when the panel comes back. */
-function keepReview(view: TriageView): void {
-  if (view.result) void request('tasks.triageReview', { run: view.result.run, review: reviewIn(view) }).catch(() => undefined)
+/** Changes the review shown and has the worker keep the change beside the run, for when the
+ *  panel comes back and for the other surfaces. */
+function keepReview(view: TriageView, patch: ReviewPatch): void {
+  const result = view.result
+  if (!result) return
+  result.review = patchReview(reviewIn(view), patch)
+  void request('tasks.triageReview', { run: result.run, patch }).catch(() => undefined)
 }
 
 /** Sets a row's state, keeps it, and redraws. */
 function setRow(view: TriageView, id: string, row: TriageRowState): void {
-  reviewIn(view).rows[id] = row
-  keepReview(view)
+  keepReview(view, { rows: { [id]: row } })
   render()
 }
 
@@ -3011,8 +3052,7 @@ function closeTriage(): void {
     void request('tasks.cancelTriage').catch(() => undefined)
     state.notice = { text: 'Triage with AI was cancelled. Nothing changed.', error: false }
   } else if (view?.result) {
-    reviewIn(view).open = false
-    keepReview(view)
+    keepReview(view, { open: false })
   }
   state.aiTriage = null
 }
@@ -3045,8 +3085,7 @@ async function acceptTriage(view: TriageView, rows: readonly { s: TriageSuggesti
     state.notice = { text: message(error), error: true }
   }
   view.working = false
-  keepReview(view)
-  // The worker's tasks.changed brings the tasks; the rows show at once.
+  // The worker keeps the same marks; tasks.changed brings the tasks; the rows show at once.
   render()
 }
 
@@ -3102,8 +3141,7 @@ function triageEditor(view: TriageView, s: TriageSuggestion): HTMLElement {
       render()
       return
     }
-    reviewIn(view).edits[s.id] = next
-    reviewIn(view).rows[s.id] = 'pending'
+    keepReview(view, { edits: { [s.id]: next }, rows: { [s.id]: 'pending' } })
     void acceptTriage(view, [{ s, changes: next }])
   }
   return h(
@@ -3125,7 +3163,8 @@ function triageRow(view: TriageView, s: TriageSuggestion): HTMLElement {
   const changes = rowChanges(view, s)
   const done = rowState === 'accepted'
   // Its task changed after the run (by hand, an agent, another panel): the suggestion is stale.
-  const stale = !done && !stillApplies(s, state.tasks)
+  const stale = !done && !stillApplies(s, taskStamps())
+  const editing = rowState === 'editing' && !stale
   const title = (id: string) => state.tasks.find((t) => t.id === id)?.title ?? id
   const closeDef = s.close ? state.statuses.find((d) => d.id === s.close?.state) : null
   const failed = review.failed[s.id]
@@ -3142,7 +3181,7 @@ function triageRow(view: TriageView, s: TriageSuggestion): HTMLElement {
     'li',
     { class: cx('triage-row', rowState, failed && 'failed', stale && 'stale'), 'data-id': s.id },
     h('div', { class: 'suggestion-title' }, h('strong', null, s.title), h('span', { class: 'row-meta' }, badge, h('span', { class: 'confidence', title: 'How sure Claude Code is' }, `${Math.round(s.confidence * 100)}%`))),
-    rowState === 'editing' && !stale ? triageEditor(view, s) : h('div', { class: 'changes' }, changeLines(s, changes)),
+    editing ? triageEditor(view, s) : h('div', { class: 'changes' }, changeLines(s, changes)),
     s.close && !done && !stale
       ? h('div', { class: 'triage-flag' }, `Suggests ${s.close.name}: only if you confirm.`, h('button', { class: 'btn sm', disabled: view.working || !closeDef, title: `Move it to ${s.close.name}`, onclick: () => void acceptTriage(view, [{ s, changes: { ...changes, state: s.close?.state as string } }]) }, `Mark ${s.close.name}`))
       : null,
@@ -3151,7 +3190,7 @@ function triageRow(view: TriageView, s: TriageSuggestion): HTMLElement {
       : null,
     h('div', { class: 'suggestion-reason' }, s.reason),
     stale ? h('div', { class: 'hint' }, 'This task changed after the run, so the suggestion is left as it is. Run again to triage it afresh.') : failed && !done ? h('div', { class: 'hint error-text' }, failed) : null,
-    (rowState === 'editing' && !stale) || done || stale
+    editing || done || stale
       ? null
       : h(
           'div',
@@ -3165,12 +3204,12 @@ function triageRow(view: TriageView, s: TriageSuggestion): HTMLElement {
   )
 }
 
-/** The rows Accept all shown takes: waiting, with something to change, their task unchanged. */
+/** The rows Accept all shown takes: waiting (not being edited), with something to change. */
 function shownRows(view: TriageView): { s: TriageSuggestion; changes: TriageChanges }[] {
   if (!view.result) return []
-  const rows = reviewIn(view).rows
+  const review = reviewIn(view)
   return view.result.suggestions
-    .filter((s) => (rows[s.id] ?? 'pending') === 'pending' && stillApplies(s, state.tasks))
+    .filter((s) => isWaiting(s, review, taskStamps(), false))
     .map((s) => ({ s, changes: rowChanges(view, s) }))
     .filter((r) => Object.keys(r.changes).length > 0)
 }
@@ -3639,6 +3678,7 @@ document.addEventListener('keydown', (e) => {
 // ---- Start ----
 
 orca.plugin.on('tasks.changed', () => void load())
+orca.plugin.on('tasks.triageChanged', () => void triageChanged())
 // The board: its layout follows its width, and it learns what the floating workspace holds once
 // what it was showing is back (a dismissed hint stays dismissed), and again when the person comes
 // back to it and every half minute while the hint shows, so renaming the tab takes it away.
