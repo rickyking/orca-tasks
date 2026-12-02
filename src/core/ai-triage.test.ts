@@ -27,7 +27,7 @@ async function setup(now = new Date(2026, 11, 1, 10)) {
   const report = await add({ title: 'Write the quarterly report', notes: 'The board wants it by Friday 2026-12-04.', source: 'chat:42', tags: ['report'] })
   const invoice = await add({ title: 'Pay the hosting invoice', project: 'website' })
   const review = await add({ title: 'Review the onboarding doc', notes: 'Waiting on the draft from the design team.' })
-  const old = await add({ title: 'Old cleanup task', notes: 'Already done last week.' })
+  const cleanup = await add({ title: 'Tidy the spare bucket', notes: 'Already done last week.' })
   const busy = await add({ title: 'Refactor the importer', priority: 'high', start: '2026-12-02', state: 'In Progress' })
   const closed = await store.setDone((await add({ title: 'Closed one' })).id, true)
   const agent = await stubAgent(home)
@@ -39,7 +39,7 @@ async function setup(now = new Date(2026, 11, 1, 10)) {
     report,
     invoice,
     review,
-    old,
+    cleanup,
     busy,
     closed,
     agent,
@@ -57,7 +57,7 @@ test('the prompt holds only the listed fields: To Do tasks in full, other open t
   try {
     const tasks = (await t.store.read()).tasks
     const inputs = triageInputs(tasks, 'todo')
-    assert.deepEqual(inputs.map((i) => i.id), [t.report.id, t.invoice.id, t.review.id, t.old.id], 'only To Do, oldest first')
+    assert.deepEqual(inputs.map((i) => i.id), [t.report.id, t.invoice.id, t.review.id, t.cleanup.id], 'only To Do, in created order')
     assert.deepEqual(Object.keys(inputs[0]).sort(), ['created', 'due', 'id', 'notes', 'priority', 'project', 'sources', 'start', 'tags', 'title'])
     const workload = workloadTasks(tasks, 'todo')
     assert.deepEqual(workload, [{ title: 'Refactor the importer', priority: 'high', start: '2026-12-02', due: null }], 'other open tasks only, closed ones left out')
@@ -108,7 +108,7 @@ test('a good answer: priority, start, a due day quoted from the notes, Pending w
         { id: t.report.id, priority: 'high', start: 'Wed 2026-12-02', due: '2026-12-04', due_from: 'by Friday 2026-12-04', reason: 'Due Fri 2026-12-04 per the notes', confidence: 0.9 },
         { id: t.invoice.id, priority: 'MEDIUM', start: '2026-12-03', project: 'Website', reason: 'Bill', confidence: '70%' },
         { id: t.review.id, status: 'pending', waiting_on: 'the draft from the design team', duplicate_of: [t.invoice.id], reason: 'Waits on a draft', confidence: 'high' },
-        { id: t.old.id, status: 'Done', reason: 'The notes say it is done', confidence: 0.6 }
+        { id: t.cleanup.id, status: 'Done', reason: 'The notes say it is done', confidence: 0.6 }
       ]
     })
     const { suggestions, warnings } = parseTriage(`Here:\n\`\`\`json\n${answer}\n\`\`\``, batch, ctx(tasks))
@@ -120,8 +120,8 @@ test('a good answer: priority, start, a due day quoted from the notes, Pending w
     assert.equal(by.get(t.invoice.id)?.confidence, 0.7)
     assert.deepEqual(by.get(t.review.id)?.changes, { state: 'pending', waiting_on: 'the draft from the design team' })
     assert.deepEqual(by.get(t.review.id)?.duplicates, [t.invoice.id])
-    assert.deepEqual(by.get(t.old.id)?.changes, {}, 'closing is never a change accepted with the rest')
-    assert.deepEqual(by.get(t.old.id)?.close, { state: 'done', name: 'Done', kind: 'done' })
+    assert.deepEqual(by.get(t.cleanup.id)?.changes, {}, 'closing is never a change accepted with the rest')
+    assert.deepEqual(by.get(t.cleanup.id)?.close, { state: 'done', name: 'Done', kind: 'done' })
     assert.deepEqual(by.get(t.report.id)?.before, { priority: 'none', start: null, due: null, state: 'todo', state_name: 'To Do', waiting_on: null, project: null })
   } finally {
     await t.stop()
@@ -140,8 +140,8 @@ test('a bad answer: unknown ids, statuses and projects, past or relative days, a
         { id: t.report.id, start: '2026-12-07', due: '2026-12-04', due_from: 'by Friday 2026-12-04' },
         { id: t.invoice.id, start: 'tomorrow', due: '2026-12-10', due_from: 'end of the month', project: 'Secret Project', priority: 'asap' },
         { id: t.review.id, start: '2026-11-30', status: 'Pending', status_note: 'x' },
-        { id: t.old.id, status: 'Blocked', due: 'Thu 2026-12-04', due_from: 'Already done' },
-        { id: t.old.id, priority: 'low' },
+        { id: t.cleanup.id, status: 'Blocked', due: 'Thu 2026-12-04', due_from: 'Already done' },
+        { id: t.cleanup.id, priority: 'low' },
         'not an object'
       ]
     })
@@ -273,13 +273,13 @@ test('apply: as an edit, with a line in the notes; a changed or unfitting task i
       [
         { id: t.review.id, changes: { state: 'pending', waiting_on: 'the draft' }, based_on: t.review.updated_at },
         { id: t.invoice.id, changes: { priority: 'low' }, based_on: 'an earlier time' },
-        { id: t.old.id, changes: { start: '2026-12-09', due: '2026-12-08' } },
+        { id: t.cleanup.id, changes: { start: '2026-12-09', due: '2026-12-08' } },
         { id: 't-gone', changes: { priority: 'low' } }
       ],
       '2026-12-01'
     )
     assert.deepEqual(second.applied.map((x) => [x.id, x.state, x.waiting_on]), [[t.review.id, 'pending', 'the draft']])
-    assert.deepEqual(second.skipped.map((x) => x.id), [t.invoice.id, t.old.id, 't-gone'])
+    assert.deepEqual(second.skipped.map((x) => x.id), [t.invoice.id, t.cleanup.id, 't-gone'])
     assert.match(second.skipped[0].reason, /changed after the suggestion/)
     assert.match(second.skipped[1].reason, /after the due day/)
     const file = await t.store.read()
@@ -294,8 +294,8 @@ test('apply: as an edit, with a line in the notes; a changed or unfitting task i
     await assert.rejects(t.store.undoTriage(), /no AI triage to undo/)
     // Another run starts its own undo.
     await t.store.applyTriage('run-1', [{ id: t.invoice.id, changes: { priority: 'low' } }], '2026-12-01')
-    await t.store.applyTriage('run-2', [{ id: t.old.id, changes: { priority: 'low' } }], '2026-12-01')
-    assert.deepEqual((await t.store.read()).last_triage?.entries.map((e) => e.id), [t.old.id])
+    await t.store.applyTriage('run-2', [{ id: t.cleanup.id, changes: { priority: 'low' } }], '2026-12-01')
+    assert.deepEqual((await t.store.read()).last_triage?.entries.map((e) => e.id), [t.cleanup.id])
   } finally {
     await t.stop()
   }
