@@ -7,7 +7,8 @@ import { mergeTasks } from '../../core/merge.ts'
 import { dropOrder } from '../../core/sections.ts'
 import { jsonProblem } from '../../core/send-input.ts'
 import { applyStatusOp, DEFAULT_STATUSES, type StatusOp } from '../../core/statuses.ts'
-import { makeTask, patchTask, restateTask } from '../../core/tasks.ts'
+import { currentStatus, makeTask, patchTask, restateTask } from '../../core/tasks.ts'
+import { dayWithWeekday } from '../../core/dates.ts'
 import type { StatusDef, Task, TaskPatch } from '../../core/types.ts'
 import { DEMO_NOW, DEMO_PROJECTS, DEMO_TODAY, demoData } from './demo-data.ts'
 
@@ -56,6 +57,35 @@ const PROJECTS = [
   { name: 'notes', id: 'p-notes', kind: 'folder', path: '/h/notes', hostId: 'local', hidden: false }
 ]
 const calls: { name: string; input: unknown }[] = []
+/** The last accepted triage, as the store keeps it: each task as it was. */
+let lastTriage: { run: string; before: Task[] } | null = null
+let triageAbort: (() => void) | null = null
+
+/** What Claude Code would suggest for the To Do tasks: made up here, in the shape the worker answers. */
+function triageSuggestions(state: string) {
+  const base = DEMO ? DEMO_TODAY : '2026-11-24'
+  const plan: Record<string, Record<string, unknown>> = DEMO
+    ? {
+        't-audit001': { changes: { priority: 'low', start: '2026-11-30' }, reason: 'Reading with no deadline; Mon 2026-11-30 has room.', confidence: 0.74 },
+        't-guide001': { changes: { priority: 'medium', start: '2026-11-26', state: 'pending', waiting_on: 'the SSO screenshots' }, reason: 'The bot finished a draft; it waits on the SSO screenshots before review.', confidence: 0.66 },
+        't-reply001': { changes: { start: '2026-11-25' }, reason: 'Overdue reply; start Wed 2026-11-25, the first free morning.', confidence: 0.88 },
+        't-roadmap1': { changes: { start: '2026-11-25', due: '2026-11-26' }, due_from: 'Comments due before the Thursday call', reason: 'The notes ask for comments before the Thursday call (Thu 2026-11-26).', confidence: 0.81 },
+        't-tls00001': { changes: { priority: 'high' }, reason: 'An expiring certificate takes the site down; due Mon 2026-11-30.', confidence: 0.9 },
+        't-launch01': { changes: {}, duplicates: ['t-roadmap1'], reason: 'Overlaps with the roadmap review; check before planning twice.', confidence: 0.55 }
+      }
+    : {
+        't-alice': { changes: { priority: 'high', start: '2026-11-24' }, reason: 'A reply someone waits on, due Tue 2026-11-24.', confidence: 0.9 },
+        't-memo': { changes: { start: '2026-11-25' }, reason: 'Due Wed 2026-11-25.', confidence: 0.8 },
+        't-plan': { changes: { priority: 'low' }, close: { state: 'cancelled', name: 'Cancelled', kind: 'cancelled' }, reason: 'The plan was replaced.', confidence: 0.6 }
+      }
+  return tasks
+    .filter((t) => t.state === state && plan[t.id])
+    .map((t) => {
+      const p = plan[t.id]
+      const def = currentStatus(t, statuses)
+      return { id: t.id, title: t.title, before: { priority: t.priority, start: t.start ?? null, due: t.due, state: def.id, state_name: def.name, waiting_on: t.waiting_on, project: t.project }, changes: p.changes, due_from: p.due_from ?? null, close: p.close ?? null, duplicates: p.duplicates ?? [], reason: p.reason, confidence: p.confidence, based_on: t.updated_at, base }
+    })
+}
 const listeners = new Map<string, ((payload: unknown) => void)[]>()
 const uiState: Record<string, Record<string, unknown>> = {}
 const reminders = { start: true }
@@ -78,7 +108,7 @@ function floatingNow(): FloatingBoards {
 }
 
 const handlers: Record<string, (input: never) => unknown> = {
-  'tasks.list': () => ({ tasks: tasks.map((t) => ({ ...t })), revision: 1, today: DEMO ? DEMO_TODAY : '2026-11-24', bots: demo?.bots ?? {}, workspaces: demo?.workspaces ?? {}, statuses }),
+  'tasks.list': () => ({ tasks: tasks.map((t) => ({ ...t })), revision: 1, today: DEMO ? DEMO_TODAY : '2026-11-24', bots: demo?.bots ?? {}, workspaces: demo?.workspaces ?? {}, statuses, canUndoTriage: lastTriage !== null }),
   'tasks.projects': () => ({ orca: DEMO ? DEMO_PROJECTS : PROJECTS, summary: [] }),
   'tasks.paths': () => ({ home: '/h', data: '/h/tasks.json', inbox: '/h/inbox.md', cli: '/h/bin/orca-tasks' }),
   'tasks.uiState': (input: { surface: string; set?: Record<string, unknown> }) => {
@@ -170,6 +200,59 @@ const handlers: Record<string, (input: never) => unknown> = {
     }
   },
   'tasks.dismissMerge': () => ({ dismissed: true }),
+  // As the worker answers once Claude Code has triaged the status; `window.__triageMode` is
+  // 'missing' (not installed), 'timeout', or 'slow' (until cancelled); `window.__triageDelay` ms.
+  'tasks.suggestTriage': async (input: { state?: string | null }) => {
+    const state = input.state ?? 'todo'
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, w.__triageMode === 'slow' ? 60_000 : Number(w.__triageDelay ?? 250))
+      triageAbort = () => {
+        clearTimeout(timer)
+        reject(Object.assign(new Error('Claude Code was stopped before it answered.'), { code: 'cancelled' }))
+      }
+    })
+    triageAbort = null
+    if (w.__triageMode === 'missing') throw Object.assign(new Error('Claude Code (the claude command) was not found. Install Claude Code (npm install -g @anthropic-ai/claude-code), sign in once with `claude`, and try again.'), { code: 'unavailable' })
+    if (w.__triageMode === 'timeout') throw Object.assign(new Error('Claude Code did not answer within 180 s. Try again (with fewer open tasks it is quicker).'), { code: 'timeout' })
+    const suggestions = triageSuggestions(state).map(({ base: _base, ...rest }) => rest)
+    const considered = tasks.filter((t) => t.state === state).length
+    return { run: 'run-1', run_date: DEMO ? DEMO_TODAY : '2026-11-24', status: { id: state, name: statuses.find((x) => x.id === state)?.name ?? state }, suggestions, warnings: DEMO ? [] : ['t-madeup: Unknown task id t-madeup: dropped.'], considered, batches: 1, agent: 'Claude Code' }
+  },
+  'tasks.triageStatus': () => ({ running: triageAbort !== null, batch: 1, batches: 1, started: now.toISOString() }),
+  'tasks.cancelTriage': () => {
+    const running = triageAbort !== null
+    triageAbort?.()
+    triageAbort = null
+    return { cancelled: running }
+  },
+  // What TaskStore.applyTriage does, without the file: each as an edit, a line in the notes.
+  'tasks.applyTriage': (input: { run: string; runDate: string; items: { id: string; changes: TaskPatch; based_on?: string }[] }) => {
+    const applied: Task[] = []
+    const skipped: { id: string; reason: string }[] = []
+    const before: Task[] = lastTriage?.run === input.run ? [...lastTriage.before] : []
+    for (const item of input.items) {
+      const at = find(item.id)
+      const parts = Object.entries(item.changes).filter(([k]) => k !== 'waiting_on').map(([k, v]) => `${k} ${k === 'start' || k === 'due' ? dayWithWeekday(String(v)) : v}`)
+      try {
+        const next = patchTask(tasks[at], { ...item.changes, notes: `${tasks[at].notes ? `${tasks[at].notes}\n\n` : ''}AI triage ${dayWithWeekday(input.runDate)}: ${parts.join(', ')}` }, now, [], statuses)
+        if (!before.some((t) => t.id === item.id)) before.push(tasks[at])
+        tasks[at] = next
+        applied.push(next)
+      } catch (error) {
+        skipped.push({ id: item.id, reason: (error as Error).message })
+      }
+    }
+    if (applied.length) lastTriage = { run: input.run, before }
+    changed()
+    return { applied, skipped }
+  },
+  'tasks.undoTriage': () => {
+    if (!lastTriage) throw new Error('there is no AI triage to undo')
+    const restored = lastTriage.before.map((t) => (tasks[find(t.id)] = t))
+    lastTriage = null
+    changed()
+    return { restored, kept: [] }
+  },
   'tasks.reminders': (input: { start?: boolean }) => {
     if (typeof input.start === 'boolean') reminders.start = input.start
     return { start: reminders.start }

@@ -58,7 +58,7 @@ src/
 ├── core/               shared by everything: types, days and times, the Simple Todo line
 │                       format, pure task operations, statuses, checklists, sections, the
 │                       orders (order.ts: manual, smart...), reminders (reminders.ts), bots
-│                       (Orca's CLI), sending to a project, merging, what the send forms
+│                       (Orca's CLI), sending to a project, merging, AI triage (ai-triage.ts), what the send forms
 │                       send (send-input.ts), and the locked file store with its migration
 ├── cli.ts, cli-bin.ts  the CLI
 ├── worker.ts           requests from the sidebar and the board, file watching, inbox, status bar,

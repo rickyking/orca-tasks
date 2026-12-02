@@ -1,5 +1,6 @@
 // A stand-in for Claude Code in the merge-suggestion tests: an executable script that answers as
-// $STUB_MODE says (good, fenced, none, bad, fail, slow) and writes what it was given to $STUB_SEEN.
+// $STUB_MODE says (good, fenced, none, bad, fail, slow, echo: $STUB_ANSWER, or its lines one per run
+// with $STUB_COUNT naming a file that counts the runs) and writes what it was given to $STUB_SEEN.
 import { chmod, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -22,6 +23,12 @@ process.stdin.on('end', () => {
   else if (mode === 'none') process.stdout.write('{"groups":[]}')
   else if (mode === 'bad') process.stdout.write('I think t-1 and t-2 are the same.')
   else if (mode === 'fail') { process.stderr.write('Invalid API key · Please run /login'); process.exit(1) }
+  else if (mode === 'echo') {
+    const answers = (process.env.STUB_ANSWER || '').split('\\n---\\n')
+    let n = 0
+    if (process.env.STUB_COUNT) { try { n = Number(fs.readFileSync(process.env.STUB_COUNT, 'utf8')) } catch {} fs.writeFileSync(process.env.STUB_COUNT, String(n + 1)); if (process.env.STUB_SEEN) fs.writeFileSync(process.env.STUB_SEEN + '.' + n, input) }
+    process.stdout.write(answers[Math.min(n, answers.length - 1)])
+  }
   else if (mode === 'slow') setTimeout(() => process.stdout.write('{"groups":[]}'), 30000)
 })
 `,

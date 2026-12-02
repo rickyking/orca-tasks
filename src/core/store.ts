@@ -17,6 +17,7 @@ import { parseLines } from './line.ts'
 import { canonicalProject, type OrcaProject } from './projects.ts'
 import { applyStatusOp, normalizeStatuses, type StatusOp } from './statuses.ts'
 import { keeperOf, mergeTasks, type MergeChoices } from './merge.ts'
+import { changesProblem, triageNote, withTriageNote, type TriageChanges } from './ai-triage.ts'
 import { emptyFile, filterTasks, findTask, isClosed, makeTask, newId, normalizeTask, patchTask, restateTask, sourcesOf, fitStart, storedTask, TaskInputError } from './tasks.ts'
 import { SCHEMA, type Handoff, type NewTask, type ProjectSend, type StatusDef, type Task, type TaskFile, type TaskFilter, type TaskPatch } from './types.ts'
 
@@ -406,6 +407,79 @@ export class TaskStore {
       file.last_merge = null
       const restored = ids.map((id) => before.get(id)).filter((t): t is Task => t !== undefined)
       return { keeper: restored[0], restored: restored.slice(1) }
+    })
+  }
+
+  /**
+   * Applies accepted AI triage suggestions (core/ai-triage.ts) in one write, each as an edit would
+   * (patchTask), with a line in the task's notes saying what AI triage changed. A task that is gone,
+   * changed after the suggestion (`based_on`), or whose change does not fit (a start after its due)
+   * is skipped with the reason; the rest apply. What they were before is kept so `undoTriage`
+   * puts them back: accepting more of the same run adds to that.
+   */
+  async applyTriage(run: string, items: readonly { id: string; changes: TriageChanges; based_on?: string | null }[], runDate: string): Promise<{ applied: Task[]; skipped: { id: string; reason: string }[] }> {
+    const orca = await Promise.resolve(this.orcaProjects()).catch(() => [] as readonly OrcaProject[])
+    return this.mutate((file) => {
+      const statuses = file.statuses ?? normalizeStatuses(undefined)
+      const applied: Task[] = []
+      const skipped: { id: string; reason: string }[] = []
+      const entries = file.last_triage?.run === run ? [...file.last_triage.entries] : []
+      for (const item of items) {
+        const task = file.tasks.find((t) => t.id === item.id)
+        if (!task) {
+          skipped.push({ id: item.id, reason: 'it was deleted' })
+          continue
+        }
+        if (item.based_on && item.based_on !== task.updated_at) {
+          skipped.push({ id: item.id, reason: 'it changed after the suggestion was made; run triage again' })
+          continue
+        }
+        const problem = changesProblem(item.changes, statuses)
+        if (problem) {
+          skipped.push({ id: item.id, reason: problem })
+          continue
+        }
+        let next: Task
+        try {
+          next = patchTask(task, { ...item.changes, notes: withTriageNote(task.notes, triageNote(item.changes, statuses, runDate)) }, this.now(), orca, statuses)
+        } catch (error) {
+          if (!(error instanceof TaskInputError)) throw error
+          skipped.push({ id: item.id, reason: error.message })
+          continue
+        }
+        file.tasks[file.tasks.indexOf(task)] = next
+        const earlier = entries.findIndex((e) => e.id === task.id)
+        if (earlier === -1) entries.push({ id: task.id, at: next.updated_at, before: task })
+        else entries[earlier] = { ...entries[earlier], at: next.updated_at }
+        applied.push(next)
+      }
+      if (applied.length === 0) return { result: { applied, skipped }, write: false as const }
+      file.last_triage = { run, entries }
+      return { applied, skipped }
+    })
+  }
+
+  /** Undoes the latest accepted AI triage: puts each task it changed back as it was, except a
+   *  task deleted or changed since (named in `kept`). */
+  async undoTriage(): Promise<{ restored: Task[]; kept: { id: string; reason: string }[] }> {
+    return this.mutate((file) => {
+      const last = file.last_triage
+      if (!last || !Array.isArray(last.entries) || last.entries.length === 0) throw new TaskInputError('there is no AI triage to undo')
+      const statuses = file.statuses ?? normalizeStatuses(undefined)
+      const restored: Task[] = []
+      const kept: { id: string; reason: string }[] = []
+      for (const entry of last.entries) {
+        const at = file.tasks.findIndex((t) => t.id === entry.id)
+        if (at === -1) kept.push({ id: entry.id, reason: 'deleted since' })
+        else if (file.tasks[at].updated_at !== entry.at) kept.push({ id: entry.id, reason: `"${file.tasks[at].title}" changed since; edit it by hand` })
+        else {
+          const before = normalizeTask(entry.before, statuses)
+          if (!before) kept.push({ id: entry.id, reason: 'its earlier copy could not be read' })
+          else restored.push((file.tasks[at] = before))
+        }
+      }
+      file.last_triage = null
+      return { restored, kept }
     })
   }
 

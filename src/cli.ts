@@ -7,6 +7,8 @@ import { BotError, botChoices, defaultBot, handoffBody, handoffSubject, listBots
 import { checklist } from './core/checklist.ts'
 import { keeperOf, type MergeChoices } from './core/merge.ts'
 import { agentFromEnv, SuggestError, suggestMerges } from './core/suggest.ts'
+import { BATCH_SIZE, readTriage, saveTriage, suggestTriage, type TriageChanges, type TriageResult, type TriageSuggestion } from './core/ai-triage.ts'
+import { dayWithWeekday } from './core/dates.ts'
 import { projectPrompt, projectTarget, workspaceName } from './core/project-send.ts'
 import { createWorkspaceWithCli } from './core/workspace-cli.ts'
 import { formatLine, parseLine } from './core/line.ts'
@@ -18,7 +20,7 @@ import { StoreError, TaskStore } from './core/store.ts'
 import { activeHandoff, filterTasks, findTask, isClosed, lastChat, TaskInputError, TaskNotFoundError } from './core/tasks.ts'
 import { PRIORITIES, PROJECT_AGENTS, SEND_TYPES, type ProjectAgent, STATUS_COLORS, STATUS_KINDS, STATUSES, VIEWS, type NewTask, type SendType, type StatusColor, type StatusDef, type StatusKind, type TaskStatus, type Priority, type Task, type TaskFilter, type TaskPatch, type View } from './core/types.ts'
 
-export const VERSION = '0.8.0'
+export const VERSION = '0.9.0'
 
 export interface CliIo {
   stdout: (text: string) => void
@@ -65,6 +67,12 @@ Commands
                            group with the task to keep, a reason and a confidence. Merges nothing.
                            Sends the open tasks' title, notes, sources, tags, project, due day and
                            status to Claude Code (claude --print, no tools); --timeout <seconds>
+  suggest-triage           Ask Claude Code to triage the To Do tasks: per task a priority, start
+                           day, due day (only one its own text gives), a move to Pending, a
+                           project, or a flag to close or merge it, each with a reason and a
+                           confidence. Changes nothing (see AI triage below)
+  apply-triage <id...>     Apply the last suggest-triage run's suggestions for these tasks
+                           (--all: every one); apply-triage --undo undoes the last applied
   bot-status <id>          The bot a task was sent to: its chat's state and latest reply
   take-back <id>           Take a task back from the bot it was sent to
   path                     Print where the list, its lock and the inbox live
@@ -164,6 +172,27 @@ Merge (merge <keep> <id...>)
   --dry-run                Print what the merge would do, and change nothing
   --undo                   Undo the latest merge (only if none of its tasks changed since)
 
+AI triage (suggest-triage, apply-triage)
+  --state <status>         suggest-triage: triage this status instead of To Do
+  --limit <n>              suggest-triage: at most n tasks per Claude Code run (default ${BATCH_SIZE});
+                           more are triaged in batches, each told the days the earlier ones planned
+  --timeout <seconds>      suggest-triage: how long each run may take (default 180)
+  --all                    apply-triage: every suggestion of the last run
+  --confirm-close          apply-triage: also move the tasks flagged Done or Cancelled
+  --undo                   apply-triage: put back the tasks the last apply changed (a task changed
+                           since stays as it is)
+  Claude Code gets, and only gets: the run date with its weekday and a calendar of the days after
+  it; per task in the status: id, title, notes (first 1000 characters), sources, tags, project,
+  priority, start, due and created time; per other open task: title, priority, start and due;
+  how many open tasks start or are due on each day; the project names; the names of the hold,
+  done and cancelled statuses. It runs as claude --print, with no tools, no MCP servers and no
+  saved session. Its answer is checked: unknown ids, statuses or projects, a day in the past or
+  not exact, a start after the due, and a due day without the task's own words for it are
+  dropped with a warning. Applied changes go through the same path as edit, and each task gets
+  a line in its notes: "AI triage <day>: priority high, start Wed 2026-12-02". Duplicates are only
+  pointed out: merge them with suggest-merges / merge. The last run is kept in
+  triage-suggestions.json beside the data.
+
 Output
   --json                   Machine-readable JSON on stdout (errors too, as {"error":{...}})
   --format line            list: one Simple Todo line per task
@@ -243,6 +272,8 @@ const SPECS: Record<string, OptionSpec> = {
   send: { to: 'value', chat: 'value', note: 'value', 'dry-run': 'flag', by: 'value', type: 'value', 'no-notes': 'flag', state: 'value', 'keep-state': 'flag', 'to-project': 'flag', agent: 'value', open: 'flag' },
   merge: { due: 'value', priority: 'value', created: 'value', 'dry-run': 'flag', undo: 'flag' },
   'suggest-merges': { timeout: 'value' },
+  'suggest-triage': { timeout: 'value', state: 'value', limit: 'value' },
+  'apply-triage': { all: 'flag', 'confirm-close': 'flag', undo: 'flag' },
   statuses: { name: 'value', kind: 'value', color: 'value', position: 'value', 'move-to': 'value' },
   'bot-status': {},
   'take-back': {},
@@ -775,6 +806,57 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
         out(result, [head, ...lines, ...tail].join('\n'))
         return 0
       }
+      case 'suggest-triage': {
+        if (positional.length > 0) throw new UsageError('suggest-triage takes no arguments: orca-tasks suggest-triage [--state <status>] [--limit <n>] [--timeout <seconds>] [--json]')
+        const timeoutText = str(options, 'timeout')
+        const seconds = timeoutText === undefined ? undefined : Number(timeoutText)
+        if (seconds !== undefined && (!Number.isFinite(seconds) || seconds <= 0)) throw new UsageError('--timeout must be a number of seconds')
+        const limitText = str(options, 'limit')
+        const limit = limitText === undefined ? undefined : Number(limitText)
+        if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) throw new UsageError('--limit must be a whole number from 1')
+        const file = await store.read()
+        const projects = summarizeProjects(file.tasks, await orcaList()).filter((p) => !p.hidden).map((p) => p.name)
+        const result = await suggestTriage(file.tasks, known, {
+          state: str(options, 'state'),
+          limit,
+          runDate: today,
+          projects,
+          command: agentFromEnv(env),
+          env,
+          ...(seconds ? { timeoutMs: seconds * 1000 } : {}),
+          onBatch: (n, of) => (of > 1 && !wantsJson ? io.stderr(`Triage batch ${n} of ${of}…\n`) : undefined)
+        })
+        await saveTriage(store.home, result)
+        if (!wantsJson) for (const warning of result.warnings) io.stderr(`orca-tasks: warning: ${warning}\n`)
+        out(result, triageText(result))
+        return 0
+      }
+      case 'apply-triage': {
+        if (options.undo) {
+          if (positional.length > 0 || options.all) throw new UsageError('apply-triage --undo takes no ids')
+          const { restored, kept } = await store.undoTriage()
+          out({ restored, kept }, [`Put back ${restored.length} task${restored.length === 1 ? '' : 's'} as they were before AI triage:`, ...restored.map(describe), ...kept.map((k) => `Kept ${k.id}: ${k.reason}`)].join('\n'))
+          return 0
+        }
+        if (positional.length === 0 && !options.all) throw new UsageError('apply-triage takes task ids, or --all: orca-tasks apply-triage <id...> | --all [--confirm-close]')
+        if (positional.length > 0 && options.all) throw new UsageError('give task ids or --all, not both')
+        const last = await readTriage(store.home)
+        if (!last) throw new TaskInputError('there is no triage run to apply; run orca-tasks suggest-triage first')
+        const { tasks } = await store.read()
+        const wanted = options.all ? last.suggestions : positional.map((id) => {
+          const full = findTask(tasks, id).id
+          const found = last.suggestions.find((s) => s.id === full)
+          if (!found) throw new TaskInputError(`the last triage run has no suggestion for ${full}`)
+          return found
+        })
+        const items = wanted
+          .map((s) => ({ id: s.id, based_on: s.based_on, changes: { ...s.changes, ...(options['confirm-close'] && s.close ? { state: s.close.state } : {}) } as TriageChanges }))
+          .filter((item) => Object.keys(item.changes).length > 0)
+        if (items.length === 0) throw new TaskInputError('those suggestions change nothing on their own (a close flag needs --confirm-close; duplicates are merged with merge)')
+        const { applied, skipped } = await store.applyTriage(last.run, items, last.run_date)
+        out({ applied, skipped }, [`Applied AI triage to ${applied.length} task${applied.length === 1 ? '' : 's'}:`, ...applied.map(describe), ...skipped.map((k) => `Skipped ${k.id}: ${k.reason}`), applied.length ? 'Undo with: orca-tasks apply-triage --undo' : ''].filter(Boolean).join('\n'))
+        return applied.length === 0 && skipped.length > 0 ? 1 : 0
+      }
       case 'bot-status': {
         if (positional.length !== 1) throw new UsageError('bot-status takes one task id')
         const task = await store.get(positional[0])
@@ -857,6 +939,43 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
     const message = error instanceof Error ? error.message : String(error)
     return fail('error', message, 1)
   }
+}
+
+/** A day as triage shows it, with its weekday; a dash for none. */
+function shownDay(day: string | null | undefined): string {
+  return day ? dayWithWeekday(day.slice(0, 10)) : '—'
+}
+
+/** What one suggestion changes, as before → after. */
+export function triageChangeLines(s: TriageSuggestion, statusName: (id: string) => string): string[] {
+  const c = s.changes
+  const lines: string[] = []
+  if (c.priority) lines.push(`priority ${s.before.priority} → ${c.priority}`)
+  if (c.start) lines.push(`start ${shownDay(s.before.start)} → ${shownDay(c.start)}`)
+  if (c.due) lines.push(`due ${shownDay(s.before.due)} → ${shownDay(c.due)} (from "${s.due_from ?? ''}")`)
+  if (c.state) lines.push(`status ${s.before.state_name} → ${statusName(c.state)}${c.waiting_on ? `, waiting on ${c.waiting_on}` : ''}`)
+  if (c.project) lines.push(`project ${s.before.project ?? '—'} → ${c.project}`)
+  return lines
+}
+
+function triageText(result: TriageResult): string {
+  const name = (id: string) => known.find((s) => s.id === id)?.name ?? id
+  if (result.considered === 0) return `No tasks in ${result.status.name} to triage.`
+  const head = result.suggestions.length === 0
+    ? `No suggestions for the ${result.considered} tasks in ${result.status.name} (${result.agent}, run ${dayWithWeekday(result.run_date)}).`
+    : `${result.suggestions.length} suggestion${result.suggestions.length === 1 ? '' : 's'} for the ${result.considered} tasks in ${result.status.name} (${result.agent}, run ${dayWithWeekday(result.run_date)}${result.batches > 1 ? `, ${result.batches} batches` : ''}). Nothing changes until you apply them:`
+  const blocks = result.suggestions.map((s, i) =>
+    [
+      `${i + 1}. ${s.id} "${s.title}" (${Math.round(s.confidence * 100)}%)`,
+      ...triageChangeLines(s, name).map((l) => `   ${l}`),
+      s.close ? `   flag: mark ${s.close.name}? (only with apply-triage ${s.id} --confirm-close)` : '',
+      s.duplicates.length ? `   may duplicate ${s.duplicates.join(', ')}: see orca-tasks suggest-merges, or orca-tasks merge ${s.id} ${s.duplicates.join(' ')}` : '',
+      `   why: ${s.reason}`
+    ].filter(Boolean).join('\n')
+  )
+  const tail = result.suggestions.length ? ['Apply: orca-tasks apply-triage --all, or apply-triage <id>...; undo: orca-tasks apply-triage --undo'] : []
+  const dropped = result.warnings.length ? [`${result.warnings.length} part${result.warnings.length === 1 ? '' : 's'} of the answer dropped (see the warnings).`] : []
+  return [head, ...blocks, ...tail, ...dropped].join('\n')
 }
 
 interface SendContext {

@@ -1,0 +1,312 @@
+// AI triage (ai-triage.ts) with a stand-in for Claude Code: what the prompt holds, how the answer
+// is checked, dates across a month end and a year end, batches, apply and undo. Nothing here runs
+// the real agent.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { TaskStore } from './store.ts'
+import { DEFAULT_STATUSES } from './statuses.ts'
+import { stubAgent } from './test/stub-agent.ts'
+import { AGENT_ARGS, runAgent, SuggestError } from './suggest.ts'
+import { dayLoad, NOTE_PREFIX, parseTriage, readDay, readTriage, reviewOrder, saveTriage, suggestTriage, triageInputs, triageNote, triagePrompt, withTriageNote, workloadTasks, type TriageSuggestion } from './ai-triage.ts'
+import type { Task } from './types.ts'
+
+const statuses = DEFAULT_STATUSES.map((s) => ({ ...s }))
+const PROJECTS = ['website', 'planning']
+
+async function setup(now = new Date(2026, 11, 1, 10)) {
+  const home = await mkdtemp(join(tmpdir(), 'orca-tasks-triage-'))
+  let clock = now
+  const store = new TaskStore({ home, now: () => clock })
+  const add = async (fields: Parameters<TaskStore['add']>[0]) => {
+    clock = new Date(clock.getTime() + 1000)
+    return (await store.add(fields)).task
+  }
+  const report = await add({ title: 'Write the quarterly report', notes: 'The board wants it by Friday 2026-12-04.', source: 'chat:42', tags: ['report'] })
+  const invoice = await add({ title: 'Pay the hosting invoice', project: 'website' })
+  const review = await add({ title: 'Review the onboarding doc', notes: 'Waiting on the draft from the design team.' })
+  const old = await add({ title: 'Old cleanup task', notes: 'Already done last week.' })
+  const busy = await add({ title: 'Refactor the importer', priority: 'high', start: '2026-12-02', state: 'In Progress' })
+  const closed = await store.setDone((await add({ title: 'Closed one' })).id, true)
+  const agent = await stubAgent(home)
+  const seen = join(home, 'seen.json')
+  const env = (answer: string, extra: Record<string, string> = {}) => ({ ...process.env, STUB_MODE: 'echo', STUB_ANSWER: answer, STUB_SEEN: seen, ...extra })
+  return {
+    home,
+    store,
+    report,
+    invoice,
+    review,
+    old,
+    busy,
+    closed,
+    agent,
+    seen,
+    env,
+    tick: (ms = 60_000) => (clock = new Date(clock.getTime() + ms)),
+    stop: () => rm(home, { recursive: true, force: true })
+  }
+}
+
+const ctx = (tasks: readonly Task[], runDate = '2026-12-01') => ({ runDate, statuses, projects: PROJECTS, tasks })
+
+test('the prompt holds only the listed fields: To Do tasks in full, other open tasks as workload, the run date with its weekday, the projects', async () => {
+  const t = await setup()
+  try {
+    const tasks = (await t.store.read()).tasks
+    const inputs = triageInputs(tasks, 'todo')
+    assert.deepEqual(inputs.map((i) => i.id), [t.report.id, t.invoice.id, t.review.id, t.old.id], 'only To Do, oldest first')
+    assert.deepEqual(Object.keys(inputs[0]).sort(), ['created', 'due', 'id', 'notes', 'priority', 'project', 'sources', 'start', 'tags', 'title'])
+    const workload = workloadTasks(tasks, 'todo')
+    assert.deepEqual(workload, [{ title: 'Refactor the importer', priority: 'high', start: '2026-12-02', due: null }], 'other open tasks only, closed ones left out')
+    const prompt = triagePrompt(inputs, { runDate: '2026-12-01', status: statuses[0], statuses, projects: PROJECTS, workload })
+    assert.match(prompt, /The run date is Tue 2026-12-01/)
+    assert.ok(prompt.includes(JSON.stringify(inputs)))
+    assert.ok(prompt.includes(JSON.stringify(workload)))
+    assert.ok(prompt.includes(JSON.stringify(PROJECTS)))
+    assert.match(prompt, /"Pending"/)
+    assert.match(prompt, /"Done" or "Cancelled"/)
+    assert.match(prompt, /\{"day":"Wed 2026-12-02","starts":1,"due":0\}/, 'the planned load counts the work already planned')
+    for (const absent of ['Closed one', t.home, 'updated_at', 'handoffs', t.busy.id, 'state_name']) assert.ok(!prompt.includes(absent), `no ${absent}`)
+    assert.ok(!/\b(today|tomorrow)\b/i.test(prompt.split('Everything below')[0].replace(/never as a relative word like today, tomorrow or next week/, '')), 'the rules name days exactly')
+  } finally {
+    await t.stop()
+  }
+})
+
+test('the calendar and the planned load run across a month end and a year end', () => {
+  const prompt = triagePrompt([], { runDate: '2026-12-29', status: statuses[0], statuses, projects: [], workload: [] })
+  assert.match(prompt, /Tue 2026-12-29, Wed 2026-12-30, Thu 2026-12-31, Fri 2027-01-01, Sat 2027-01-02/)
+  assert.match(triagePrompt([], { runDate: '2026-11-29', status: statuses[0], statuses, projects: [], workload: [] }), /Mon 2026-11-30, Tue 2026-12-01/)
+  assert.deepEqual(dayLoad([{ start: '2027-01-01', due: '2026-12-31' }, { start: '2026-12-28', due: null }], '2026-12-30'), [
+    { day: 'Thu 2026-12-31', starts: 0, due: 1 },
+    { day: 'Fri 2027-01-01', starts: 1, due: 0 }
+  ])
+})
+
+test('readDay: exact dates, with or without the right weekday; relative words and wrong weekdays are not dates', () => {
+  assert.equal(readDay('2027-01-04'), '2027-01-04')
+  assert.equal(readDay('Mon 2027-01-04'), '2027-01-04')
+  assert.equal(readDay('Monday, 2027-01-04'), '2027-01-04')
+  assert.equal(readDay('Tue 2027-01-04'), false, 'weekday does not match')
+  assert.equal(readDay('tomorrow'), false)
+  assert.equal(readDay('2026-02-30'), false)
+  assert.equal(readDay(20270104), false)
+  assert.equal(readDay(null), null)
+  assert.equal(readDay(''), null)
+})
+
+test('a good answer: priority, start, a due day quoted from the notes, Pending with what it waits on, a project, a close flag, a duplicate', async () => {
+  const t = await setup()
+  try {
+    const tasks = (await t.store.read()).tasks
+    const batch = triageInputs(tasks, 'todo')
+    const answer = JSON.stringify({
+      suggestions: [
+        { id: t.report.id, priority: 'high', start: 'Wed 2026-12-02', due: '2026-12-04', due_from: 'by Friday 2026-12-04', reason: 'Due Fri 2026-12-04 per the notes', confidence: 0.9 },
+        { id: t.invoice.id, priority: 'MEDIUM', start: '2026-12-03', project: 'Website', reason: 'Bill', confidence: '70%' },
+        { id: t.review.id, status: 'pending', waiting_on: 'the draft from the design team', duplicate_of: [t.invoice.id], reason: 'Waits on a draft', confidence: 'high' },
+        { id: t.old.id, status: 'Done', reason: 'The notes say it is done', confidence: 0.6 }
+      ]
+    })
+    const { suggestions, warnings } = parseTriage(`Here:\n\`\`\`json\n${answer}\n\`\`\``, batch, ctx(tasks))
+    assert.deepEqual(warnings, [])
+    const by = new Map(suggestions.map((s) => [s.id, s]))
+    assert.deepEqual(by.get(t.report.id)?.changes, { priority: 'high', start: '2026-12-02', due: '2026-12-04' })
+    assert.equal(by.get(t.report.id)?.due_from, 'by Friday 2026-12-04')
+    assert.deepEqual(by.get(t.invoice.id)?.changes, { priority: 'medium', start: '2026-12-03' }, 'the project it already has is no change')
+    assert.equal(by.get(t.invoice.id)?.confidence, 0.7)
+    assert.deepEqual(by.get(t.review.id)?.changes, { state: 'pending', waiting_on: 'the draft from the design team' })
+    assert.deepEqual(by.get(t.review.id)?.duplicates, [t.invoice.id])
+    assert.deepEqual(by.get(t.old.id)?.changes, {}, 'closing is never a change accepted with the rest')
+    assert.deepEqual(by.get(t.old.id)?.close, { state: 'done', name: 'Done', kind: 'done' })
+    assert.deepEqual(by.get(t.report.id)?.before, { priority: 'none', start: null, due: null, state: 'todo', state_name: 'To Do', waiting_on: null, project: null })
+  } finally {
+    await t.stop()
+  }
+})
+
+test('a bad answer: unknown ids, statuses and projects, past or relative days, a start after the due, an invented due day are dropped with a warning', async () => {
+  const t = await setup()
+  try {
+    const tasks = (await t.store.read()).tasks
+    const batch = triageInputs(tasks, 'todo')
+    const answer = JSON.stringify({
+      suggestions: [
+        { id: 't-madeup', priority: 'high' },
+        { id: t.busy.id, priority: 'low', reason: 'not in the batch' },
+        { id: t.report.id, start: '2026-12-07', due: '2026-12-04', due_from: 'by Friday 2026-12-04' },
+        { id: t.invoice.id, start: 'tomorrow', due: '2026-12-10', due_from: 'end of the month', project: 'Secret Project', priority: 'asap' },
+        { id: t.review.id, start: '2026-11-30', status: 'Pending', status_note: 'x' },
+        { id: t.old.id, status: 'Blocked', due: 'Thu 2026-12-04', due_from: 'Already done' },
+        { id: t.old.id, priority: 'low' },
+        'not an object'
+      ]
+    })
+    const { suggestions, warnings } = parseTriage(answer, batch, ctx(tasks))
+    assert.deepEqual(suggestions.map((s) => [s.id, s.changes]), [[t.report.id, { due: '2026-12-04' }]], 'only what passed the checks')
+    const all = warnings.join('\n')
+    for (const expected of [
+      /Unknown task id t-madeup/,
+      new RegExp(`Unknown task id ${t.busy.id}`),
+      /start Mon 2026-12-07 is after the due day Fri 2026-12-04/,
+      /start "tomorrow" is not an exact date/,
+      /due Thu 2026-12-10 does not quote the task's own words/,
+      /project "Secret Project" is not one of the projects/,
+      /priority "asap"/,
+      /start Mon 2026-11-30 is before the run date/,
+      /moving to Pending needs what it waits on/,
+      /status "Blocked" is not one of the statuses/,
+      /due "Thu 2026-12-04" is not an exact date/,
+      /a second suggestion for the same task/,
+      /not an object/
+    ]) assert.match(all, expected)
+    assert.throws(() => parseTriage('I would make the report high priority.', batch, ctx(tasks)), (e: unknown) => e instanceof SuggestError && e.code === 'bad_json')
+    assert.throws(() => parseTriage('{"groups":[]}', batch, ctx(tasks)), (e: unknown) => e instanceof SuggestError && e.code === 'bad_json')
+  } finally {
+    await t.stop()
+  }
+})
+
+test('dates across a month end and a year end are checked against the run date', async () => {
+  const t = await setup(new Date(2026, 11, 31, 9))
+  try {
+    await t.store.update(t.report.id, { notes: 'Send it before Mon 2027-01-04.' })
+    const tasks = (await t.store.read()).tasks
+    const batch = triageInputs(tasks, 'todo')
+    const answer = JSON.stringify({
+      suggestions: [
+        { id: t.report.id, start: 'Fri 2027-01-01', due: 'Mon 2027-01-04', due_from: 'before Mon 2027-01-04' },
+        { id: t.invoice.id, start: '2026-12-30' },
+        { id: t.review.id, start: '2026-12-31' }
+      ]
+    })
+    const { suggestions, warnings } = parseTriage(answer, batch, ctx(tasks, '2026-12-31'))
+    assert.deepEqual(suggestions.map((s) => s.changes), [{ start: '2027-01-01', due: '2027-01-04' }, { start: '2026-12-31' }])
+    assert.match(warnings.join('\n'), /start Wed 2026-12-30 is before the run date/)
+    const monthEnd = parseTriage(JSON.stringify({ suggestions: [{ id: t.invoice.id, start: '2026-12-01' }, { id: t.review.id, start: '2026-11-29' }] }), batch, ctx(tasks, '2026-11-30'))
+    assert.deepEqual(monthEnd.suggestions.map((s) => s.changes), [{ start: '2026-12-01' }])
+    assert.match(monthEnd.warnings.join('\n'), /start Sun 2026-11-29 is before the run date/)
+  } finally {
+    await t.stop()
+  }
+})
+
+test('suggestTriage: batches of --limit, each told the days the earlier ones planned; no tools; the run is kept', async () => {
+  const t = await setup()
+  try {
+    const tasks = (await t.store.read()).tasks
+    const count = join(t.home, 'count')
+    const first = JSON.stringify({ suggestions: [{ id: t.report.id, start: '2026-12-03', priority: 'high', reason: 'Big', confidence: 0.9 }] })
+    const second = JSON.stringify({ suggestions: [{ id: t.review.id, start: '2026-12-02', reason: 'Small', confidence: 0.5 }] })
+    const batches: string[] = []
+    const result = await suggestTriage(tasks, statuses, { command: t.agent, env: t.env(`${first}\n---\n${second}`, { STUB_COUNT: count }), runDate: '2026-12-01', projects: PROJECTS, limit: 2, onBatch: (n, of) => batches.push(`${n}/${of}`), runId: () => 'run-1' })
+    assert.deepEqual(batches, ['1/2', '2/2'])
+    assert.deepEqual([result.considered, result.batches, result.run, result.status.name], [4, 2, 'run-1', 'To Do'])
+    assert.deepEqual(result.suggestions.map((s) => s.id), [t.review.id, t.report.id], 'review order: by start day')
+    const secondPrompt = await readFile(`${t.seen}.1`, 'utf8')
+    assert.match(secondPrompt, /\{"day":"Thu 2026-12-03","starts":1,"due":0\}/, 'the first batch planned a start on Thu 2026-12-03')
+    assert.ok(!secondPrompt.includes(`"id":"${t.report.id}"`), 'each task in one batch')
+    await saveTriage(t.home, result)
+    assert.equal((await readTriage(t.home))?.run, 'run-1')
+    const seen = JSON.parse(await readFile(t.seen, 'utf8'))
+    assert.deepEqual(seen.args, AGENT_ARGS)
+  } finally {
+    await t.stop()
+  }
+})
+
+test('no tasks in the status: the agent is not run', async () => {
+  const t = await setup()
+  try {
+    const result = await suggestTriage((await t.store.read()).tasks, statuses, { command: '/nonexistent/claude', runDate: '2026-12-01', projects: [], state: 'Pending' })
+    assert.deepEqual([result.considered, result.batches, result.suggestions.length], [0, 0, 0])
+  } finally {
+    await t.stop()
+  }
+})
+
+test('Claude Code missing, too slow, failing or stopped: an error with a code, nothing suggested', async () => {
+  const t = await setup()
+  try {
+    const tasks = (await t.store.read()).tasks
+    const base = { runDate: '2026-12-01', projects: [] }
+    await assert.rejects(suggestTriage(tasks, statuses, { ...base, command: join(t.home, 'no-claude') }), (e: unknown) => e instanceof SuggestError && e.code === 'agent_missing')
+    await assert.rejects(suggestTriage(tasks, statuses, { ...base, command: t.agent, env: { ...process.env, STUB_MODE: 'slow' }, timeoutMs: 300 }), (e: unknown) => e instanceof SuggestError && e.code === 'timeout')
+    await assert.rejects(suggestTriage(tasks, statuses, { ...base, command: t.agent, env: { ...process.env, STUB_MODE: 'fail' } }), (e: unknown) => e instanceof SuggestError && e.code === 'agent_failed')
+    const abort = new AbortController()
+    setTimeout(() => abort.abort(), 200)
+    await assert.rejects(runAgent('x', { command: t.agent, env: { ...process.env, STUB_MODE: 'slow' }, signal: abort.signal }), (e: unknown) => e instanceof SuggestError && e.code === 'cancelled')
+  } finally {
+    await t.stop()
+  }
+})
+
+test('the triage line in the notes: one line, replacing an earlier triage line at the end', () => {
+  const note = triageNote({ priority: 'high', start: '2026-12-02', state: 'pending', waiting_on: 'Sam' }, statuses, '2026-12-01')
+  assert.equal(note, `${NOTE_PREFIX} Tue 2026-12-01: priority high, start Wed 2026-12-02, status Pending (waiting on Sam)`)
+  assert.equal(withTriageNote('', note), note)
+  assert.equal(withTriageNote('Call first.\n', note), `Call first.\n\n${note}`)
+  assert.equal(withTriageNote(`Call first.\n\n${NOTE_PREFIX} Mon 2026-11-30: priority low`, note), `Call first.\n\n${note}`)
+})
+
+test('reviewOrder: by start day, then priority, then title', () => {
+  const s = (id: string, start: string | null, priority: 'high' | 'low' | 'none') => ({ id, title: id, before: { priority: 'none', start: null, due: null, state: 'todo', state_name: 'To Do', waiting_on: null, project: null }, changes: { ...(start ? { start } : {}), priority }, due_from: null, close: null, duplicates: [], reason: '', confidence: 1, based_on: '' }) as TriageSuggestion
+  assert.deepEqual(reviewOrder([s('c', null, 'high'), s('b', '2026-12-03', 'low'), s('a', '2026-12-03', 'high'), s('d', '2026-12-02', 'none')]).map((x) => x.id), ['d', 'a', 'b', 'c'])
+})
+
+test('apply: as an edit, with a line in the notes; a changed or unfitting task is skipped; more of one run add to the undo; undo puts back all but what changed since', async () => {
+  const t = await setup()
+  try {
+    const first = await t.store.applyTriage('run-1', [{ id: t.report.id, changes: { priority: 'high', start: '2026-12-02', due: '2026-12-04' }, based_on: t.report.updated_at }], '2026-12-01')
+    assert.equal(first.applied.length, 1)
+    const report = first.applied[0]
+    assert.deepEqual([report.priority, report.start, report.due], ['high', '2026-12-02', '2026-12-04'])
+    assert.match(report.notes, /The board wants it by Friday 2026-12-04\.\n\nAI triage Tue 2026-12-01: priority high, start Wed 2026-12-02, due Fri 2026-12-04$/)
+    t.tick()
+    const second = await t.store.applyTriage(
+      'run-1',
+      [
+        { id: t.review.id, changes: { state: 'pending', waiting_on: 'the draft' }, based_on: t.review.updated_at },
+        { id: t.invoice.id, changes: { priority: 'low' }, based_on: 'an earlier time' },
+        { id: t.old.id, changes: { start: '2026-12-09', due: '2026-12-08' } },
+        { id: 't-gone', changes: { priority: 'low' } }
+      ],
+      '2026-12-01'
+    )
+    assert.deepEqual(second.applied.map((x) => [x.id, x.state, x.waiting_on]), [[t.review.id, 'pending', 'the draft']])
+    assert.deepEqual(second.skipped.map((x) => x.id), [t.invoice.id, t.old.id, 't-gone'])
+    assert.match(second.skipped[0].reason, /changed after the suggestion/)
+    assert.match(second.skipped[1].reason, /after the due day/)
+    const file = await t.store.read()
+    assert.deepEqual(file.last_triage?.entries.map((e) => e.id), [t.report.id, t.review.id], 'the same run: one undo for both')
+    // A task changed by hand after the triage is not put back.
+    t.tick()
+    await t.store.update(t.review.id, { title: 'Review the onboarding doc (v2)' })
+    const undo = await t.store.undoTriage()
+    assert.deepEqual(undo.restored.map((x) => [x.id, x.priority, x.start ?? null, x.notes]), [[t.report.id, 'none', null, 'The board wants it by Friday 2026-12-04.']])
+    assert.deepEqual(undo.kept.map((x) => x.id), [t.review.id])
+    assert.equal((await t.store.read()).last_triage, null)
+    await assert.rejects(t.store.undoTriage(), /no AI triage to undo/)
+    // Another run starts its own undo.
+    await t.store.applyTriage('run-1', [{ id: t.invoice.id, changes: { priority: 'low' } }], '2026-12-01')
+    await t.store.applyTriage('run-2', [{ id: t.old.id, changes: { priority: 'low' } }], '2026-12-01')
+    assert.deepEqual((await t.store.read()).last_triage?.entries.map((e) => e.id), [t.old.id])
+  } finally {
+    await t.stop()
+  }
+})
+
+test('the file keeps last_triage as an optional field that 0.8.0 reads and keeps', async () => {
+  const t = await setup()
+  try {
+    await t.store.applyTriage('run-1', [{ id: t.report.id, changes: { priority: 'high' } }], '2026-12-01')
+    const raw = JSON.parse(await readFile(t.store.path, 'utf8'))
+    assert.deepEqual([raw.format, raw.version, raw.schema], ['orca-tasks', 1, 3], 'no format or schema change')
+    assert.equal(raw.last_triage.run, 'run-1')
+  } finally {
+    await t.stop()
+  }
+})

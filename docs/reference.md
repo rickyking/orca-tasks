@@ -6,7 +6,7 @@ installing, the access the plugin asks for and privacy, see the [README](../READ
 working on the plugin itself, [development.md](development.md).
 
 - [For agents: the CLI](#for-agents)
-- [Statuses](#statuses) · [Projects](#projects) · [Bots](#bots) · [Send to the project](#send-to-the-project) · [Merging](#merging) · [Suggest merges](#suggest-merges) · [The inbox](#the-inbox-simple-todos-format)
+- [Statuses](#statuses) · [Projects](#projects) · [Bots](#bots) · [Send to the project](#send-to-the-project) · [Merging](#merging) · [Suggest merges](#suggest-merges) · [Triage with AI](#triage-with-ai) · [The inbox](#the-inbox-simple-todos-format)
 - [The board](#the-board) · [Quick actions](#quick-actions) · [Shortcuts](#shortcuts) · [Dragging](#dragging) · [Start days](#start-days) · [Order](#order) · [Reminders](#reminders)
 - [Data format](#data-format)
 
@@ -95,6 +95,13 @@ orca-tasks merge t-k3m9x2pa t-8fh2kq7c --dry-run       # what the kept task woul
 orca-tasks merge t-k3m9x2pa t-8fh2kq7c t-2ec27hs8 --priority keep --json
 orca-tasks merge --undo --json
 orca-tasks suggest-merges --json                       # Claude Code's likely duplicates; merges nothing
+
+# Triage with AI (see Triage with AI below)
+orca-tasks suggest-triage --json                       # suggestions for the To Do tasks; changes nothing
+orca-tasks suggest-triage --state Pending --limit 20   # another status, 20 tasks per Claude Code run
+orca-tasks apply-triage t-k3m9x2pa t-8fh2kq7c --json   # apply those suggestions of the last run
+orca-tasks apply-triage --all --confirm-close          # all of them, closes included
+orca-tasks apply-triage --undo --json                  # put back what the last apply changed
 
 # Bring in Simple Todo lines
 orca-tasks import ~/notes/todo.md --source simple-todo --json
@@ -345,6 +352,65 @@ button on the board) asks an AI agent which open tasks look like duplicates.
   can read nothing but the prompt, and nothing of the session is saved. Claude Code sends the
   prompt to Anthropic's API, as any prompt you give it, under your own Claude Code sign-in and
   its settings. Nothing is sent until you press the button (or run the command).
+
+### Triage with AI
+
+Since 0.9.0, **Triage with AI** (✦ on the sidebar's To Do header, **Triage with AI** on the
+board's To Do column) asks Claude Code to triage the tasks in To Do (the first open status) and
+shows what it suggests for you to review. Nothing changes until you accept.
+
+- **While it runs**, the review shows how long it has taken (and, for more than 40 tasks, the
+  batch: Claude Code gets 40 tasks at a time, each batch told the start days the earlier ones
+  suggested). **Cancel** (or Esc, or **Close**) stops Claude Code.
+- **The review list** replaces the list or the board. Each task with a suggestion shows its
+  changes as before → after, every day with its weekday (`Due Tue 2026-12-01 → Thu 2026-12-03
+  from "before the Thursday call"`), a one-line reason and a confidence, and:
+  - **Accept** applies that row; **Edit** opens the priority, start and due fields (and checkboxes
+    to keep the status or project change), then **Accept as edited**; **Skip** greys it
+    (**Restore** brings it back).
+  - **Accept all shown** applies every row still waiting (not skipped, not being edited), in one
+    write.
+  - Rows keep their order (by start day, then priority) when accepted or skipped, so nothing moves
+    under the pointer; an accepted row turns green, a row that could not be applied says why (the
+    task changed after the suggestion, or its start would come after its due).
+  - **Undo last triage** puts back every task accepted from the run, in one step; a task changed
+    since stays as it is and the notice says so.
+  - A **Done** or **Cancelled** suggestion is a flag on the row with its own **Mark Done** button;
+    **Accept** and **Accept all shown** never close a task. A likely duplicate offers **Review
+    merge…**, the merge step of [Merging](#merging).
+  - The answer's parts that the checks dropped are listed under the rows.
+- **What a suggestion can change**: `priority`; `start` (on or after the run date, spread over the
+  days by priority and the work already planned, Monday to Friday unless the task says otherwise);
+  `due`, only when the task's own title, notes or source state or imply a deadline, with the words
+  it comes from (`due_from`), which must be found in the task; a move to a hold status (Pending)
+  with `waiting_on`; `project`, only one of your projects (`orca-tasks projects`, hidden ones left
+  out).
+- **The checks**: an unknown task id, status or project; a day that is not an exact date
+  (`YYYY-MM-DD`, or with its weekday as `Wed 2026-12-02`, which must be right) or is before the run
+  date; a start after the due day; a due day whose `due_from` is not the task's own words; a move to
+  Pending without what it waits on; a move to another open status. Each is dropped with a warning,
+  the rest of that task's suggestion stays. An answer that is not the JSON asked for is an error,
+  as for Suggest merges.
+- **Applying** goes through the same code as `orca-tasks edit` (the store's `patchTask`, under the
+  lock), so the orders, the status bar, the due and start reminders and every open panel see it at
+  once. Each task changed gets one line at the end of its notes, `AI triage <run date>: <what
+  changed>`, in place of such a line already there. The file keeps `last_triage` (the run and each
+  task as it was) for the undo.
+- **CLI**: `orca-tasks suggest-triage [--state <status>] [--limit <n>] [--timeout <seconds>]
+  [--json]` prints the same suggestions (the warnings on standard error) and keeps the run in
+  `~/.orca-tasks/triage-suggestions.json`; the panel's runs are kept there too. `orca-tasks
+  apply-triage <id...>` or `--all` applies that run (`--confirm-close` also applies the close
+  flags), and `apply-triage --undo` undoes the last. A task that changed after the run is skipped.
+- **What Claude Code gets**, run as for Suggest merges (`claude --print`, no tools, no MCP servers,
+  no saved session, from the temp folder, the prompt on standard input), and only this: the run
+  date with its weekday; a calendar of the 42 days from it, each with its weekday; for each task
+  in the status, its `id`, `title`, `notes` (the first 1000 characters), `sources`, `tags`,
+  `project`, `priority`, `start`, `due` (with its time) and `created`; for the other open tasks (at
+  most 150), their `title`, `priority`, `start` and `due`; how many open tasks start and are due on
+  each of those days; your project names; the names of your hold, done and cancelled statuses.
+  Claude Code sends the prompt to Anthropic's API under your own sign-in, as any prompt you give
+  it. Without Claude Code the review says to install it; no answer in time (3 minutes a batch) says
+  so, with **Try again**.
 
 ### The inbox (Simple Todo's format)
 
@@ -841,6 +907,9 @@ using the CLI read keeps its meaning; a merged task reads as a closed (`done` st
 day, so a file without them is read and written as before, with no migration step. Versions up to
 0.6.6 keep them as unknown fields (and can move the due day before the start, which 0.7.0 reads as it
 is).
+
+**0.9.0** adds no schema: the file's `last_triage` (what undoing the latest accepted AI triage
+puts back) is there only after one is accepted, and older versions keep it as an unknown field.
 
 `revision` goes up by one on every write, so a reader can tell cheaply whether anything changed.
 Fields this version does not know, on the file or on a task, are kept when it writes.
