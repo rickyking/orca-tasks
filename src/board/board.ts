@@ -33,6 +33,7 @@ import type { BotOffer, ProjectOffer, TaskPaths } from '../protocol.ts'
 import { cx, h, icon, mountInto } from './dom.ts'
 import { autoScroll, ghostOf, insertionIndex, moveIndex, pointerDrag } from './drag.ts'
 import type { MergeSuggestion, SuggestResult } from '../core/suggest.ts'
+import type { TriageItem } from '../core/store.ts'
 import { BATCH_SIZE, changeRows, isSettled, isWaiting, markApplied, markRestored, patchReview, priorityLabel, reviewOf, stampsOf, stillApplies, waitingRows, type ReviewPatch, type TriageChanges, type TriageResult, type TriageReview, type TriageRowState, type TriageSuggestion } from '../core/triage-view.ts'
 import { backAction, forwardAction, MOUSE_NAV_EVENTS, MouseNav, ViewHistory, type View } from './history.ts'
 import { keyTarget as statusKeyTarget, QUICK_ROOM, quickIcon, quickStatuses } from './quick.ts'
@@ -1033,9 +1034,11 @@ function render(forceDetails = false): void {
     state.help ? shortcutsBox() : null,
     state.suggest ? suggestionsBox(state.suggest) : null
   )
-  // The row or card that has the keyboard (or a button on it) gets it back once redrawn.
+  // The row or card that has the keyboard (or a button on it) gets it back once redrawn; in the
+  // Triage with AI review, the row its keys act on.
   const active = document.activeElement as HTMLElement | null
-  const focusedTask = active && els.main.contains(active) ? (active.closest<HTMLElement>('[data-id]')?.dataset.id ?? null) : null
+  const inMain = active && els.main.contains(active)
+  const focusedTask = inMain ? ((active.closest('.ai-triage') && state.aiTriage?.focus) || (active.closest<HTMLElement>('[data-id]')?.dataset.id ?? null)) : null
   if (state.aiTriage && !state.settings) {
     // Leave the review alone while the person types in a row being edited; keep its scroll place.
     const typing = els.main.contains(document.activeElement) && ['INPUT', 'SELECT'].includes((document.activeElement as HTMLElement).tagName)
@@ -1043,9 +1046,6 @@ function render(forceDetails = false): void {
       const top = els.main.scrollTop
       mountInto(els.main, renderTriageReview(state.aiTriage))
       els.main.scrollTop = top
-      // The keyboard goes back to the review's focused row once redrawn.
-      const row = state.aiTriage.focus ? taskEl(state.aiTriage.focus) : null
-      if (row && (!document.activeElement || document.activeElement === document.body || active?.closest('.ai-triage'))) row.focus({ preventScroll: true })
     }
   } else if (state.settings) {
     // Leave the settings alone while the person types a name there.
@@ -1324,18 +1324,19 @@ function openTriage(task: Task, anchor: HTMLElement, armed: DateField | null = n
       if (inside && active?.dataset.choice) holder.querySelector<HTMLElement>(`[data-choice="${CSS.escape(active.dataset.choice)}"]`)?.focus()
       if (inside && !menu.contains(document.activeElement)) (menu.querySelector<HTMLElement>('.menu-item.current') ?? menu).focus()
     },
-    pick: (field: DateField) => {
-      const input = holder.querySelector<HTMLInputElement>(`input[data-field="${field}"]`)
-      if (!input) return
-      input.focus()
-      try {
-        input.showPicker()
-      } catch {
-        // A frame of another origin may not open the picker; the focused field takes typing.
-      }
-    }
+    pick: (field: DateField) => openPicker(holder.querySelector<HTMLInputElement>(`input[data-field="${field}"]`))
   }
   triage = self
+}
+
+/** Focuses a date field and opens its calendar (P after S or D). */
+function openPicker(input: HTMLInputElement | null): void {
+  input?.focus()
+  try {
+    input?.showPicker()
+  } catch {
+    // A frame of another origin may not open the picker; the focused field takes typing.
+  }
 }
 
 /** What a key in the menu does to `task`. A day, a clear or the picker uses up S or D; the menu is
@@ -3100,8 +3101,8 @@ function rowChanges(view: TriageView, s: TriageSuggestion): TriageChanges {
   return reviewIn(view).edits[s.id] ?? s.changes
 }
 
-/** A row to apply: its changes, Done, or Delete. */
-type ApplyRow = { s: TriageSuggestion } & ({ changes: TriageChanges; done?: never; delete?: never } | { done: true; changes?: never; delete?: never } | { delete: true; changes?: never; done?: never })
+/** A row to apply: its changes, Done, or Delete (the store's TriageItem, for the row's task). */
+type ApplyRow = { s: TriageSuggestion } & (TriageItem extends infer T ? (T extends unknown ? Omit<T, 'id' | 'based_on'> : never) : never)
 
 /** Sends accepted rows to the worker in one write; marks each accepted, done, deleted or refused
  *  (with why). Rows stay where they are. */
@@ -3115,7 +3116,7 @@ async function acceptTriage(view: TriageView, rows: readonly ApplyRow[]): Promis
     const answer = await request('tasks.applyTriage', {
       run: result.run,
       runDate: result.run_date,
-      items: rows.map((r) => (r.delete ? { id: r.s.id, based_on: r.s.based_on, delete: true as const } : r.done ? { id: r.s.id, based_on: r.s.based_on, done: true as const } : { id: r.s.id, changes: r.changes, based_on: r.s.based_on }))
+      items: rows.map(({ s, ...item }) => ({ id: s.id, based_on: s.based_on, ...item }) as TriageItem)
     })
     // As the worker marks the run's review (one rule for both).
     result.review = patchReview(review, markApplied(review, answer))
@@ -3215,13 +3216,7 @@ function editStep(view: TriageView, s: TriageSuggestion, step: TriageStep): void
     case 'pick': {
       view.armed = null
       render()
-      const input = els.main.querySelector<HTMLInputElement>(`.triage-row[data-id="${CSS.escape(s.id)}"] .triage-edit input[data-field="${step.field}"]`)
-      input?.focus()
-      try {
-        input?.showPicker()
-      } catch {
-        // A frame of another origin may not open the picker; the focused field takes typing.
-      }
+      openPicker(els.main.querySelector<HTMLInputElement>(`.triage-row[data-id="${CSS.escape(s.id)}"] .triage-edit input[data-field="${step.field}"]`))
       return
     }
   }
@@ -3301,28 +3296,29 @@ function triageEditor(view: TriageView, s: TriageSuggestion): HTMLElement {
 /** Acts on a row (accept, skip, done, delete): when it has the review's focus, the focus first
  *  moves on to the next row still waiting. */
 function actOn(view: TriageView, s: TriageSuggestion, act: () => void): void {
-  const result = view.result
-  if (result && view.focus === s.id) {
-    const review = reviewIn(view)
-    const waiting = result.suggestions.filter((x) => isWaiting(x, review, taskStamps())).map((x) => x.id)
-    moveReviewFocus(view, afterAct(result.suggestions.map((x) => x.id), waiting, s.id))
-  }
+  const next = view.focus === s.id ? afterAct(reviewIds(view).order, reviewIds(view).waiting, s.id) : null
+  if (next) setReviewFocus(view, next)
+  // The action redraws; the focused row then takes the keyboard (render) and comes into view.
   act()
+  if (next) showTask(next)
 }
 
-/** Gives the review's focus to the row of `id` and brings it into view. */
-function moveReviewFocus(view: TriageView, id: string): void {
-  if (view.focus !== id) view.armed = null
-  view.focus = id
-  render()
-  const row = taskEl(id)
-  row?.focus({ preventScroll: true })
-  row?.scrollIntoView({ block: 'nearest' })
+/** The review's rows by id, in its order: all of them, those that can still be acted on (waiting,
+ *  skipped or being edited, unchanged since the run), and those waiting. */
+function reviewIds(view: TriageView): { order: string[]; open: string[]; waiting: string[] } {
+  const suggestions = view.result?.suggestions ?? []
+  const review = reviewIn(view)
+  const stamps = taskStamps()
+  return {
+    order: suggestions.map((x) => x.id),
+    open: suggestions.filter((x) => !isSettled(review.rows[x.id]) && stillApplies(x, stamps)).map((x) => x.id),
+    waiting: suggestions.filter((x) => isWaiting(x, review, stamps)).map((x) => x.id)
+  }
 }
 
-/** The row the person clicked in or tabbed to takes the review's focus (no redraw: a click on its
- *  button goes on). */
-function noteReviewFocus(view: TriageView, id: string): void {
+/** Gives the review's focus to the row of `id` without a redraw (a click on its button goes on):
+ *  its ring moves, and a date row armed elsewhere is let go. */
+function setReviewFocus(view: TriageView, id: string): void {
   if (view.focus === id) return
   view.focus = id
   view.armed = null
@@ -3358,7 +3354,7 @@ function triageRow(view: TriageView, s: TriageSuggestion, first: boolean): HTMLE
       'data-id': s.id,
       tabindex: focused ? '0' : '-1',
       'aria-label': s.title,
-      onfocusin: () => noteReviewFocus(view, s.id)
+      onfocusin: () => setReviewFocus(view, s.id)
     },
     h('div', { class: 'suggestion-title' }, h('strong', null, s.title), h('span', { class: 'row-meta' }, badge, h('span', { class: 'confidence', title: 'How sure Claude Code is' }, `${Math.round(s.confidence * 100)}%`))),
     editing ? triageEditor(view, s) : h('div', { class: 'changes' }, changeLines(s, changes)),
@@ -3447,19 +3443,15 @@ function keepRun(view: TriageView): void {
 function reviewStep(view: TriageView, step: ReviewStep): void {
   const result = view.result
   if (!result) return
-  const review = reviewIn(view)
-  const stamps = taskStamps()
-  const s = result.suggestions.find((x) => x.id === view.focus) ?? null
-  // The focused row can still be acted on: it waits (or is skipped or being edited), unchanged.
-  const open = s !== null && !view.working && !isSettled(review.rows[s.id]) && stillApplies(s, stamps)
-  const editing = open && review.rows[(s as TriageSuggestion).id] === 'editing'
+  const ids = reviewIds(view)
   switch (step.kind) {
     case 'move': {
-      const order = result.suggestions.map((x) => x.id)
-      const rows = result.suggestions.filter((x) => !isSettled(review.rows[x.id]) && stillApplies(x, stamps)).map((x) => x.id)
-      const waiting = result.suggestions.filter((x) => isWaiting(x, review, stamps)).map((x) => x.id)
-      const to = moveFocus(order, rows, waiting, view.focus ?? null, step.to)
-      if (to) moveReviewFocus(view, to)
+      const to = moveFocus(ids.order, ids.open, ids.waiting, view.focus ?? null, step.to)
+      if (!to) return
+      // The line saying how to start goes once a row is focused: a redraw then, else the ring moves.
+      if (view.focus) setReviewFocus(view, to)
+      else ((view.focus = to), render())
+      showTask(to)
       return
     }
     case 'confirm':
@@ -3474,33 +3466,30 @@ function reviewStep(view: TriageView, step: ReviewStep): void {
       else askRun(view, step.question)
       return
   }
-  if (!s || !open) return
+  // The rest act on the focused row while it can still be acted on; review-keys.ts sends the
+  // editor's keys only while it is open, and the row's own keys only while it is not.
+  const s = result.suggestions.find((x) => x.id === view.focus)
+  if (!s || view.working || !ids.open.includes(s.id)) return
   switch (step.kind) {
     case 'accept': {
       const changes = rowChanges(view, s)
-      if (!editing && Object.keys(changes).length > 0) actOn(view, s, () => void acceptTriage(view, [{ s, changes }]))
+      if (Object.keys(changes).length > 0) actOn(view, s, () => void acceptTriage(view, [{ s, changes }]))
       return
     }
     case 'edit':
-      if (!editing) editRow(view, s.id)
-      return
+      return editRow(view, s.id)
     case 'skip':
-      if (editing) return
-      if (review.rows[s.id] === 'skipped') setRow(view, s.id, 'pending')
+      if (reviewIn(view).rows[s.id] === 'skipped') setRow(view, s.id, 'pending')
       else actOn(view, s, () => setRow(view, s.id, 'skipped'))
       return
     case 'done':
-      if (!editing) actOn(view, s, () => void acceptTriage(view, [{ s, done: true }]))
-      return
+      return actOn(view, s, () => void acceptTriage(view, [{ s, done: true }]))
     case 'delete':
-      if (!editing) askDelete(view, s.id)
-      return
+      return askDelete(view, s.id)
     case 'change':
-      if (editing) editStep(view, s, step.step)
-      return
+      return editStep(view, s, step.step)
     case 'save':
-      if (editing) saveEdit(view, s)
-      return
+      return saveEdit(view, s)
   }
 }
 
@@ -3616,10 +3605,14 @@ function shortcutsBox(): HTMLElement {
 
 /** Focuses the row or card of the cursor's task and brings it into view. */
 function showCursor(): void {
-  const el = state.cursor ? taskEl(state.cursor) : null
-  if (!el) return
-  el.focus({ preventScroll: true })
-  el.scrollIntoView({ block: 'nearest' })
+  if (state.cursor) showTask(state.cursor)
+}
+
+/** Focuses the row or card of `id` (in the review, its row) and brings it into view. */
+function showTask(id: string): void {
+  const el = taskEl(id)
+  el?.focus({ preventScroll: true })
+  el?.scrollIntoView({ block: 'nearest' })
 }
 
 function closeForms(): void {
@@ -3733,16 +3726,15 @@ function run(action: KeyAction, step?: TriageStep, review?: ReviewStep): void {
     case 'keep-task':
       if (state.aiTriage) askDelete(state.aiTriage, null)
       break
-    case 'keep-run':
-      if (state.aiTriage) keepRun(state.aiTriage)
+    case 'review-back': {
+      // No to the run's question, else let go of the date row armed, else leave the editor.
+      const view = state.aiTriage
+      if (!view) break
+      if (view.asking) keepRun(view)
+      else if (view.armed) ((view.armed = null), render())
+      else if (view.focus) cancelEdit(view, view.focus)
       break
-    case 'disarm':
-      if (state.aiTriage) state.aiTriage.armed = null
-      render()
-      break
-    case 'cancel-edit':
-      if (state.aiTriage?.focus) cancelEdit(state.aiTriage, state.aiTriage.focus)
-      break
+    }
     case 'review':
       if (state.aiTriage && review) reviewStep(state.aiTriage, review)
       break

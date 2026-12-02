@@ -83,12 +83,9 @@ export type KeyAction =
   | 'close-triage'
   /** Esc on a review row asking "Delete …?": keep the task (the row stops asking). */
   | 'keep-task'
-  /** Esc on the review's question about the whole run (Accept all shown, Undo last triage): No. */
-  | 'keep-run'
-  /** Esc in a review row's editor with S or D pressed: unmark the date row. */
-  | 'disarm'
-  /** Esc in a review row's editor: leave it, the row waits as before. */
-  | 'cancel-edit'
+  /** Esc in the review: No to its question about the whole run (Accept all shown, Undo last
+   *  triage), else unmark the date row S or D armed in a row's editor, else leave that editor. */
+  | 'review-back'
   /** A key of the Triage with AI review (`review` in the result). */
   | 'review'
   | 'clear-picked'
@@ -142,9 +139,7 @@ export function escape(screen: KeyScreen): KeyAction {
   if (screen.suggestions) return 'close-suggestions'
   // A review row asking "Delete …?" is answered No before anything else closes.
   if (screen.triage && screen.confirming) return 'keep-task'
-  if (screen.triage && screen.review?.asking) return 'keep-run'
-  if (screen.triage && screen.review?.armed) return 'disarm'
-  if (screen.triage && screen.review?.editing) return 'cancel-edit'
+  if (screen.review && (screen.review.asking || screen.review.editing)) return 'review-back'
   if (screen.details) return 'close-details'
   if (screen.settings) return 'close-settings'
   if (screen.triage) return 'close-triage'
@@ -190,7 +185,7 @@ export function keyAction(press: KeyPress, screen: KeyScreen): KeyResult {
   if (screen.menu) return NOTHING
   // The Triage with AI review's own keys come first while it takes the keys; what it leaves goes
   // on (?, N, /, and the task keys for the task open beside it).
-  if (screen.triage && screen.review) {
+  if (screen.review && key !== '?') {
     const review = reviewKey(key, press.shift, screen.review)
     if (review) return review.kind === 'none' ? NOTHING : { leave: false, action: 'review', review }
   }

@@ -31,13 +31,14 @@ test('review keys: move, accept, edit, skip, done, delete, the whole run', () =>
   assert.deepEqual(key('u'), { kind: 'run', question: 'undo' })
   for (const k of ['E', 'S', 'X', 'U']) assert.equal(key(k, {}, true), null, `Shift+${k} is not ${k}`)
   // What the review leaves to the rest of the panel.
-  for (const k of ['?', 'n', '/', 't', 'd', '1', 'p', 'c', 'Enter', ' ']) assert.equal(key(k), null, k)
+  for (const k of ['n', '/', 't', 'd', '1', 'p', 'c', 'Enter', ' ']) assert.equal(key(k), null, k)
+  assert.equal(act('?', {}, { review: { ...ROWS, editing: true } }).action, 'help', '? lists the keys, also from the editor')
 })
 
 test('a row asking "Delete …?": Enter, Delete or Backspace again deletes; the rest waits', () => {
   for (const k of ['Enter', 'Delete', 'Backspace']) assert.deepEqual(key(k, { confirming: true }), { kind: 'confirm' }, k)
   for (const k of ['a', 'e', 's', 'x', 'j', 'ArrowDown', 'u', '1']) assert.deepEqual(key(k, { confirming: true }), { kind: 'none' }, k)
-  assert.equal(key('?', { confirming: true }), null, 'the shortcuts still open')
+  assert.equal(act('?', {}, { confirming: true, review: { ...ROWS, confirming: true } }).action, 'help', 'the shortcuts still open')
 })
 
 test('the whole run asks first: Shift+A or U again, or Enter, says yes; the rest waits', () => {
@@ -46,7 +47,7 @@ test('the whole run asks first: Shift+A or U again, or Enter, says yes; the rest
   assert.deepEqual(key('u', { asking: 'undo' }), { kind: 'run', question: 'undo' })
   for (const k of ['a', 'e', 's', 'x', 'Delete', 'j']) assert.deepEqual(key(k, { asking: 'accept-all' }), { kind: 'none' }, k)
   // Esc says No (keys.ts), before the editor or the review closes.
-  assert.equal(escape({ ...SCREEN, review: { ...ROWS, asking: 'undo', editing: true } }), 'keep-run')
+  assert.equal(escape({ ...SCREEN, review: { ...ROWS, asking: 'undo', editing: true } }), 'review-back', 'No to the question (board.ts answers it before the editor)')
 })
 
 test('in a row\'s editor: the quick-triage grammar, Enter or A accepts, the status keys do nothing', () => {
@@ -65,9 +66,9 @@ test('in a row\'s editor: the quick-triage grammar, Enter or A accepts, the stat
   assert.deepEqual(key('a', editing), { kind: 'save' })
   for (const k of ['x', 'p', 'c', 't', 'e', 'Delete', 'u']) assert.deepEqual(key(k, editing), { kind: 'none' }, k)
   assert.deepEqual(key('j', editing), { kind: 'move', to: 'next' }, 'moving on keeps the draft')
-  // Esc: the armed row first, then the editor.
-  assert.equal(escape({ ...SCREEN, review: { ...ROWS, editing: true, armed: 'start' } }), 'disarm')
-  assert.equal(escape({ ...SCREEN, review: { ...ROWS, editing: true } }), 'cancel-edit')
+  // Esc: back out of the editor (board.ts lets go of an armed date row first) before closing.
+  assert.equal(escape({ ...SCREEN, review: { ...ROWS, editing: true, armed: 'start' } }), 'review-back')
+  assert.equal(escape({ ...SCREEN, review: { ...ROWS, editing: true } }), 'review-back')
   assert.equal(escape({ ...SCREEN, review: ROWS }), 'close-triage', 'Esc closes the review as Close does')
 })
 
@@ -113,7 +114,7 @@ test('the review takes its keys only where it should: not while typing, not with
   assert.equal(act('a', {}, { review: null }).action, 'none', 'not taking the keys (the focus in the details): A is nothing')
   assert.equal(act('s', {}, { review: null }).action, 'triage', 'there S is the open task\'s start, as before')
   assert.equal(act('Enter', { target: 'button' }).action, 'none', 'Enter presses the focused button (Delete task, Accept 3)')
-  assert.equal(act('a', {}, { triage: false }).action, 'none', 'no review shown: A does nothing')
+  assert.equal(act('a', {}, { triage: false, review: null }).action, 'none', 'no review shown: A does nothing')
 })
 
 test('the review\'s keys collide with none of the panel\'s other keys', () => {

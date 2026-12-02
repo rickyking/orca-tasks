@@ -127,11 +127,11 @@ export function isSettled(row: TriageRowState | undefined): boolean {
 
 /** The patch for an apply: applied rows accepted, done ones done, deleted ones deleted (each
  *  loses its failure), refused ones waiting with why, unless already settled (a second press). */
-export function markApplied(review: TriageReview, result: { applied: readonly { id: string }[]; done?: readonly { id: string }[]; deleted: readonly { id: string }[]; skipped?: readonly { id: string; reason: string }[] }): ReviewPatch {
+export function markApplied(review: TriageReview, result: { applied: readonly { id: string }[]; done: readonly { id: string }[]; deleted: readonly { id: string }[]; skipped?: readonly { id: string; reason: string }[] }): ReviewPatch {
   const rows: Record<string, TriageRowState> = {}
   const failed: Record<string, string | null> = {}
   for (const t of result.applied) [rows[t.id], failed[t.id]] = ['accepted', null]
-  for (const t of result.done ?? []) [rows[t.id], failed[t.id]] = ['done', null]
+  for (const t of result.done) [rows[t.id], failed[t.id]] = ['done', null]
   for (const t of result.deleted) [rows[t.id], failed[t.id]] = ['deleted', null]
   for (const k of result.skipped ?? []) if (!isSettled(review.rows[k.id])) [rows[k.id], failed[k.id]] = ['pending', k.reason]
   return { rows, failed }

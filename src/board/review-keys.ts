@@ -19,6 +19,7 @@
 //   S, D            start or due; then 1 2 3 M W a day, P the date picker, 0 clears the field
 //   Enter, A        accept as edited
 
+import { moveCursor } from './keys.ts'
 import { triageKey, type DateField, type TriageStep } from './triage.ts'
 
 /** Where the review is, for its keys. */
@@ -58,8 +59,8 @@ export type ReviewStep =
 
 const NONE: ReviewStep = { kind: 'none' }
 
-/** What `key` does in the review, or null for a key it leaves to the rest of the panel (?, N, /,
- *  and the task keys for the task open beside it). Modifier chords, typing in a field and Esc
+/** What `key` does in the review, or null for a key it leaves to the rest of the panel (N, /, and
+ *  the task keys for the task open beside it). Modifier chords, typing in a field, Esc and ?
  *  never get here (keys.ts). */
 export function reviewKey(key: string, shift: boolean, review: ReviewScreen): ReviewStep | null {
   const k = key.length === 1 ? key.toLowerCase() : key
@@ -68,9 +69,9 @@ export function reviewKey(key: string, shift: boolean, review: ReviewScreen): Re
     if (k === 'Enter') return { kind: 'confirm' }
     if (k === 'a' && shift) return { kind: 'run', question: 'accept-all' }
     if (k === 'u' && !shift) return { kind: 'run', question: 'undo' }
-    return k === '?' ? null : NONE
+    return NONE
   }
-  if (review.confirming) return k === 'Enter' || k === 'Delete' || k === 'Backspace' ? { kind: 'confirm' } : k === '?' ? null : NONE
+  if (review.confirming) return k === 'Enter' || k === 'Delete' || k === 'Backspace' ? { kind: 'confirm' } : NONE
   if (!shift || k.length > 1) {
     const move = MOVES[k]
     if (move) return { kind: 'move', to: move }
@@ -80,7 +81,7 @@ export function reviewKey(key: string, shift: boolean, review: ReviewScreen): Re
     // The status menu's grammar, without its status keys (X, P, C) and T: they are not edits.
     const step = triageKey(key, review.armed, shift)
     if (step && step.kind !== 'status' && step.kind !== 'close') return { kind: 'change', step }
-    return k === '?' ? null : NONE
+    return NONE
   }
   if (k === 'a') return shift ? { kind: 'run', question: 'accept-all' } : { kind: 'accept' }
   if (shift && k.length === 1) return null
@@ -112,13 +113,12 @@ const MOVES: Record<string, 'next' | 'previous' | 'first' | 'last'> = { j: 'next
 export function moveFocus(order: readonly string[], rows: readonly string[], waiting: readonly string[], from: string | null, to: 'next' | 'previous' | 'first' | 'last'): string | null {
   if (to === 'first') return waiting[0] ?? null
   if (to === 'last') return waiting.at(-1) ?? null
-  if (rows.length === 0) return from
-  const at = from === null ? -1 : order.indexOf(from)
-  if (at === -1) return to === 'next' ? rows[0] : rows.at(-1) ?? null
-  const ahead = (list: readonly string[]) => list.filter((id) => order.indexOf(id) > at)
-  const behind = (list: readonly string[]) => list.filter((id) => order.indexOf(id) < at)
-  if (to === 'next') return ahead(rows)[0] ?? (rows.includes(from as string) ? from : rows.at(-1) ?? from)
-  return behind(rows).at(-1) ?? (rows.includes(from as string) ? from : rows[0] ?? from)
+  const step = to === 'next' ? 1 : -1
+  if (rows.length === 0 || from === null || rows.includes(from) || !order.includes(from)) return moveCursor(rows, from, step) ?? from
+  // From a row that cannot be acted on any more: the nearest one past it, else the last on that side.
+  const at = order.indexOf(from)
+  const side = rows.filter((id) => (order.indexOf(id) - at) * step > 0)
+  return (step === 1 ? side[0] : side.at(-1)) ?? moveCursor(rows, null, step === 1 ? -1 : 1)
 }
 
 /** Where the focus goes after acting on the row `from`: the next waiting row after it, else the
