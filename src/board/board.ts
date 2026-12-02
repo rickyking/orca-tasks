@@ -127,6 +127,8 @@ interface TriageView {
   result: TriageResult | null
   /** A request to the worker is going (Accept, Accept all, Undo). */
   working: boolean
+  /** Following a run that was going when the panel came back. */
+  joined?: boolean
 }
 
 const SURFACE = SIDEBAR ? 'sidebar' : 'board'
@@ -2897,8 +2899,10 @@ function triageButton(def: StatusDef, iconOnly: boolean): HTMLElement {
 }
 
 /** How long the panel waits: Claude Code's 3 minutes (and a little) per batch. */
-function triageWaitMs(count: number): number {
-  return Math.max(1, Math.ceil(count / BATCH_SIZE)) * SUGGEST_WAIT_MS
+function triageWaitMs(view: TriageView): number {
+  // The run's own batches when the worker said (a run followed after coming back), and never
+  // fewer than the tasks shown would need; one batch more for a run already going.
+  return (Math.max(1, view.batches, Math.ceil(view.count / BATCH_SIZE)) + (view.joined ? 1 : 0)) * SUGGEST_WAIT_MS
 }
 
 /** A view of a run going in the worker. */
@@ -2938,7 +2942,8 @@ async function followTriage(view: TriageView, join: boolean): Promise<void> {
     updateTriageProgress(view)
   }, 1000)
   try {
-    const result = join ? await request('tasks.awaitTriage', undefined, { timeoutMs: triageWaitMs(view.count) }) : await request('tasks.suggestTriage', { state: view.status }, { timeoutMs: triageWaitMs(view.count) })
+    view.joined = join
+    const result = join ? await request('tasks.awaitTriage', undefined, { timeoutMs: triageWaitMs(view) }) : await request('tasks.suggestTriage', { state: view.status }, { timeoutMs: triageWaitMs(view) })
     Object.assign(view, { busy: false, result: shown(result) })
   } catch (error) {
     const code = String((error as { code?: unknown })?.code ?? '')
@@ -2996,14 +3001,18 @@ async function restoreTriage(): Promise<void> {
  * waits), a run made after it replaces it, and the To Do header counts what waits.
  */
 async function triageChanged(): Promise<void> {
-  let last: TriageResult | null
+  let answer: { running: unknown; last: TriageResult | null }
   try {
-    last = (await request('tasks.triageState')).last
+    answer = await request('tasks.triageState')
   } catch {
     return
   }
+  const { last } = answer
   state.lastTriage = last
   const view = state.aiTriage
+  // A run this panel followed and stopped waiting for (it took longer than the panel waits): once
+  // the worker keeps it, it shows here.
+  if (view?.joined && view.errorCode === 'timeout' && !answer.running && last && reviewOf(last).open) return openReview(last)
   if (view?.result && last && view.result.run !== last.run) {
     // A run made after the one shown (on another surface or with the CLI) replaces it: accepting
     // from the one shown would take over that run's undo.
