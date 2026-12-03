@@ -722,12 +722,14 @@ to In Progress.
 | **Agent Tasks: Open Board in the Main Area** | Cmd+Shift+X | Ctrl+Shift+X |
 
 - **Show or Hide Sidebar** opens the right sidebar on the tab it showed last, or hides it when it
-  is open; it is Orca's own **Toggle Right Sidebar** (Cmd+L / Ctrl+L) under a name of its own.
-  Orca gives plugins no way to select their own panel, so it cannot switch the sidebar to Agent
-  Tasks from another tab such as Files: pick the Agent Tasks tab once (its check icon in the
-  sidebar's activity bar), and from then on the shortcut brings it back there.
-- **The status bar item** (`12 open · 3 high · 2 overdue`) runs **Show or Hide Sidebar** when it
-  is clicked; its tooltip has the counts and says so.
+  is open; it is Orca's own **Toggle Right Sidebar** (Cmd+L / Ctrl+L) under a name of its own. To
+  switch to Agent Tasks from another tab such as Files, click the status bar item.
+- **The status bar item** (`12 open · 3 high · 2 overdue`) runs **Agent Tasks: Show in the
+  Sidebar** when it is clicked: the right sidebar opens if it is closed and switches to Agent Tasks
+  from any other tab. A click while Agent Tasks is showing leaves it open; Show or Hide Sidebar
+  hides it. The worker runs `orca plugin open <key> --panel tasks` for this. When that cannot
+  work (Orca's CLI is not found, or no workspace is open), the click shows or hides the sidebar
+  instead, as Show or Hide Sidebar does. Its tooltip has the counts and says what a click does.
 - **Open Board in the Main Area** opens the board file in the focused workspace, like **Main
   area** under the sidebar's **Board** button (see
   [Where to open the board](#where-to-open-the-board)); without one it says how to make it.

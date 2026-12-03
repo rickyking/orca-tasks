@@ -63,9 +63,11 @@ test('the shortcuts are the sidebar toggle and the board, on Mod+Shift+U and Mod
   assert.equal(commands.find((c) => c.id === 'agent-tasks.openBoard')?.action, undefined, 'the board command runs in the worker')
 })
 
-test('a click on the status bar item shows or hides the sidebar, as its tooltip says', () => {
+test('a click on the status bar item shows the Agent Tasks panel, as its tooltip says', () => {
   const items: { id: string; command?: string; tooltip?: string }[] = manifest.contributes.statusBarItems
-  assert.deepEqual(items.map((item) => [item.id, item.command]), [['today', 'agent-tasks.toggleSidebar']])
+  assert.deepEqual(items.map((item) => [item.id, item.command]), [['today', 'agent-tasks.showPanel']])
+  assert.equal(commands.find((c) => c.id === 'agent-tasks.showPanel')?.action, undefined, 'the worker runs it')
+  assert.deepEqual(manifest.contributes.panels.map((panel: { id: string }) => panel.id), ['tasks'], 'the panel it shows')
   assert.ok(items[0].tooltip?.endsWith(`\n${STATUS_HINT}`), 'the same hint as the tooltip the worker sets')
   assert.ok(commands.some((c) => c.id === 'agent-tasks.summary'), 'Show Today stays in the palette')
 })

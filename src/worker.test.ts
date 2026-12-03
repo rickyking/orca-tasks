@@ -32,6 +32,9 @@ function fakeOrca(chatState = 'working') {
     }
     if (command === 'orchestration send') return ok({ message: { id: 'msg_7' }, chatId: '0bb66c0f-54fa-442a-bc6a-7bba13627dc0' })
     if (command === 'bot chats') return ok({ bot: 'Orca', chats: [{ id: '9a72617b-1ce3-4f05-b5c3-65f7a1e75f6f', title: "your owner's agent: Late chat", home: false, lastActivityAt: NOW.getTime() + 1000 }] })
+    if (command === 'plugin open') {
+      return args[2] === 'rickyking.agent-tasks' ? ok({ kind: 'panel', panelId: args[4] }) : { code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'not_found', message: `${args[2]} is not installed` } }), stderr: '' }
+    }
     if (command === 'agent read') return ok({ state: chatState, entries: [{ kind: 'message', role: 'assistant', text: 'On it.' }] })
     return { code: 1, stdout: '', stderr: 'unexpected' }
   }
@@ -53,11 +56,11 @@ const WORKSPACES = {
   truncated: false
 }
 
-async function start(options: { settings?: Record<string, boolean | string>; floatingFolder?: string | null; installCli?: boolean; home?: string; now?: () => Date; results?: Record<string, unknown>; capabilities?: string[]; suggestAgent?: { command?: string; timeoutMs?: number; env?: Record<string, string | undefined> }; runGit?: RunGit } = {}) {
+async function start(options: { pluginKey?: string; settings?: Record<string, boolean | string>; floatingFolder?: string | null; installCli?: boolean; home?: string; now?: () => Date; results?: Record<string, unknown>; capabilities?: string[]; suggestAgent?: { command?: string; timeoutMs?: number; env?: Record<string, string | undefined> }; runGit?: RunGit } = {}) {
   const home = options.home ?? (await mkdtemp(join(tmpdir(), 'orca-tasks-worker-')))
   const simpleTodoInbox = join(home, 'simple-todo-inbox.md')
   const orcaCli = fakeOrca()
-  const handle = createWorker({ home, now: options.now ?? (() => NOW), timers: false, installCli: options.installCli ?? false, simpleTodoInbox, floatingFolder: options.floatingFolder ?? null, runOrca: orcaCli.runOrca, runGit: options.runGit ?? (async () => ({ code: 128, stdout: '', stderr: 'not a git repository' })), ...(options.suggestAgent ? { suggestAgent: options.suggestAgent } : {}) })
+  const handle = createWorker({ home, pluginKey: options.pluginKey ?? 'rickyking.agent-tasks', now: options.now ?? (() => NOW), timers: false, installCli: options.installCli ?? false, simpleTodoInbox, floatingFolder: options.floatingFolder ?? null, runOrca: orcaCli.runOrca, runGit: options.runGit ?? (async () => ({ code: 128, stdout: '', stderr: 'not a git repository' })), ...(options.suggestAgent ? { suggestAgent: options.suggestAgent } : {}) })
   const host = mockHost({
     ...(options.capabilities ? { capabilities: options.capabilities } : {}),
     settings: options.settings ?? {},
@@ -128,6 +131,21 @@ test('the status bar counts open tasks due today or overdue; the command lists t
   assert.ok(last.tooltip.endsWith(`\n${STATUS_HINT}`), 'ends with what a click does')
   const summary = await t.worker.command('agent-tasks.summary')
   assert.equal(summary, '2 due today:\noverdue 2026-11-20: Late !urgent\nNow')
+  await t.stop()
+})
+
+test('a click on the status bar item asks Orca to show the Agent Tasks panel', async () => {
+  const t = await start()
+  assert.equal(await t.worker.command('agent-tasks.showPanel'), undefined, 'nothing to say when it worked')
+  assert.deepEqual(t.orcaCli.calls.at(-1), ['plugin', 'open', 'rickyking.agent-tasks', '--panel', 'tasks', '--json'])
+  assert.equal(t.host.callsOf('commands.run').length, 0)
+  await t.stop()
+})
+
+test('when Orca\'s CLI cannot show the panel, a click shows or hides the sidebar', async () => {
+  const t = await start({ pluginKey: 'local.agent-tasks', results: { 'commands.run': { ran: true } } })
+  assert.equal(await t.worker.command('agent-tasks.showPanel'), undefined)
+  assert.deepEqual(t.host.callsOf('commands.run'), [{ action: 'sidebar.right.toggle' }])
   await t.stop()
 })
 

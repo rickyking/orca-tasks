@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "agent-tasks",
   "name": "Agent Tasks",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Scheduled bots collect tasks from your other apps into one board in Orca. From it, hand any task to a bot or start it in its project with a coding agent.",
   "license": "MIT",
   "author": {
@@ -69,6 +69,10 @@
         "title": "Agent Tasks: Show Today"
       },
       {
+        "id": "agent-tasks.showPanel",
+        "title": "Agent Tasks: Show in the Sidebar"
+      },
+      {
         "id": "agent-tasks.openBoardFloating",
         "title": "Agent Tasks: Open Board in the Floating Workspace"
       },
@@ -96,8 +100,8 @@
       {
         "id": "today",
         "icon": "check",
-        "tooltip": "Agent Tasks: open · high priority · overdue\nClick to show or hide the sidebar",
-        "command": "agent-tasks.toggleSidebar"
+        "tooltip": "Agent Tasks: open · high priority · overdue\nClick to show Agent Tasks in the sidebar",
+        "command": "agent-tasks.showPanel"
       }
     ],
     "settings": [
