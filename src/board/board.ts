@@ -33,7 +33,7 @@ import type { BotOffer, ProjectOffer, TaskPaths } from '../protocol.ts'
 import { cx, h, icon, mountInto } from './dom.ts'
 import { autoScroll, ghostOf, insertionIndex, moveIndex, pointerDrag } from './drag.ts'
 import type { TriageItem } from '../core/triage-view.ts'
-import { appliedPatch, BATCH_SIZE, changeItem, changeRows, isSettled, isWaiting, markRestored, mergeApplies, mergeItem, mergePick, patchReview, priorityLabel, reviewOf, reviewRows, rowApplies, rowWaiting, shownDay, skipPatch, stampsOf, stillApplies, waitingRows, type ChangeAct, type ChangeRow, type MergeMode, type MergePick, type ReviewPatch, type ReviewRow, type TidyMerge, type TriageChanges, type TriageResult, type TriageReview, type TriageRowState, type TriageSuggestion } from '../core/triage-view.ts'
+import { appliedPatch, BATCH_SIZE, changeItem, changeRows, isSettled, isWaiting, markRestored, mergeApplies, mergeItem, mergePick, patchReview, priorityLabel, reviewOf, reviewRows, rowApplies, rowWaiting, shownDay, skipPatch, stampsOf, stillApplies, waitingRows, type ChangeAct, type ChangeRow, type MergeMode, type MergePick, type ReviewPatch, type ReviewRow, type MergeGroup, type TriageChanges, type TriageResult, type TriageReview, type TriageRowState, type TriageSuggestion } from '../core/triage-view.ts'
 import { backAction, forwardAction, MOUSE_NAV_EVENTS, MouseNav, ViewHistory, type View } from './history.ts'
 import { keyTarget as statusKeyTarget, QUICK_ROOM, quickIcon, quickStatuses } from './quick.ts'
 import { keyAction, moveCursor, shortcutList, type FieldPlace, type KeyAction, type KeyScreen, type KeyTarget } from './keys.ts'
@@ -135,7 +135,7 @@ interface TriageView {
   confirmDelete?: string | null
   /** The row the review's keys act on (by task id; a duplicate row by its key): the focus ring. */
   focus?: string | null
-  /** The whole run's question shown (Accept all shown, Undo last tidy-up), or null. */
+  /** The whole run's question shown (Accept all shown, Undo last triage), or null. */
   asking?: RunQuestion | null
   /** What each open editor holds, not yet accepted (by task id). */
   drafts?: Record<string, TriageChanges>
@@ -185,10 +185,10 @@ const state = {
   picked: [] as string[],
   merge: null as MergeForm | null,
   canUndoMerge: false,
-  /** Tidy up with AI: the review shown in place of the list or board while it is open. */
+  /** Triage with AI: the review shown in place of the list or board while it is open. */
   aiTriage: null as TriageView | null,
   canUndoTriage: false,
-  /** The last run the worker kept, with its review: for the rows still waiting on the Tidy up
+  /** The last run the worker kept, with its review: for the rows still waiting on the Triage
    *  with AI button. */
   lastTriage: null as TriageResult | null,
   /** `step`: the notice offers Undo or Redo of the review action `stepOf` names, while it is still
@@ -727,7 +727,7 @@ function buildFrame() {
   const viewList = h('button', { onclick: () => setView('list'), title: 'List (V)', 'aria-label': 'List' }, icon('list'), h('span', { class: 'view-word' }, 'List'))
   const viewBoard = h('button', { onclick: () => setView('board'), title: 'Board (V)', 'aria-label': 'Board' }, icon('board'), h('span', { class: 'view-word' }, 'Board'))
   // The one AI action (since 1.0.0): a run, or the last run's review while rows of it wait.
-  const tidy = h('button', { class: 'btn sm tidy-ai', onclick: (e: Event) => (e.stopPropagation(), tidyPressed()) })
+  const aiButton = h('button', { class: 'btn sm triage-ai', onclick: (e: Event) => (e.stopPropagation(), aiPressed()) })
   const more = h(
     'button',
     {
@@ -799,7 +799,7 @@ function buildFrame() {
         'div',
         { class: 'header' },
         h('div', { class: 'header-row' }, quickAdd, boardButton),
-        h('div', { class: 'header-row' }, filter, overdue, stats, h('span', { class: 'spacer' }), tidy, more),
+        h('div', { class: 'header-row' }, filter, overdue, stats, h('span', { class: 'spacer' }), aiButton, more),
         notice
       )
     : h(
@@ -808,7 +808,7 @@ function buildFrame() {
         h('span', { class: 'title' }, 'Agent Tasks'),
         h('div', { class: 'segmented', role: 'group', 'aria-label': 'View' }, viewList, viewBoard),
         quickAdd,
-        tidy,
+        aiButton,
         more,
         h('span', { class: 'row-break' }),
         h('label', { class: 'search' }, icon('search'), search),
@@ -821,7 +821,7 @@ function buildFrame() {
       )
   if (SIDEBAR) document.body.classList.add('sidebar')
   mountInto(root, h('div', { class: 'app' }, header, body))
-  return { stats, overdue, viewList, viewBoard, tidy, more, boardOpen, search, filter, project, quick, notice, main, details, body }
+  return { stats, overdue, viewList, viewBoard, aiButton, more, boardOpen, search, filter, project, quick, notice, main, details, body }
 }
 
 /** ⋯ in the top area: what is rarely used. The order (O) and grouping by project (the sidebar)
@@ -1047,7 +1047,7 @@ function render(forceDetails = false): void {
   els.viewList.className = cx(state.view === 'list' && 'on')
   els.viewBoard.className = cx(state.view === 'board' && 'on')
   els.more.classList.toggle('on', state.settings || state.help)
-  renderTidyButton()
+  renderAiButton()
   els.filter.value = state.filter
   if (SIDEBAR) els.boardOpen.title = state.place === 'floating' ? "Open the board in Orca's floating workspace (shows it full window)" : 'Open the board in the main area, as a tab of the focused workspace'
   renderProjectSelect()
@@ -1081,7 +1081,7 @@ function render(forceDetails = false): void {
     state.help ? shortcutsBox() : null
   )
   // The row or card that has the keyboard (or a button on it) gets it back once redrawn; in the
-  // Tidy up with AI review, the row its keys act on.
+  // Triage with AI review, the row its keys act on.
   const active = document.activeElement as HTMLElement | null
   const inMain = active && els.main.contains(active)
   const focusedTask = inMain ? ((active.closest('.ai-triage') && state.aiTriage?.focus) || (active.closest<HTMLElement>('[data-id]')?.dataset.id ?? null)) : null
@@ -2825,9 +2825,9 @@ function fieldPlace(el: HTMLElement): FieldPlace {
   return 'other'
 }
 
-// ---- Tidy up with AI ----
+// ---- Triage with AI ----
 
-/** The status Tidy up with AI suggests changes for: the first open one (To Do). */
+/** The status Triage with AI suggests changes for: the first open one (To Do). */
 function triageTarget(): StatusDef {
   return firstOfKind(state.statuses, 'open')
 }
@@ -2846,23 +2846,23 @@ function waitingCount(): number {
   return !state.aiTriage && last ? waitingRows(last, taskStamps()).length : 0
 }
 
-/** The Tidy up with AI button in the top area: "Review (N waiting)" while the last run has rows
+/** The Triage with AI button in the top area: "Review (N waiting)" while the last run has rows
  *  waiting (a count beside the icon in the sidebar), else a run. */
-function renderTidyButton(): void {
+function renderAiButton(): void {
   const waiting = waitingCount()
   const def = triageTarget()
-  const label = waiting ? `Review (${waiting} waiting)` : 'Tidy up with AI'
-  els.tidy.className = cx('btn sm tidy-ai', SIDEBAR && 'icon-only', state.aiTriage && 'on', waiting > 0 && 'waiting')
-  els.tidy.title = waiting
-    ? `Tidy up with AI: ${waiting} suggestion${waiting === 1 ? '' : 's'} of the last run still wait for you.`
-    : `Tidy up with AI: ask Claude Code which open tasks look like duplicates, and what to set (priority, start, due) on the ${def.name} tasks. Nothing changes until you accept.`
-  els.tidy.setAttribute('aria-label', waiting ? `Tidy up with AI: review, ${waiting} waiting` : 'Tidy up with AI')
-  mountInto(els.tidy, icon('sparkles', 13), SIDEBAR ? (waiting ? h('span', { class: 'tidy-count' }, String(waiting)) : null) : label)
+  const label = waiting ? `Review (${waiting} waiting)` : 'Triage with AI'
+  els.aiButton.className = cx('btn sm triage-ai', SIDEBAR && 'icon-only', state.aiTriage && 'on', waiting > 0 && 'waiting')
+  els.aiButton.title = waiting
+    ? `Triage with AI: ${waiting} suggestion${waiting === 1 ? '' : 's'} of the last run still wait for you.`
+    : `Triage with AI: ask Claude Code which open tasks look like duplicates, and what to set (priority, start, due) on the ${def.name} tasks. Nothing changes until you accept.`
+  els.aiButton.setAttribute('aria-label', waiting ? `Triage with AI: review, ${waiting} waiting` : 'Triage with AI')
+  mountInto(els.aiButton, icon('sparkles', 13), SIDEBAR ? (waiting ? h('span', { class: 'triage-count' }, String(waiting)) : null) : label)
 }
 
-/** The Tidy up with AI button: the review shown closes (as Close), a run going goes on; the last
+/** The Triage with AI button: the review shown closes (as Close), a run going goes on; the last
  *  run's review comes back while rows of it wait; else a run starts. */
-function tidyPressed(): void {
+function aiPressed(): void {
   // A run going is stopped only by Cancel (or Esc): the button leaves it alone.
   if (state.aiTriage?.busy) return
   if (state.aiTriage) {
@@ -2926,7 +2926,7 @@ async function followTriage(view: TriageView, join: boolean): Promise<void> {
     // Cancelled (here, or on another surface following the same run): nothing to show.
     if (code === 'cancelled' && state.aiTriage === view) {
       state.aiTriage = null
-      state.notice = { text: 'Tidy up with AI was cancelled. Nothing changed.', error: false }
+      state.notice = { text: 'Triage with AI was cancelled. Nothing changed.', error: false }
       render()
     }
   }
@@ -2995,7 +2995,7 @@ async function triageChanged(): Promise<void> {
     // from the one shown would take over that run's undo.
     if (reviewOf(last).open) return void openReview(last)
     state.aiTriage = null
-    state.notice = { text: 'Tidy up with AI ran again elsewhere; its review replaced this one. The Tidy up with AI button shows it.', error: false }
+    state.notice = { text: 'Triage with AI ran again elsewhere; its review replaced this one. The Triage with AI button shows it.', error: false }
   } else if (view?.result && last) {
     // The rows as decided anywhere; a row being edited here stays open while it still waits. The
     // review stays shown here even when another surface closed it.
@@ -3088,7 +3088,7 @@ function closeTriage(): void {
   const view = state.aiTriage
   if (view?.busy) {
     void request('tasks.cancelTriage').catch(() => undefined)
-    state.notice = { text: 'Tidy up with AI was cancelled. Nothing changed.', error: false }
+    state.notice = { text: 'Triage with AI was cancelled. Nothing changed.', error: false }
   } else if (view?.result) {
     keepReview(view, { open: false })
   }
@@ -3169,14 +3169,14 @@ async function applyItems(view: TriageView, items: readonly TriageItem[], label:
   render()
 }
 
-/** Puts back what the last accepted tidy-up changed; its rows wait again. */
+/** Puts back what the last accepted triage changed; its rows wait again. */
 async function undoTriage(view: TriageView | null): Promise<void> {
   if (view) view.working = true
   try {
     const { restored, kept } = await request('tasks.undoTriage')
     // As the worker marks the run's review (one rule for both).
     if (view?.result) view.result.review = patchReview(reviewIn(view), markRestored(reviewIn(view), restored.map((t) => t.id), view.result.merges))
-    state.notice = { text: `Put back ${restored.length} task${restored.length === 1 ? '' : 's'} as they were before Tidy up with AI.${kept.length ? ` ${kept.length} changed since and stayed as they are.` : ''}`, error: false }
+    state.notice = { text: `Put back ${restored.length} task${restored.length === 1 ? '' : 's'} as they were before Triage with AI.${kept.length ? ` ${kept.length} changed since and stayed as they are.` : ''}`, error: false }
   } catch (error) {
     state.notice = { text: message(error), error: true }
   }
@@ -3421,7 +3421,7 @@ function triageRow(view: TriageView, s: TriageSuggestion, first: boolean): HTMLE
       ? h(
           'div',
           { class: 'triage-confirm', role: 'alertdialog', 'aria-label': `Delete ${s.title}?` },
-          h('span', null, `Delete "${s.title}"? Undo last tidy-up puts it back.`),
+          h('span', null, `Delete "${s.title}"? Undo last triage puts it back.`),
           h('button', { class: 'btn danger sm', disabled: view.working, onclick: () => confirmDelete(view, s) }, 'Delete task', kbd('Enter')),
           h('button', { class: 'btn ghost sm', onclick: () => askDelete(view, null) }, 'Keep it', kbd('Esc'))
         )
@@ -3430,13 +3430,13 @@ function triageRow(view: TriageView, s: TriageSuggestion, first: boolean): HTMLE
       : h(
           'div',
           { class: 'triage-actions' },
-          Object.keys(changes).length ? h('button', { class: 'btn sm', disabled: view.working, onclick: () => actOn(view, s, () => void acceptTriage(view, [{ s, changes }])) }, 'Accept', kbd('a')) : null,
-          h('button', { class: 'btn ghost sm', disabled: view.working, onclick: () => editRow(view, s.id) }, 'Edit', kbd('e')),
+          Object.keys(changes).length ? h('button', { title: 'Accept (A)', class: 'btn sm', disabled: view.working, onclick: () => actOn(view, s, () => void acceptTriage(view, [{ s, changes }])) }, 'Accept', kbd('a')) : null,
+          h('button', { title: 'Edit (E)', class: 'btn ghost sm', disabled: view.working, onclick: () => editRow(view, s.id) }, 'Edit', kbd('e')),
           rowState === 'skipped'
-            ? h('button', { class: 'btn ghost sm', disabled: view.working, onclick: () => skipRow(view, s.id, false, `"${s.title}"`) }, 'Restore', kbd('s'))
-            : h('button', { class: 'btn ghost sm', disabled: view.working, onclick: () => actOn(view, s, () => skipRow(view, s.id, true, `"${s.title}"`)) }, 'Skip', kbd('s')),
-          h('button', { class: 'btn ghost sm done-task', disabled: view.working, title: 'Mark the task done (Undo last tidy-up reopens it)', onclick: () => actOn(view, s, () => void acceptTriage(view, [{ s, done: true }])) }, 'Done', kbd('x')),
-          h('button', { class: 'btn ghost sm delete-task', disabled: view.working, title: 'Delete the task (asks once; Undo last tidy-up puts it back)', onclick: () => askDelete(view, s.id) }, 'Delete', kbd('⌫'))
+            ? h('button', { title: 'Restore (S)', class: 'btn ghost sm', disabled: view.working, onclick: () => skipRow(view, s.id, false, `"${s.title}"`) }, 'Restore', kbd('s'))
+            : h('button', { title: 'Skip (S)', class: 'btn ghost sm', disabled: view.working, onclick: () => actOn(view, s, () => skipRow(view, s.id, true, `"${s.title}"`)) }, 'Skip', kbd('s')),
+          h('button', { class: 'btn ghost sm done-task', disabled: view.working, title: 'Mark the task done (Undo last triage reopens it) (X)', onclick: () => actOn(view, s, () => void acceptTriage(view, [{ s, done: true }])) }, 'Done', kbd('x')),
+          h('button', { class: 'btn ghost sm delete-task', disabled: view.working, title: 'Delete the task (asks once; Undo last triage puts it back) (⌫)', onclick: () => askDelete(view, s.id) }, 'Delete', kbd('⌫'))
         )
   )
 }
@@ -3462,7 +3462,7 @@ function confirmDelete(view: TriageView, s: TriageSuggestion): void {
   actOn(view, s, () => void acceptTriage(view, [{ s, delete: true }]))
 }
 
-/** Asks before the whole run's action (Accept all shown, Undo last tidy-up), when it can be done. */
+/** Asks before the whole run's action (Accept all shown, Undo last triage), when it can be done. */
 function askRun(view: TriageView, question: RunQuestion): void {
   if (view.working || (question === 'accept-all' ? shownRows(view).length === 0 : !state.canUndoTriage)) return
   view.asking = question
@@ -3567,14 +3567,14 @@ function shownRows(view: TriageView): { s: TriageSuggestion; changes: TriageChan
     .filter((r) => Object.keys(r.changes).length > 0)
 }
 
-/** The whole run's question, in place of nothing: Accept all shown or Undo last tidy-up. */
+/** The whole run's question, in place of nothing: Accept all shown or Undo last triage. */
 function runQuestion(view: TriageView, shown: number): HTMLElement | null {
   if (!view.asking) return null
   const all = view.asking === 'accept-all'
   return h(
     'div',
-    { class: 'triage-confirm run-question', role: 'alertdialog', 'aria-label': all ? 'Accept all shown?' : 'Undo last tidy-up?' },
-    h('span', null, all ? `Accept all ${shown} shown? Each task changes as its row says.` : 'Undo last tidy-up? Every task it changed, merged, marked done or deleted goes back as it was.'),
+    { class: 'triage-confirm run-question', role: 'alertdialog', 'aria-label': all ? 'Accept all shown?' : 'Undo last triage?' },
+    h('span', null, all ? `Accept all ${shown} shown? Each task changes as its row says.` : 'Undo last triage? Every task it changed, merged, marked done or deleted goes back as it was.'),
     h('button', { class: 'btn primary sm', disabled: view.working, onclick: () => answerRun(view) }, all ? `Accept ${shown}` : 'Undo', kbd('Enter')),
     h('button', { class: 'btn ghost sm', onclick: () => keepRun(view) }, all ? 'Keep them waiting' : 'Keep the changes', kbd('Esc'))
   )
@@ -3585,20 +3585,24 @@ function runQuestion(view: TriageView, shown: number): HTMLElement | null {
 function renderTriageReview(view: TriageView): HTMLElement {
   const def = state.statuses.find((d) => d.id === view.status) ?? triageTarget()
   const shown = shownRows(view)
-  const head = h(
-    'div',
-    { class: 'triage-head' },
-    h('h2', null, icon('sparkles', 14), 'Tidy up with AI'),
-    h('span', { class: 'hint triage-scope' }, `${def.name}, and duplicates among the open tasks`),
-    h('span', { class: 'spacer' }),
+  const scope = `${def.name}, and duplicates among the open tasks`
+  // The title (its scope under it) and Close, then the run's actions on a row of their own
+  // (board.css), so the head reads at any width, from the sidebar to the board.
+  const tools = [
     view.result?.review?.history?.length
       ? h('button', { class: 'btn ghost sm', disabled: view.working, title: `Undo ${view.result.review.history.at(-1)?.label}`, onclick: () => void stepReview(view, 'undo') }, 'Undo', kbd(UNDO_KEY))
       : null,
     view.result?.review?.redo?.length
       ? h('button', { class: 'btn ghost sm', disabled: view.working, title: `Redo ${view.result.review.redo.at(-1)?.label}`, onclick: () => void stepReview(view, 'redo') }, 'Redo', kbd(REDO_KEY))
       : null,
-    state.canUndoTriage ? h('button', { class: 'btn ghost sm', disabled: view.working, title: 'Put back what the last accepted tidy-up changed', onclick: () => void undoTriage(view) }, 'Undo last tidy-up', view.result ? kbd('u') : null) : null,
-    view.busy ? null : h('button', { class: 'btn ghost sm', disabled: view.working, title: 'Ask Claude Code again', onclick: () => void startTriage(def) }, 'Run again'),
+    state.canUndoTriage ? h('button', { class: 'btn ghost sm', disabled: view.working, title: 'Put back what the last accepted triage changed', onclick: () => void undoTriage(view) }, 'Undo last triage', view.result ? kbd('u') : null) : null,
+    view.busy ? null : h('button', { class: 'btn ghost sm', disabled: view.working, title: 'Ask Claude Code again', onclick: () => void startTriage(def) }, 'Run again')
+  ].filter((x) => x !== null)
+  const head = h(
+    'div',
+    { class: 'triage-head' },
+    h('div', { class: 'triage-title' }, h('h2', null, icon('sparkles', 14), 'Triage with AI'), h('span', { class: 'hint triage-scope', title: scope }, scope)),
+    tools.length ? h('div', { class: 'triage-tools' }, tools) : null,
     h('button', { class: 'btn ghost sm', onclick: () => (closeTriage(), render()) }, view.busy ? 'Cancel' : 'Close', kbd('Esc'))
   )
   let body: HTMLElement
@@ -3616,7 +3620,7 @@ function renderTriageReview(view: TriageView): HTMLElement {
       view.errorCode === 'unavailable'
         ? 'Claude Code is not available on this computer. Install it (npm install -g @anthropic-ai/claude-code), run claude once in a terminal to sign in, then try again.'
         : view.errorCode === 'timeout'
-          ? 'Claude Code did not answer in time. Try again; from a terminal, orca-tasks tidy --limit 20 asks about fewer tasks at a time.'
+          ? 'Claude Code did not answer in time. Try again; from a terminal, orca-tasks suggest-triage --limit 20 asks about fewer tasks at a time.'
           : 'Nothing changed. Try again.'
     body = h('div', { class: 'notice error triage-error', role: 'alert' }, h('div', { style: { flex: '1' } }, h('strong', null, view.errorCode === 'unavailable' ? 'Claude Code is not available' : view.errorCode === 'timeout' ? 'Claude Code took too long' : 'No suggestions'), h('div', null, view.error), h('div', { class: 'hint' }, hint)), h('button', { class: 'btn sm', onclick: () => void startTriage(def) }, 'Try again'))
   } else {
@@ -3630,7 +3634,7 @@ function renderTriageReview(view: TriageView): HTMLElement {
     body = h(
       'div',
       null,
-      h('div', { class: 'triage-bar' }, h('span', { style: { flex: '1' } }, summary), h('button', { class: 'btn primary sm', title: 'Every change row still waiting; never a merge, a done or a delete', disabled: shown.length === 0 || view.working, onclick: () => void acceptTriage(view, shown, acceptAllLabel(shown.length)) }, `Accept all shown (${shown.length})`, kbd('⇧A'))),
+      h('div', { class: 'triage-bar' }, h('span', { class: 'triage-summary' }, summary), h('button', { class: 'btn primary sm', title: 'Every change row still waiting; never a merge, a done or a delete', disabled: shown.length === 0 || view.working, onclick: () => void acceptTriage(view, shown, acceptAllLabel(shown.length)) }, `Accept all shown (${shown.length})`, kbd('⇧A'))),
       runQuestion(view, shown.length),
       rows && !view.focus ? h('div', { class: 'hint triage-keys' }, 'Keys: ↓ or J picks a row, then A accept (on a duplicate row, merge), E edit, S skip, X done, ⌫ delete. ? lists them all.') : null,
       merges.length
@@ -3646,7 +3650,7 @@ function renderTriageReview(view: TriageView): HTMLElement {
   }
   return h(
     'div',
-    { class: 'ai-triage', role: 'region', 'aria-label': 'Tidy up with AI' },
+    { class: 'ai-triage', role: 'region', 'aria-label': 'Triage with AI' },
     head,
     body,
     h('div', { class: 'hint' }, `Sent to Claude Code (run on this computer with no tools): every open task's id, title, notes, sources, tags, project, due day and status, for the duplicates; the run date and a calendar; each ${def.name} task's priority, start and created time; the other open tasks' title, priority, start and due; your project names. Accepted changes add a line to the task's notes; a merge folds the others into the task kept.`)
@@ -3668,24 +3672,24 @@ function titleOf(id: string): string {
 }
 
 /** What a duplicate row is set up to do (its editor's draft while open). */
-function pickOf(view: TriageView, m: TidyMerge): MergePick {
+function pickOf(view: TriageView, m: MergeGroup): MergePick {
   return view.pickDrafts?.[m.key] ?? mergePick(m, reviewIn(view))
 }
 
 /** What the history calls a duplicate row's action. */
-function mergeLabel(view: TriageView, m: TidyMerge, mode: MergeMode): string {
+function mergeLabel(view: TriageView, m: MergeGroup, mode: MergeMode): string {
   const keep = `"${titleOf(mergePick(m, reviewIn(view)).keep)}"`
   return mode === 'delete' ? `Delete the copies of ${keep}` : mode === 'done' ? `Merge into ${keep} and mark it done` : `${reviewIn(view).picks?.[m.key] ? 'Merge as edited into' : 'Merge into'} ${keep}`
 }
 
 /** Applies a duplicate row: merges it, merges it and marks the kept task done, or deletes the
  *  others; one action of the history. */
-function applyMerge(view: TriageView, m: TidyMerge, mode: MergeMode): void {
+function applyMerge(view: TriageView, m: MergeGroup, mode: MergeMode): void {
   actOn(view, { id: m.key }, () => void applyItems(view, [mergeItem(m, reviewIn(view), mode)], mergeLabel(view, m, mode)))
 }
 
 /** What a key does on a duplicate row (review-keys.ts's steps). */
-function mergeStep(view: TriageView, m: TidyMerge, step: ReviewStep): void {
+function mergeStep(view: TriageView, m: MergeGroup, step: ReviewStep): void {
   switch (step.kind) {
     case 'accept':
       return applyMerge(view, m, 'merge')
@@ -3711,14 +3715,14 @@ function mergeStep(view: TriageView, m: TidyMerge, step: ReviewStep): void {
 }
 
 /** Yes to a duplicate row asking "Delete the copies?". */
-function confirmMergeDelete(view: TriageView, m: TidyMerge): void {
+function confirmMergeDelete(view: TriageView, m: MergeGroup): void {
   view.confirmDelete = null
   applyMerge(view, m, 'delete')
 }
 
 /** What a duplicate row would make of the kept task, as set up: the store's own merge, run on the
  *  tasks shown (nothing is written). Null when its tasks are not all there to merge. */
-function mergePreview(m: TidyMerge, pick: MergePick): { keeper: Task; plan: MergePlan; earliest: string | null; highest: Priority } | null {
+function mergePreview(m: MergeGroup, pick: MergePick): { keeper: Task; plan: MergePlan; earliest: string | null; highest: Priority } | null {
   const keeper = taskById(pick.keep)
   const others = m.ids.filter((id) => id !== pick.keep).map(taskById).filter((t): t is Task => t !== undefined)
   if (!keeper || others.length === 0) return null
@@ -3733,7 +3737,7 @@ function mergePreview(m: TidyMerge, pick: MergePick): { keeper: Task; plan: Merg
 
 /** A duplicate row: the task to keep, the ones folded in, what the kept task's due day and
  *  priority become, the reason, and Merge / Edit / Skip / Done / Delete, each with its key. */
-function mergeRow(view: TriageView, m: TidyMerge, first: boolean): HTMLElement {
+function mergeRow(view: TriageView, m: MergeGroup, first: boolean): HTMLElement {
   const review = reviewIn(view)
   const rowState = review.rows[m.key] ?? 'pending'
   const done = isSettled(rowState)
@@ -3796,7 +3800,7 @@ function mergeRow(view: TriageView, m: TidyMerge, first: boolean): HTMLElement {
       ? h(
           'div',
           { class: 'triage-confirm', role: 'alertdialog', 'aria-label': 'Delete the copies?' },
-          h('span', null, `Delete ${others.map((id) => `"${titleOf(id)}"`).join(', ')} without merging? Undo last tidy-up puts ${others.length === 1 ? 'it' : 'them'} back.`),
+          h('span', null, `Delete ${others.map((id) => `"${titleOf(id)}"`).join(', ')} without merging? Undo last triage puts ${others.length === 1 ? 'it' : 'them'} back.`),
           h('button', { class: 'btn danger sm', disabled: view.working, onclick: () => confirmMergeDelete(view, m) }, others.length === 1 ? 'Delete the copy' : 'Delete the copies', kbd('Enter')),
           h('button', { class: 'btn ghost sm', onclick: () => askDelete(view, null) }, 'Keep them', kbd('Esc'))
         )
@@ -3805,13 +3809,13 @@ function mergeRow(view: TriageView, m: TidyMerge, first: boolean): HTMLElement {
         : h(
             'div',
             { class: 'triage-actions' },
-            h('button', { class: 'btn sm', disabled: view.working, title: 'Fold the others into the task kept: notes, sources, tags and history; the others are cancelled and point to it', onclick: () => mergeStep(view, m, { kind: 'accept' }) }, 'Merge', kbd('a')),
-            h('button', { class: 'btn ghost sm', disabled: view.working, title: 'Choose the task to keep, its due day and priority', onclick: () => mergeStep(view, m, { kind: 'edit' }) }, 'Edit', kbd('e')),
+            h('button', { class: 'btn sm', disabled: view.working, title: 'Fold the others into the task kept: notes, sources, tags and history; the others are cancelled and point to it (A)', onclick: () => mergeStep(view, m, { kind: 'accept' }) }, 'Merge', kbd('a')),
+            h('button', { class: 'btn ghost sm', disabled: view.working, title: 'Choose the task to keep, its due day and priority (E)', onclick: () => mergeStep(view, m, { kind: 'edit' }) }, 'Edit', kbd('e')),
             rowState === 'skipped'
-              ? h('button', { class: 'btn ghost sm', disabled: view.working, onclick: () => mergeStep(view, m, { kind: 'skip' }) }, 'Restore', kbd('s'))
-              : h('button', { class: 'btn ghost sm', disabled: view.working, title: 'Not duplicates: skip, and do not suggest these again', onclick: () => mergeStep(view, m, { kind: 'skip' }) }, 'Skip', kbd('s')),
-            h('button', { class: 'btn ghost sm done-task', disabled: view.working, title: 'Merge them, then mark the task kept done', onclick: () => mergeStep(view, m, { kind: 'done' }) }, 'Done', kbd('x')),
-            h('button', { class: 'btn ghost sm delete-task', disabled: view.working, title: 'Delete the other copies without merging (asks once; Undo last tidy-up puts them back)', onclick: () => askDelete(view, m.key) }, 'Delete', kbd('⌫'))
+              ? h('button', { title: 'Restore (S)', class: 'btn ghost sm', disabled: view.working, onclick: () => mergeStep(view, m, { kind: 'skip' }) }, 'Restore', kbd('s'))
+              : h('button', { class: 'btn ghost sm', disabled: view.working, title: 'Not duplicates: skip, and do not suggest these again (S)', onclick: () => mergeStep(view, m, { kind: 'skip' }) }, 'Skip', kbd('s')),
+            h('button', { class: 'btn ghost sm done-task', disabled: view.working, title: 'Merge them, then mark the task kept done (X)', onclick: () => mergeStep(view, m, { kind: 'done' }) }, 'Done', kbd('x')),
+            h('button', { class: 'btn ghost sm delete-task', disabled: view.working, title: 'Delete the other copies without merging (asks once; Undo last triage puts them back) (⌫)', onclick: () => askDelete(view, m.key) }, 'Delete', kbd('⌫'))
           )
   )
 }
@@ -3830,7 +3834,7 @@ function shortcutsBox(): HTMLElement {
       { style: { flex: '1' } },
       h('div', { class: 'section-label' }, 'Keyboard shortcuts'),
       h('dl', null, shortcutList(SIDEBAR).flatMap(([keys, what]) => [h('dt', null, keys), h('dd', null, what)])),
-      h('div', { class: 'section-label' }, 'In the Tidy up with AI review'),
+      h('div', { class: 'section-label' }, 'In the Triage with AI review'),
       h('dl', null, reviewShortcutList().flatMap(([keys, what]) => [h('dt', null, keys), h('dd', null, what)])),
       h('div', { class: 'hint' }, 'They work while the focus is in this panel, and not while you type in a field (except Esc and Cmd/Ctrl+Enter).')
     ),
@@ -4043,7 +4047,7 @@ function run(action: KeyAction, step?: TriageStep, review?: ReviewStep): void {
 
 /** The task the keys act on: the one under the cursor, else the open one. */
 function keyTask(): Task | null {
-  // The Tidy up with AI review covers the list: the keys act only on the task open beside it.
+  // The Triage with AI review covers the list: the keys act only on the task open beside it.
   if (state.aiTriage) return selectedTask()
   return state.tasks.find((t) => t.id === state.cursor) ?? selectedTask()
 }

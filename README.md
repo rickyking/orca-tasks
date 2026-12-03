@@ -47,13 +47,13 @@ within a couple of seconds, and when you tick one off the bot sees that too.
   the task under the cursor). It stays open, so priority, then start, then due is one click each.
   Every one-click day shows its date and weekday (`Tue 2026-12-01`); a date picker and Clear are
   beside them. See [Quick triage](docs/reference.md#quick-triage).
-- **Tidy up with AI.** One button asks Claude Code which open tasks look like duplicates, and,
+- **Triage with AI.** One button asks Claude Code which open tasks look like duplicates, and,
   per task in To Do, for a priority, a start day (spread over the days), a due day only where the
   task's own text gives one, a move to Pending, a project, or a flag to close it, each with a
   reason. One review shows the duplicates to merge, then the changes (before → after): accept,
   merge, edit, skip, mark done or delete each, or accept all the changes shown, and undo one
   action or the whole run, by mouse or by keys. Nothing changes until you accept. See
-  [Tidy up with AI](#tidy-up-with-ai).
+  [Triage with AI](#triage-with-ai).
 - **Manual or smart order.** Within each status you drag tasks into your own order, or switch the
   view to the smart order (see [Smart order](#smart-order)). The sidebar's list, the board's list
   and the board's columns each keep their own choice, and your manual order stays as you left it.
@@ -71,7 +71,7 @@ within a couple of seconds, and when you tick one off the bot sees that too.
   opening the task: pick one and the task goes to that bot's Home Chat, or to a workspace in that
   project, and moves to In Progress.
 - **Merge duplicates.** Pick tasks to fold into one. Notes, sources, tags and history come along,
-  and the merge can be undone. **Tidy up with AI** finds likely duplicates for you, and nothing
+  and the merge can be undone. **Triage with AI** finds likely duplicates for you, and nothing
   merges until you confirm.
 - **A CLI for agents.** `orca-tasks` can list, add, edit, complete, hold, send and merge tasks,
   with JSON output, stable ids and documented exit codes.
@@ -86,16 +86,16 @@ within a couple of seconds, and when you tick one off the bot sees that too.
 
 Everything is described in detail in the [reference](docs/reference.md).
 
-## Tidy up with AI
+## Triage with AI
 
-![The board's toolbar with its Tidy up with AI button](docs/screenshots/tidy-action-light.png)
+![The board's toolbar with its Triage with AI button](docs/screenshots/ai-triage-action-light.png)
 
-*One button in the top area: ✦ in the sidebar, **Tidy up with AI** on the board.*
+*One button in the top area: ✦ in the sidebar, **Triage with AI** on the board.*
 
-**Tidy up with AI** asks Claude Code two things at once: which open tasks look like duplicates,
+**Triage with AI** asks Claude Code two things at once: which open tasks look like duplicates,
 and what to set on each task in To Do. It shows one review in place of the list or the board:
 the duplicates first, then the changes. While Claude Code works, the panel shows how long it has
-taken; **Cancel** stops it. Since 1.0.0 it replaces both Triage with AI and Suggest merges.
+taken; **Cancel** stops it. Since 1.0.0 it also finds the duplicates Suggest merges used to (1.0.0 called it Tidy up with AI).
 
 - **A duplicate row** names the task to keep and the ones to fold into it (with their sources),
   what the kept task's due day and priority become, a one-line reason and a confidence, with
@@ -114,7 +114,7 @@ taken; **Cancel** stops it. Since 1.0.0 it replaces both Triage with AI and Sugg
   delete** (an empty test task, one its own text calls obsolete); only your press deletes it.
 - **Accept all shown** takes every change row still waiting, in one write. It never merges, marks
   done or deletes: duplicates are merged one row at a time. Rows stay where they are when acted
-  on. **Undo last tidy-up** puts back everything accepted, merged, marked done and deleted from
+  on. **Undo last triage** puts back everything accepted, merged, marked done and deleted from
   the run, in one step.
 - **⌘Z (Ctrl+Z) undoes one action at a time**: a merge, an accept, an edit accepted, a skip or
   restore, Done or a delete (a deleted task comes back with its id, fields, notes and place), and
@@ -134,7 +134,7 @@ taken; **Cancel** stops it. Since 1.0.0 it replaces both Triage with AI and Sugg
 - **Leave and come back**: the run goes on while the panel is hidden, and the review comes back as
   you left it while rows still wait. After **Close**, the button offers them: **Review (N
   waiting)** on the board, ✦ with the count in the sidebar.
-- Each accepted change adds a line to its task's notes: `AI tidy-up Tue 2026-12-01: priority
+- Each accepted change adds a line to its task's notes: `AI triage Tue 2026-12-01: priority
   high, start Wed 2026-12-02`.
 - **Keys.** Each button shows its key. ↓ ↑ or J K move a ring between the rows still to decide
   (Home and End: the first and last waiting row); then:
@@ -147,7 +147,7 @@ taken; **Cancel** stops it. Since 1.0.0 it replaces both Triage with AI and Sugg
   | X | Mark the task done; on a duplicate row, merge, then mark the kept task done |
   | Delete or ⌫ | Delete the task (on a duplicate row, the other copies): asks once in the row; again or Enter deletes, Esc keeps it |
   | Shift+A | Accept all shown, after a confirm (Shift+A again or Enter) |
-  | U | Undo last tidy-up, after a confirm (U again or Enter) |
+  | U | Undo last triage, after a confirm (U again or Enter) |
   | ⌘Z or Ctrl+Z | Undo the last action in the review, one at a time |
   | ⇧⌘Z, Ctrl+Shift+Z or Ctrl+Y | Redo it |
   | Esc | Answer No, leave the editor, or close the review |
@@ -156,31 +156,31 @@ taken; **Cancel** stops it. Since 1.0.0 it replaces both Triage with AI and Sugg
   come back, never while you type in a field; with a task's details open beside the review, the
   keys act on that task while the focus is in its details.
 
-![The review: two duplicate rows first, then the changes as before → after, one merged, one accepted, one marked done, one skipped, and the focused row's editor waiting for a due day](docs/screenshots/tidy-review-light.png)
+![The review: two duplicate rows first, then the changes as before → after, one merged, one accepted, one marked done, one skipped, and the focused row's editor waiting for a due day](docs/screenshots/ai-triage-review-light.png)
 
-*The review: the duplicates first, then the changes, each with Accept (Merge), Edit, Skip, Done and Delete and their keys; Accept all shown and Undo last tidy-up at the top.*
+*The review: the duplicates first, then the changes, each with Accept (Merge), Edit, Skip, Done and Delete and their keys; Accept all shown and Undo last triage at the top.*
 
-![A run in progress shown again after leaving the panel and coming back](docs/screenshots/tidy-running-dark.png)
+![A run in progress shown again after leaving the panel and coming back](docs/screenshots/ai-triage-running-dark.png)
 
 *Leave and come back: a run still going shows its progress again, then its review.*
 
-![The board's toolbar offering the closed review's waiting rows: Review (6 waiting)](docs/screenshots/tidy-waiting-light.png)
+![The board's toolbar offering the closed review's waiting rows: Review (6 waiting)](docs/screenshots/ai-triage-waiting-light.png)
 
 *After Close, the button offers the rows still waiting.*
 
 From a terminal or an agent:
 
 ```sh
-orca-tasks tidy                             # print the duplicates and the changes; changes nothing
-orca-tasks apply-tidy t-k3m9x2pa t-8fh2     # apply these changes (--all: every change, never a merge)
-orca-tasks apply-tidy t-k3m9 --merge        # merge the duplicate group t-k3m9 is in
-orca-tasks apply-tidy t-8fh2 --done         # mark it done (--delete: delete it)
-orca-tasks apply-tidy --undo                # put back what the last apply changed
+orca-tasks suggest-triage                             # print the duplicates and the changes; changes nothing
+orca-tasks apply-triage t-k3m9x2pa t-8fh2     # apply these changes (--all: every change, never a merge)
+orca-tasks apply-triage t-k3m9 --merge        # merge the duplicate group t-k3m9 is in
+orca-tasks apply-triage t-8fh2 --done         # mark it done (--delete: delete it)
+orca-tasks apply-triage --undo                # put back what the last apply changed
 ```
 
-`suggest-triage`, `apply-triage` and `suggest-merges` still work for bots and scripts written
-before 1.0.0: the first two are the same commands, and `suggest-merges` prints the duplicates
-alone.
+`tidy` and `apply-tidy`, the names 1.0.0 gave these commands, still work as the same commands,
+and `suggest-merges` prints the duplicates alone, for bots and scripts written for earlier
+versions.
 
 What Claude Code gets is listed under [Privacy](#privacy).
 
@@ -242,7 +242,7 @@ used often stays one click or one key away:
 | | Sidebar | Board, 1100 px and wider | Board, narrower (a floating workspace beside other windows) |
 | --- | --- | --- | --- |
 | Rows | 2 | 1 | 2 |
-| First row | quick add, **Board ▾** | List \| Board, quick add, search, Show, project, overdue, the counts, **Tidy up with AI**, **⋯** | List \| Board, quick add, **Tidy up with AI**, **⋯** |
+| First row | quick add, **Board ▾** | List \| Board, quick add, search, Show, project, overdue, the counts, **Triage with AI**, **⋯** | List \| Board, quick add, **Triage with AI**, **⋯** |
 | Second row | Show, overdue, the counts, ✦, **⋯** | | search, Show, project, overdue, the counts |
 
 - **Quick add** shows a short example; its tooltip has the whole syntax (`!high @project #tag
@@ -299,7 +299,7 @@ as a hint until you rename the tab or dismiss the hint.
 - **macOS or Linux.** The CLI is a POSIX shell script; Windows is not supported.
 - Optional: Orca bots, for **Send to a bot**. A Git project in Orca, for **Send to the project**.
   Claude Code (`npm install -g @anthropic-ai/claude-code`, then sign in once with `claude`), for
-  **Tidy up with AI**.
+  **Triage with AI**.
 
 ## Install
 
@@ -349,13 +349,13 @@ Besides the capabilities, the worker runs two programs on your machine:
 
 - **Orca's CLI (`orca`)**, for bots: `orca bot list`, `orca bot chats`, `orca agent read`, and
   `orca orchestration send --to bot:<name>` (only when you send).
-- **Claude Code (`claude`)**, for **Tidy up with AI**, only when you press it (see Privacy).
+- **Claude Code (`claude`)**, for **Triage with AI**, only when you press it (see Privacy).
 
 ## Privacy
 
 - **Your tasks stay on your machine** in `~/.orca-tasks/` (below). The plugin makes no network
   requests of its own and has no analytics.
-- **Tidy up with AI** runs `claude --print` as a child process, with no tools, no MCP servers and
+- **Triage with AI** runs `claude --print` as a child process, with no tools, no MCP servers and
   no saved session: once for the duplicates and once per 40 tasks for the changes. For the
   duplicates it gives Claude Code the open tasks (at most 300, the most recently changed): their
   id, title, notes (the first 1,000 characters), sources, tags, project, due day and status. For
@@ -366,7 +366,7 @@ Besides the capabilities, the worker runs two programs on your machine:
   start or are due on each day; your project names; and the names of your hold, done and
   cancelled statuses. **Claude Code sends that prompt to Anthropic's API** under your own Claude
   Code sign-in and settings, as it does any prompt you give it. Nothing is sent until you press
-  **Tidy up with AI** or run `orca-tasks tidy` (or `suggest-merges`). Without Claude Code it says
+  **Triage with AI** or run `orca-tasks suggest-triage` (or `suggest-merges`). Without Claude Code it says
   so and does nothing.
 - **Send to a bot** gives the task (title, due, priority, project, tags, status, source, id, and
   the notes unless you leave them out) to that Orca bot, as any `orca orchestration send` does.
@@ -440,8 +440,8 @@ orca-tasks list --not-started --json        # planned to start after the run dat
 orca-tasks done t-k3m9x2pa --json
 orca-tasks hold t-k3m9x2pa --on "Bob's review" --json
 orca-tasks send t-k3m9x2pa --to Orca --dry-run           # what a bot would get
-orca-tasks tidy --json                      # Claude Code's duplicates and To Do changes; changes nothing
-orca-tasks apply-tidy --all --json          # apply that run's changes (apply-tidy --undo to put back)
+orca-tasks suggest-triage --json                      # Claude Code's duplicates and To Do changes; changes nothing
+orca-tasks apply-triage --all --json          # apply that run's changes (apply-triage --undo to put back)
 orca-tasks help                             # every command and option
 ```
 
@@ -464,7 +464,7 @@ triage menu, 1 2 3 4 0 set the priority, S or D then 1 2 3 M W set the start or 
 the order, Esc closes, Cmd+[ goes back (closes what is on top, then the view before), Cmd+] goes forward, and ?
 lists them all. ⌘Z (Ctrl+Z) takes back the last change made from a task's status menu or quick
 triage (status, priority, start, due, Done), one at a time, and ⇧⌘Z (Ctrl+Shift+Z, Ctrl+Y) redoes
-it. The Tidy up with AI review has keys of its own (see [Tidy up with AI](#tidy-up-with-ai)).
+it. The Triage with AI review has keys of its own (see [Triage with AI](#triage-with-ai)).
 See [Shortcuts](docs/reference.md#shortcuts).
 
 **Tip: a mouse's back button.** Orca does not pass the mouse's back and forward buttons (buttons 4
@@ -486,7 +486,7 @@ Everything is in `~/.orca-tasks/`:
 | `reminders.json` | Due and start reminders already shown, so a restart does not repeat them. |
 | `send-prefs.json` | The send forms' last choices per project (never the instruction). |
 | `merge-dismissed.json` | Duplicate groups you skipped (or dismissed before 1.0.0): not suggested again. |
-| `triage-suggestions.json` | The last Tidy up with AI run and your review of it, for `orca-tasks apply-tidy`. |
+| `triage-suggestions.json` | The last Triage with AI run and your review of it, for `orca-tasks apply-triage`. |
 | `ui-state.json` | What the panel and the board were showing. |
 | `bin/`, `cli/` | The installed CLI. |
 

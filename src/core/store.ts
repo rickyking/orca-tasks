@@ -427,7 +427,7 @@ export class TaskStore {
     })
   }
 
-  /** Applies accepted Tidy up with AI suggestions and merges (core/triage-apply.ts) in one write;
+  /** Applies accepted Triage with AI suggestions and merges (core/triage-apply.ts) in one write;
    *  what they were before is kept so `undoTriage` puts them back. */
   async applyTriage(run: string, items: readonly TriageItem[], runDate: string): Promise<ApplyResult> {
     const orca = await Promise.resolve(this.orcaProjects()).catch(() => [] as readonly OrcaProject[])
@@ -458,20 +458,20 @@ export class TaskStore {
     await writeJson(join(this.home, LIST_HISTORY_FILE), history)
   }
 
-  /** Undoes the last accepted Tidy up with AI: puts each task it changed back as it was, and each
+  /** Undoes the last accepted Triage with AI: puts each task it changed back as it was, and each
    *  task it deleted back at its place, except a task deleted or changed since (named in `kept`). */
   async undoTriage(): Promise<{ run: string; restored: Task[]; kept: { id: string; reason: string }[] }> {
     return this.mutate((file) => {
       const last = file.last_triage
-      if (!last || !Array.isArray(last.entries) || last.entries.length === 0) throw new TaskInputError('there is no Tidy up with AI change to undo')
+      if (!last || !Array.isArray(last.entries) || last.entries.length === 0) throw new TaskInputError('there is no Triage with AI change to undo')
       file.last_triage = null
       return { run: last.run, ...restoreEntries(file, last.entries) }
     })
   }
 
-  /** Undoes one action of the last accepted Tidy up with AI (⌘Z in the review): puts the tasks of
+  /** Undoes one action of the last accepted Triage with AI (⌘Z in the review): puts the tasks of
    *  `items` (of `run`) back as they were before it, as undoTriage does, and leaves the run's other
-   *  changes for Undo last tidy-up. A duplicate group goes back whole or not at all: when one of
+   *  changes for Undo last triage. A duplicate group goes back whole or not at all: when one of
    *  its tasks cannot be put back, none of them is. `kept` names items by their id (a group by its
    *  row's key). */
   async undoTriageItems(run: string, items: readonly TriageItem[]): Promise<{ run: string; restored: Task[]; kept: { id: string; reason: string }[] }> {

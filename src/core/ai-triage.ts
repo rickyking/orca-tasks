@@ -1,4 +1,4 @@
-// Tidy up with AI (AI triage until 1.0.0): one run asks Claude Code two things at once.
+// Triage with AI (called Triage with AI in 1.0.0): one run asks Claude Code two things at once.
 // - Duplicates: which open tasks (every status) look like one task (suggest.ts, the prompt Suggest
 //   merges used before 1.0.0), as groups with the task to keep. Groups the person skipped in the
 //   run before, or dismissed before 1.0.0, are not suggested again (merge-dismissed.json).
@@ -6,7 +6,7 @@
 //   start day, a due day (only one the task's own text gives), a move to a hold status (with what it
 //   waits on), a project, or a flag to close or delete it.
 // Nothing is changed here: the person accepts suggestions and merges groups (the panel's review,
-// or `orca-tasks apply-tidy`), and the store applies them as an edit or a merge would
+// or `orca-tasks apply-triage`), and the store applies them as an edit or a merge would
 // (store.applyTriage); a task is deleted only when the person presses Delete (or passes --delete).
 //
 // The agent runs as suggest.ts runs it (runAgent): `claude --print` once for the duplicates and
@@ -23,7 +23,7 @@
 // Its answer is checked strictly: unknown task ids, statuses or projects, a start after the due,
 // a day before the run date, a day that is not an exact date, and a due day without a quote from
 // the task's own text are dropped with a warning; a reply that is not the JSON asked for is an
-// error. The last run is kept in `<home>/triage-suggestions.json` for `apply-tidy`.
+// error. The last run is kept in `<home>/triage-suggestions.json` for `apply-triage`.
 
 import { readJson, writeJson } from './json-file.ts'
 import { join } from 'node:path'
@@ -31,7 +31,7 @@ import { addDays, dayTime, dayWithWeekday, isDay } from './dates.ts'
 import { findStatus, firstOfKind, resolveStatus } from './statuses.ts'
 import { agentNotes, AGENT_NAME, confidenceOf, dismissSuggestion, jsonIn, runAgent, SuggestError, suggestMerges, type AgentOptions } from './suggest.ts'
 import { currentStatus, isClosed, sourcesOf } from './tasks.ts'
-import { BATCH_SIZE, mergeKey, patchReview, reviewOf, reviewOrder, stampsOf, type ReviewPatch, type TidyMerge, type TriageChanges, type TriageResult, type TriageReview, type TriageSuggestion } from './triage-view.ts'
+import { BATCH_SIZE, mergeKey, patchReview, reviewOf, reviewOrder, stampsOf, type ReviewPatch, type MergeGroup, type TriageChanges, type TriageResult, type TriageReview, type TriageSuggestion } from './triage-view.ts'
 
 export * from './triage-view.ts'
 import { PRIORITIES, type Priority, type StatusDef, type Task } from './types.ts'
@@ -334,7 +334,7 @@ export async function rememberSkipped(home: string): Promise<void> {
 
 /** The open tasks that look like duplicates, as the review's groups, without those dismissed;
  *  `ran`: Claude Code was asked (there were two open tasks or more). */
-export async function findDuplicates(tasks: readonly Task[], home: string, options: AgentOptions): Promise<{ merges: TidyMerge[]; warnings: string[]; ran: boolean }> {
+export async function findDuplicates(tasks: readonly Task[], home: string, options: AgentOptions): Promise<{ merges: MergeGroup[]; warnings: string[]; ran: boolean }> {
   const found = await suggestMerges(tasks, home, options)
   const warnings = found.leftOut ? [`${found.leftOut} older open tasks were left out of the duplicates (at most ${found.considered} at a time).`] : []
   const stamps = stampsOf(tasks)
@@ -391,7 +391,7 @@ async function suggestChanges(tasks: readonly Task[], statuses: readonly StatusD
   return { suggestions: reviewOrder(suggestions), warnings, considered: inputs.length, batches: batches.length }
 }
 
-/** Keeps the last run, for `apply-tidy`. */
+/** Keeps the last run, for `apply-triage`. */
 export async function saveTriage(home: string, result: TriageResult): Promise<void> {
   await writeJson(join(home, TRIAGE_FILE), result, 2)
 }

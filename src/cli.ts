@@ -7,7 +7,7 @@ import { BotError, botChoices, defaultBot, handoffBody, handoffSubject, listBots
 import { checklist } from './core/checklist.ts'
 import { keeperOf, type MergeChoices } from './core/merge.ts'
 import { agentFromEnv, SuggestError, suggestMerges } from './core/suggest.ts'
-import { BATCH_SIZE, changeItem, changeRows, changeReview, emptyReview, markApplied, markRestored, mergeItem, readTriage, rememberSkipped, reviewOf, shownDay, saveTriage, suggestTriage, type MergeMode, type TidyMerge, type TriageChanges, type TriageResult } from './core/ai-triage.ts'
+import { BATCH_SIZE, changeItem, changeRows, changeReview, emptyReview, markApplied, markRestored, mergeItem, readTriage, rememberSkipped, reviewOf, shownDay, saveTriage, suggestTriage, type MergeMode, type MergeGroup, type TriageChanges, type TriageResult } from './core/ai-triage.ts'
 import { projectPrompt, projectTarget, workspaceName } from './core/project-send.ts'
 import { createWorkspaceWithCli } from './core/workspace-cli.ts'
 import { formatLine, parseLine } from './core/line.ts'
@@ -19,7 +19,7 @@ import { StoreError, TaskStore, type TriageItem } from './core/store.ts'
 import { activeHandoff, filterTasks, findTask, isClosed, lastChat, TaskInputError, TaskNotFoundError } from './core/tasks.ts'
 import { PRIORITIES, PROJECT_AGENTS, SEND_TYPES, type ProjectAgent, STATUS_COLORS, STATUS_KINDS, STATUSES, VIEWS, type NewTask, type SendType, type StatusColor, type StatusDef, type StatusKind, type TaskStatus, type Priority, type Task, type TaskFilter, type TaskPatch, type View } from './core/types.ts'
 
-export const VERSION = '1.0.0'
+export const VERSION = '1.0.1'
 
 export interface CliIo {
   stdout: (text: string) => void
@@ -62,18 +62,18 @@ Commands
                            whose first prompt is the task, and record it on the task
   merge <keep> <id...>     Merge duplicate tasks into <keep>: the others are cancelled and point
                            to it (--dry-run shows what it would do; merge --undo undoes the last)
-  tidy                     Tidy up with AI: ask Claude Code which open tasks look like duplicates,
+  suggest-triage           Triage with AI: ask Claude Code which open tasks look like duplicates,
                            and, per To Do task, a priority, start day, due day (only one its own
                            text gives), a move to Pending, a project, or a flag to close or delete
-                           it, each with a reason and a confidence. Changes nothing (see Tidy up
-                           with AI below). suggest-triage is the same command
-  apply-tidy <id...>       Apply the last tidy run's suggestions for these tasks (--all: every
-                           one; --done, --delete: mark done or delete these tasks instead; --merge:
-                           merge the duplicate groups they are in); apply-tidy --undo undoes the
-                           last applied, merged and deleted tasks included. apply-triage is the
-                           same command
-  suggest-merges           The duplicates part of tidy alone: prints each group with the task to
-                           keep, a reason, a confidence and its merge command. Merges nothing
+                           it, each with a reason and a confidence. Changes nothing (see Triage
+                           with AI below). tidy is the same command
+  apply-triage <id...>     Apply the last suggest-triage run's suggestions for these tasks (--all:
+                           every one; --done, --delete: mark done or delete these tasks instead;
+                           --merge: merge the duplicate groups they are in); apply-triage --undo
+                           undoes the last applied, merged and deleted tasks included. apply-tidy
+                           is the same command
+  suggest-merges           The duplicates part of suggest-triage alone: prints each group with
+                           the task to keep, a reason, a confidence and its merge command
   bot-status <id>          The bot a task was sent to: its chat's state and latest reply
   take-back <id>           Take a task back from the bot it was sent to
   path                     Print where the list, its lock and the inbox live
@@ -173,23 +173,23 @@ Merge (merge <keep> <id...>)
   --dry-run                Print what the merge would do, and change nothing
   --undo                   Undo the latest merge (only if none of its tasks changed since)
 
-Tidy up with AI (tidy, apply-tidy; suggest-triage and apply-triage are the same commands)
-  --state <status>         tidy: suggest changes for this status instead of To Do
-  --limit <n>              tidy: at most n tasks per Claude Code run (default ${BATCH_SIZE}); more
+Triage with AI (suggest-triage, apply-triage; tidy and apply-tidy are the same commands)
+  --state <status>         suggest-triage: suggest changes for this status instead of To Do
+  --limit <n>              suggest-triage: at most n tasks per Claude Code run (default ${BATCH_SIZE}); more
                            go in batches, each told the days the earlier ones planned
-  --timeout <seconds>      tidy, suggest-merges: how long each run may take (default 180)
-  --no-duplicates          tidy: do not look for duplicates
-  --all                    apply-tidy: every suggested change of the last run (never a merge, a
+  --timeout <seconds>      suggest-triage, suggest-merges: how long each run may take (default 180)
+  --no-duplicates          suggest-triage: do not look for duplicates
+  --all                    apply-triage: every suggested change of the last run (never a merge, a
                            close without --confirm-close, a done or a delete)
-  --confirm-close          apply-tidy: also move the tasks flagged Done or Cancelled
-  --done                   apply-tidy <id...>: mark these tasks done instead (as done does; only
+  --confirm-close          apply-triage: also move the tasks flagged Done or Cancelled
+  --done                   apply-triage <id...>: mark these tasks done instead (as done does; only
                            with ids); with --merge, merge and mark the kept task done
-  --delete                 apply-tidy <id...>: delete these tasks instead (as rm does; only with
+  --delete                 apply-triage <id...>: delete these tasks instead (as rm does; only with
                            ids); with --merge, delete the group's other tasks without merging
-  --merge                  apply-tidy <id...>: merge the duplicate groups of the last run these
+  --merge                  apply-triage <id...>: merge the duplicate groups of the last run these
                            tasks are in, as suggested (the earliest due day, the highest priority;
                            orca-tasks merge chooses otherwise)
-  --undo                   apply-tidy: put back the tasks the last apply changed, merged or deleted
+  --undo                   apply-triage: put back the tasks the last apply changed, merged or deleted
                            (a task changed since stays as it is)
   Claude Code gets, and only gets: for the duplicates, the open tasks' (at most 300) id, title,
   notes (first 1000 characters), sources, tags, project, due day and status; for the changes, the
@@ -200,7 +200,7 @@ Tidy up with AI (tidy, apply-tidy; suggest-triage and apply-triage are the same 
   with no tools, no MCP servers and no saved session. Its answer is checked: unknown ids,
   statuses or projects, a day in the past or not exact, a start after the due, and a due day
   without the task's own words for it are dropped with a warning. Applied changes go through the
-  same path as edit, and each task gets a line in its notes: "AI tidy-up <day>: priority high,
+  same path as edit, and each task gets a line in its notes: "AI triage <day>: priority high,
   start Wed 2026-12-02"; merges go through the same path as merge. A duplicate group skipped in
   the panel is not suggested again. The last run is kept in triage-suggestions.json beside the
   data.
@@ -284,8 +284,8 @@ const SPECS: Record<string, OptionSpec> = {
   send: { to: 'value', chat: 'value', note: 'value', 'dry-run': 'flag', by: 'value', type: 'value', 'no-notes': 'flag', state: 'value', 'keep-state': 'flag', 'to-project': 'flag', agent: 'value', open: 'flag' },
   merge: { due: 'value', priority: 'value', created: 'value', 'dry-run': 'flag', undo: 'flag' },
   'suggest-merges': { timeout: 'value' },
-  tidy: { timeout: 'value', state: 'value', limit: 'value', 'no-duplicates': 'flag' },
-  'apply-tidy': { all: 'flag', 'confirm-close': 'flag', undo: 'flag', done: 'flag', delete: 'flag', merge: 'flag' },
+  'suggest-triage': { timeout: 'value', state: 'value', limit: 'value', 'no-duplicates': 'flag' },
+  'apply-triage': { all: 'flag', 'confirm-close': 'flag', undo: 'flag', done: 'flag', delete: 'flag', merge: 'flag' },
   statuses: { name: 'value', kind: 'value', color: 'value', position: 'value', 'move-to': 'value' },
   'bot-status': {},
   'take-back': {},
@@ -301,9 +301,9 @@ const ALIASES: Record<string, string> = {
   update: 'edit',
   delete: 'rm',
   remove: 'rm',
-  // The names before 1.0.0, kept for bots and scripts.
-  'suggest-triage': 'tidy',
-  'apply-triage': 'apply-tidy'
+  // The names 1.0.0 shipped, kept for bots and scripts.
+  tidy: 'suggest-triage',
+  'apply-tidy': 'apply-triage'
 }
 
 function parseArgs(args: readonly string[], spec: OptionSpec): Parsed {
@@ -814,8 +814,8 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
         out(result, [head, ...lines, ...tail].join('\n'))
         return 0
       }
-      case 'tidy': {
-        if (positional.length > 0) throw new UsageError('tidy takes no arguments: orca-tasks tidy [--state <status>] [--limit <n>] [--timeout <seconds>] [--no-duplicates] [--json]')
+      case 'suggest-triage': {
+        if (positional.length > 0) throw new UsageError('suggest-triage takes no arguments: orca-tasks suggest-triage [--state <status>] [--limit <n>] [--timeout <seconds>] [--no-duplicates] [--json]')
         const timeoutText = str(options, 'timeout')
         const seconds = timeoutText === undefined ? undefined : Number(timeoutText)
         if (seconds !== undefined && (!Number.isFinite(seconds) || seconds <= 0)) throw new UsageError('--timeout must be a number of seconds')
@@ -837,24 +837,24 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
           ...(seconds ? { timeoutMs: seconds * 1000 } : {}),
           onBatch: (n, of) => (of > 1 && !wantsJson ? io.stderr(`Batch ${n} of ${of}…\n`) : undefined)
         })
-        // Kept closed: the panel offers it on its Tidy up with AI button, it does not open by itself.
+        // Kept closed: the panel offers it on its Triage with AI button, it does not open by itself.
         await saveTriage(store.home, { ...result, review: emptyReview(false) })
         if (!wantsJson) for (const warning of result.warnings) io.stderr(`orca-tasks: warning: ${warning}\n`)
         out(result, triageText(result, known, file.tasks))
         return 0
       }
-      case 'apply-tidy': {
+      case 'apply-triage': {
         // The tasks are changed already; the review's marks only follow, so a failure is a warning.
         const warnReview = (error: unknown) => io.stderr(`orca-tasks: warning: the review could not be updated: ${error instanceof Error ? error.message : String(error)}\n`)
         if (options.undo) {
-          if (positional.length > 0 || options.all) throw new UsageError('apply-tidy --undo takes no ids')
-          if (options.done || options.delete || options.merge || options['confirm-close']) throw new UsageError('apply-tidy --undo takes no --done, --delete, --merge or --confirm-close')
+          if (positional.length > 0 || options.all) throw new UsageError('apply-triage --undo takes no ids')
+          if (options.done || options.delete || options.merge || options['confirm-close']) throw new UsageError('apply-triage --undo takes no --done, --delete, --merge or --confirm-close')
           const { run: undone, restored, kept } = await store.undoTriage()
           await changeReview(store.home, undone, (review, last) => markRestored(review, restored.map((t) => t.id), last.merges)).catch(warnReview)
-          out({ restored, kept }, [`Put back ${restored.length} task${restored.length === 1 ? '' : 's'} as they were before Tidy up with AI:`, ...restored.map(describe), ...kept.map((k) => `Kept ${k.id}: ${k.reason}`)].join('\n'))
+          out({ restored, kept }, [`Put back ${restored.length} task${restored.length === 1 ? '' : 's'} as they were before Triage with AI:`, ...restored.map(describe), ...kept.map((k) => `Kept ${k.id}: ${k.reason}`)].join('\n'))
           return 0
         }
-        if (positional.length === 0 && !options.all) throw new UsageError('apply-tidy takes task ids, or --all: orca-tasks apply-tidy <id...> [--done | --delete | --merge [--done | --delete]] | --all [--confirm-close]')
+        if (positional.length === 0 && !options.all) throw new UsageError('apply-triage takes task ids, or --all: orca-tasks apply-triage <id...> [--done | --delete | --merge [--done | --delete]] | --all [--confirm-close]')
         if (positional.length > 0 && options.all) throw new UsageError('give task ids or --all, not both')
         if (options.done && options.delete) throw new UsageError('--done and --delete do not go together')
         for (const flag of ['done', 'delete', 'merge'] as const) {
@@ -863,15 +863,15 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
           if (options['confirm-close']) throw new UsageError(`--${flag} and --confirm-close do not go together`)
         }
         const last = await readTriage(store.home)
-        if (!last) throw new TaskInputError('there is no Tidy up with AI run to apply; run orca-tasks tidy first')
+        if (!last) throw new TaskInputError('there is no Triage with AI run to apply; run orca-tasks suggest-triage first')
         const { tasks } = await store.read()
         const fullIds = positional.map((id) => findTask(tasks, id).id)
         const review = reviewOf(last)
         if (options.merge) {
-          const groups: TidyMerge[] = []
+          const groups: MergeGroup[] = []
           for (const id of fullIds) {
             const group = (last.merges ?? []).find((m) => m.ids.includes(id))
-            if (!group) throw new TaskInputError(`the last Tidy up with AI run has no duplicate group with ${id}`)
+            if (!group) throw new TaskInputError(`the last Triage with AI run has no duplicate group with ${id}`)
             if (!groups.includes(group)) groups.push(group)
           }
           const mode: MergeMode = options.done ? 'done' : options.delete ? 'delete' : 'merge'
@@ -879,12 +879,12 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
           await changeReview(store.home, last.run, (r) => markApplied(r, result)).catch(warnReview)
           const verb = mode === 'delete' ? 'Deleted the other tasks of' : mode === 'done' ? 'Merged and marked done' : 'Merged'
           const lines = result.merges.map((m) => `${verb} ${groups.find((g) => g.key === m.id)?.ids.length ?? 0} tasks into ${describe(m.keeper)}`)
-          out({ merges: result.merges, skipped: result.skipped }, [...lines, ...result.skipped.map((k) => `Skipped ${k.id}: ${k.reason}`), result.merges.length ? 'Undo with: orca-tasks apply-tidy --undo' : ''].filter(Boolean).join('\n'))
+          out({ merges: result.merges, skipped: result.skipped }, [...lines, ...result.skipped.map((k) => `Skipped ${k.id}: ${k.reason}`), result.merges.length ? 'Undo with: orca-tasks apply-triage --undo' : ''].filter(Boolean).join('\n'))
           return result.merges.length === 0 && result.skipped.length > 0 ? 1 : 0
         }
         const wanted = options.all ? last.suggestions : fullIds.map((full) => {
           const found = last.suggestions.find((s) => s.id === full)
-          if (!found) throw new TaskInputError(`the last Tidy up with AI run has no suggestion for ${full}${(last.merges ?? []).some((m) => m.ids.includes(full)) ? ' (it is in a duplicate group: add --merge)' : ''}`)
+          if (!found) throw new TaskInputError(`the last Triage with AI run has no suggestion for ${full}${(last.merges ?? []).some((m) => m.ids.includes(full)) ? ' (it is in a duplicate group: add --merge)' : ''}`)
           return found
         })
         const items: TriageItem[] = options.delete
@@ -899,9 +899,9 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
         const { applied, done, deleted, skipped } = await store.applyTriage(last.run, items, last.run_date)
         await changeReview(store.home, last.run, (review) => markApplied(review, { applied, done, deleted })).catch(warnReview)
         const plural = (n: number) => `${n} task${n === 1 ? '' : 's'}`
-        const head = options.delete ? `Deleted ${plural(deleted.length)} with Tidy up with AI:` : options.done ? `Marked ${plural(done.length)} done with Tidy up with AI:` : `Applied Tidy up with AI to ${plural(applied.length)}:`
+        const head = options.delete ? `Deleted ${plural(deleted.length)} with Triage with AI:` : options.done ? `Marked ${plural(done.length)} done with Triage with AI:` : `Applied Triage with AI to ${plural(applied.length)}:`
         const changed = applied.length + done.length + deleted.length
-        out({ applied, done, deleted, skipped }, [head, ...applied.map(describe), ...done.map(describe), ...deleted.map((t) => `Deleted ${describe(t)}`), ...skipped.map((k) => `Skipped ${k.id}: ${k.reason}`), changed ? 'Undo with: orca-tasks apply-tidy --undo' : ''].filter(Boolean).join('\n'))
+        out({ applied, done, deleted, skipped }, [head, ...applied.map(describe), ...done.map(describe), ...deleted.map((t) => `Deleted ${describe(t)}`), ...skipped.map((k) => `Skipped ${k.id}: ${k.reason}`), changed ? 'Undo with: orca-tasks apply-triage --undo' : ''].filter(Boolean).join('\n'))
         return changed === 0 && skipped.length > 0 ? 1 : 0
       }
       case 'bot-status': {
@@ -1000,7 +1000,7 @@ function triageText(result: TriageResult, statuses: readonly StatusDef[], tasks:
   const name = (id: string) => statuses.find((s) => s.id === id)?.name ?? id
   const merges = result.merges ?? []
   const byId = new Map(tasks.map((t) => [t.id, t]))
-  const dupes = merges.map((m, i) => groupText(`D${i + 1}.`, m, (id) => byId.get(id), `orca-tasks apply-tidy ${m.keep} --merge`))
+  const dupes = merges.map((m, i) => groupText(`D${i + 1}.`, m, (id) => byId.get(id), `orca-tasks apply-triage ${m.keep} --merge`))
   const dupeHead = merges.length ? [`${merges.length} likely duplicate group${merges.length === 1 ? '' : 's'} among the open tasks. Nothing is merged until you apply one:`] : []
   const head = result.considered === 0
     ? `No tasks in ${result.status.name} to suggest changes for.`
@@ -1011,12 +1011,12 @@ function triageText(result: TriageResult, statuses: readonly StatusDef[], tasks:
     [
       `${i + 1}. ${s.id} "${s.title}" (${Math.round(s.confidence * 100)}%)`,
       ...changeRows(s, s.changes, name).map((r) => `   ${r.label.toLowerCase()} ${r.before} → ${r.after}${r.note ? ` (${r.note})` : ''}`),
-      s.close ? `   flag: mark ${s.close.name}? (only with apply-tidy ${s.id} ${s.close.kind === 'done' ? '--done, or with ' : ''}--confirm-close)` : '',
-      s.delete_reason ? `   flag: looks safe to delete: ${s.delete_reason} (only with apply-tidy ${s.id} --delete)` : '',
+      s.close ? `   flag: mark ${s.close.name}? (only with apply-triage ${s.id} ${s.close.kind === 'done' ? '--done, or with ' : ''}--confirm-close)` : '',
+      s.delete_reason ? `   flag: looks safe to delete: ${s.delete_reason} (only with apply-triage ${s.id} --delete)` : '',
       `   why: ${s.reason}`
     ].filter(Boolean).join('\n')
   )
-  const tail = result.suggestions.length || merges.length ? ['Apply: orca-tasks apply-tidy --all, apply-tidy <id>..., or apply-tidy <id> --merge; undo: orca-tasks apply-tidy --undo'] : []
+  const tail = result.suggestions.length || merges.length ? ['Apply: orca-tasks apply-triage --all, apply-triage <id>..., or apply-triage <id> --merge; undo: orca-tasks apply-triage --undo'] : []
   const dropped = result.warnings.length ? [`${result.warnings.length} warning${result.warnings.length === 1 ? '' : 's'} (parts of the answer dropped, or a part that did not answer).`] : []
   return [...dupeHead, ...dupes, head, ...blocks, ...tail, ...dropped].join('\n')
 }

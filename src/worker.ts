@@ -11,8 +11,8 @@
 // - sends a task to its project (a new Orca workspace with a coding agent) when the person presses
 //   Send to project, and keeps up with that workspace's agent status;
 // - merges duplicate tasks when the person confirms a merge, and undoes the latest one;
-// - asks Claude Code to tidy up (a status's tasks, and duplicates among the open ones) when the
-//   person presses Tidy up with AI, applies the suggestions and merges the person accepts, and
+// - asks Claude Code to triage (a status's tasks, and duplicates among the open ones) when the
+//   person presses Triage with AI, applies the suggestions and merges the person accepts, and
 //   undoes them;
 // - installs the `orca-tasks` CLI for agents at ~/.orca-tasks/bin/orca-tasks.
 import type { OrcaWorkerApi } from 'orca/worker'
@@ -41,7 +41,7 @@ import { writeProjectsCache } from './core/orca-projects.ts'
 import { checkNavLog, NAV_LOG_PER_MINUTE, NAV_LOG_SETTING, navLine, navStartLine } from './core/nav-log.ts'
 import type { BotOffer, ProjectOffer, ProjectPrefs, SendPrefs, TaskPaths, TriageRunning } from './protocol.ts'
 
-export const VERSION = '1.0.0'
+export const VERSION = '1.0.1'
 const TICK_MS = 2_000
 const STATUS_ITEM = 'today'
 const SIMPLE_TODO_SETTING = 'takeSimpleTodoInbox'
@@ -89,7 +89,7 @@ export interface WorkerOptions {
   floatingFolder?: string | null
   /** Runs Orca's CLI (`orca bot list`, `orca orchestration send`...); default the real one. */
   runOrca?: RunOrca
-  /** The agent Tidy up with AI runs (tests: a stand-in); default Claude Code. */
+  /** The agent Triage with AI runs (tests: a stand-in); default Claude Code. */
   suggestAgent?: { command?: string; timeoutMs?: number; env?: Record<string, string | undefined> }
 }
 
@@ -846,7 +846,7 @@ export function createWorker(options: WorkerOptions = {}) {
       return plan
     })
 
-    // Tidy up with AI: Claude Code reads the tasks of one status (core/ai-triage.ts), in batches, and
+    // Triage with AI: Claude Code reads the tasks of one status (core/ai-triage.ts), in batches, and
     // the open tasks for duplicates, and answers checked suggestions and duplicate groups. One run
     // at a time: a second press waits for the same answer.
     // Cancel stops the agent. Nothing changes until the person accepts suggestions (applyTriage).
@@ -895,11 +895,11 @@ export function createWorker(options: WorkerOptions = {}) {
           })
           .then(
             (result) => {
-              orca.log(`tidy up: ${result.suggestions.length} suggestion${result.suggestions.length === 1 ? '' : 's'} for ${result.considered} tasks in ${result.status.name}, ${result.merges?.length ?? 0} duplicate group${result.merges?.length === 1 ? '' : 's'}${result.warnings.length ? `, ${result.warnings.length} warnings` : ''}`)
+              orca.log(`triage: ${result.suggestions.length} suggestion${result.suggestions.length === 1 ? '' : 's'} for ${result.considered} tasks in ${result.status.name}, ${result.merges?.length ?? 0} duplicate group${result.merges?.length === 1 ? '' : 's'}${result.warnings.length ? `, ${result.warnings.length} warnings` : ''}`)
               return result
             },
             (error: unknown) => {
-              orca.log(`tidy up: ${errorText(error)}`)
+              orca.log(`triage: ${errorText(error)}`)
               throw agentError(error)
             }
           )
@@ -922,7 +922,7 @@ export function createWorker(options: WorkerOptions = {}) {
     orca.panels.handle('tasks.awaitTriage', async () => {
       if (triaging) return triaging.promise
       const last = await readTriage(home)
-      if (!last) throw invalid('Tidy up with AI: there is no run to show.')
+      if (!last) throw invalid('Triage with AI: there is no run to show.')
       return last
     })
 
@@ -953,7 +953,7 @@ export function createWorker(options: WorkerOptions = {}) {
       // waiting with why.
       // An apply from the review (it has a label) is one action of its history, for ⌘Z.
       await onTriageFile(() => changeReview(home, run, (review) => appliedPatch(review, result, items, typeof label === 'string' ? label : undefined))).catch(() => null)
-      orca.log(`tidy up: applied ${result.applied.length}${result.merges.length ? `, merged ${result.merges.length}` : ''}${result.done.length ? `, done ${result.done.length}` : ''}${result.deleted.length ? `, deleted ${result.deleted.length}` : ''}${result.skipped.length ? `, skipped ${result.skipped.length}` : ''}`)
+      orca.log(`triage: applied ${result.applied.length}${result.merges.length ? `, merged ${result.merges.length}` : ''}${result.done.length ? `, done ${result.done.length}` : ''}${result.deleted.length ? `, deleted ${result.deleted.length}` : ''}${result.skipped.length ? `, skipped ${result.skipped.length}` : ''}`)
       await refresh(true)
       return result
     })
@@ -969,7 +969,7 @@ export function createWorker(options: WorkerOptions = {}) {
         const kept = await changeReview(home, run, (review) => undoPatch(review, action, result.kept.map((k) => k.id)))
         return { action, restored: result.restored, kept: result.kept, review: kept?.review ?? null }
       })
-      orca.log(`tidy up: undid one action, ${answer.restored.length} task${answer.restored.length === 1 ? '' : 's'} put back`)
+      orca.log(`triage: undid one action, ${answer.restored.length} task${answer.restored.length === 1 ? '' : 's'} put back`)
       if (answer.action.items.length) await refresh(true)
       return answer
     })
@@ -983,7 +983,7 @@ export function createWorker(options: WorkerOptions = {}) {
         const kept = await changeReview(home, run, (review) => redoPatch(review, action, result ? markApplied(review, result) : undefined))
         return { action, skipped: result?.skipped ?? [], review: kept?.review ?? null }
       })
-      orca.log(`tidy up: redid one action`)
+      orca.log(`triage: redid one action`)
       if (answer.action.items.length) await refresh(true)
       return answer
     })
@@ -991,7 +991,7 @@ export function createWorker(options: WorkerOptions = {}) {
     orca.panels.handle('tasks.undoTriage', async () => {
       const result = await store.undoTriage()
       await onTriageFile(() => changeReview(home, result.run, (review, last) => markRestored(review, result.restored.map((t) => t.id), last.merges))).catch(() => null)
-      orca.log(`tidy up: undid ${result.restored.length}`)
+      orca.log(`triage: undid ${result.restored.length}`)
       await refresh(true)
       return result
     })

@@ -595,7 +595,7 @@ export function restoreEntries(file: TaskFile, entries: LastTriage['entries']): 
 export function keepTriageEntry(entries: LastTriage['entries'], entry: LastTriage['entries'][number]): void {
   const earlier = entries.findIndex((e) => e.id === entry.id)
   if (earlier === -1) return void entries.push(entry)
-  // Changed again: the run's first copy stays (Undo last tidy-up), and the copy from just before
+  // Changed again: the run's first copy stays (Undo last triage), and the copy from just before
   // this change is kept too (⌘Z takes back this change alone).
   const prev = entries[earlier]
   const next = { ...entry, before: prev.before, steps: [...(prev.steps ?? []), entry.before] }

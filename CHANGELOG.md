@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.0.1
+
+**Triage with AI again, and a review that reads cleanly in the sidebar**
+
+Updating does not ask you to approve the plugin again: the manifest changes only its version and
+its screenshots. The task file and `triage-suggestions.json` keep their format.
+
+- **The name is Triage with AI again** (1.0.0 called it Tidy up with AI): the button and its
+  tooltip, the review, its progress and notices, Undo last triage, the help, the README and the
+  reference. The feature is the same: duplicates and changes in one run and one review.
+- **CLI.** `orca-tasks suggest-triage` and `orca-tasks apply-triage` are the main names again;
+  `tidy` and `apply-tidy`, the names 1.0.0 gave them, keep working as the same commands, and
+  `suggest-merges` still prints the duplicates alone.
+- Accepted changes add `AI triage <day>: …` to a task's notes again, in place of such a line (or
+  a 1.0.0 `AI tidy-up …` one) at the end.
+- **The review's head** no longer wraps word by word in a narrow panel. The review lays itself
+  out by its own width: below about 840 px the title and Close share the first row, the scope
+  goes on one line under the title (cut short with an ellipsis, in full in its tooltip), and
+  Undo, Redo, Undo last triage and Run again get a row of their own. Buttons and the title never
+  wrap inside themselves.
+- **The summary line and Accept all shown** wrap as a whole: the button goes under the line when
+  there is no room beside it.
+- **Rows in a narrow review** (the sidebar) are a little tighter, and only the row the keys act
+  on shows each button's key; every button's tooltip names its key, and ? lists them all.
+- **The sidebar no longer scrolls sideways** at 300 px: the top area shrinks to the panel's width
+  instead of widening the page.
+- Tests: the review's head, the summary and the rows at 300, 380 and 420 px in the sidebar and in
+  a floating workspace and on the board (no sideways scroll, the title on one line, Close on the
+  first row, the actions on their own row); the CLI's main names and the 1.0.0 ones; the notes
+  line replacing a 1.0.0 one.
+
 ## 1.0.0
 
 **One AI feature, Tidy up with AI, and a compact top area**

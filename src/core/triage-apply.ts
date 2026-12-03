@@ -1,4 +1,4 @@
-// Applying Tidy up with AI (AI triage until 1.0.0) to the task list, and taking one action of it
+// Applying Triage with AI (called Triage with AI in 1.0.0) to the task list, and taking one action of it
 // back (⌘Z): pure functions on the file, run by the store under its lock and by the browser
 // tests' stand-in worker on its own tasks, so both apply exactly the same way.
 
@@ -47,7 +47,7 @@ export function applyTriageItems(file: TaskFile, run: string, items: readonly Tr
       continue
     }
     if (item.based_on && item.based_on !== task.updated_at) {
-      skip(item.id, 'it changed after the suggestion was made; run Tidy up with AI again')
+      skip(item.id, 'it changed after the suggestion was made; run Triage with AI again')
       continue
     }
     const index = file.tasks.indexOf(task)
@@ -94,7 +94,7 @@ export function applyTriageItems(file: TaskFile, run: string, items: readonly Tr
 
 /** Takes back one action of the run `run` (⌘Z in the review): the tasks of `items` go back as they
  *  were before it, from `file.last_triage`, which keeps the run's other changes for Undo last
- *  tidy-up. A duplicate group goes back whole or not at all. `kept` names items by their id (a
+ *  triage. A duplicate group goes back whole or not at all. `kept` names items by their id (a
  *  group by its row's key), with why. `changed` is false when nothing went back. */
 export function undoTriageItemsIn(file: TaskFile, run: string, items: readonly TriageItem[]): { restored: Task[]; kept: { id: string; reason: string }[]; changed: boolean } {
   const last = file.last_triage
@@ -125,7 +125,7 @@ function undoEntries(tasks: readonly Task[], entries: LastTriage['entries'], ite
   for (const item of items) {
     const ids = itemTasks(item)
     const mine = entries.filter((e) => ids.includes(e.id))
-    // Nothing to put back (undone already, by Undo last tidy-up or another run): left as it is.
+    // Nothing to put back (undone already, by Undo last triage or another run): left as it is.
     if (mine.length === 0) kept.push({ id: item.id, reason: 'its change was undone already' })
     else if (item.merge) {
       const stuck = mine.find((e) => !e.deleted && tasks.find((t) => t.id === e.id)?.updated_at !== e.at)
@@ -149,7 +149,7 @@ function applyMergeItem(file: TaskFile, id: string, merge: MergeItem, entries: L
   for (const taskId of ids) {
     const task = file.tasks.find((t) => t.id === taskId)
     if (!task) return { reason: `${taskId} was deleted` }
-    if (merge.based_on?.[taskId] && merge.based_on[taskId] !== task.updated_at) return { reason: `"${task.title}" changed after the suggestion was made; run Tidy up with AI again` }
+    if (merge.based_on?.[taskId] && merge.based_on[taskId] !== task.updated_at) return { reason: `"${task.title}" changed after the suggestion was made; run Triage with AI again` }
     if (task.merged_into) return { reason: `"${task.title}" was merged already` }
     if (isClosed(task)) return { reason: `"${task.title}" is closed already` }
     tasks.push(task)

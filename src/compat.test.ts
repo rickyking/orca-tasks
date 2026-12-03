@@ -1,4 +1,4 @@
-// What a 1.0.0 tidy-up leaves in ~/.orca-tasks, read by 0.9.x (the last v0.9 tag's own code, taken
+// What a 1.0 Triage with AI run leaves in ~/.orca-tasks, read by 0.9.x (the last v0.9 tag's own code, taken
 // from git): its CLI lists the tasks and applies and undoes the run's change rows, keeping the
 // duplicate groups in the file; its ⌘Z and Redo leave a merge step alone instead of failing.
 // Skipped where the repository has no v0.9 tag (a shallow checkout).
@@ -27,7 +27,7 @@ function oldTag(): string | null {
 
 const TAG = oldTag()
 
-test('0.9.x reads what a 1.0.0 tidy-up wrote: its CLI lists, applies and undoes the change rows and keeps the duplicates; its ⌘Z leaves a merge step alone', { skip: TAG ? false : 'no v0.9 tag in this checkout' }, async () => {
+test('0.9.x reads what a 1.0 Triage with AI run wrote: its CLI lists, applies and undoes the change rows and keeps the duplicates; its ⌘Z leaves a merge step alone', { skip: TAG ? false : 'no v0.9 tag in this checkout' }, async () => {
   const home = await mkdtemp(join(tmpdir(), 'orca-tasks-compat-'))
   const old = await mkdtemp(join(tmpdir(), 'orca-tasks-old-'))
   try {

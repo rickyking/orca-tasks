@@ -31,7 +31,7 @@ test('keys on the page: move, open, tick, add, search, view, help', () => {
   assert.equal(act('o').action, 'toggle-order', 'O: manual or smart order')
   assert.equal(act('o', {}, { sidebar: true }).action, 'toggle-order', 'in the sidebar too')
   assert.equal(act('O', { shift: true }).action, 'none')
-  assert.equal(act('o', {}, { triage: true }).action, 'none', 'not over the Tidy up with AI review')
+  assert.equal(act('o', {}, { triage: true }).action, 'none', 'not over the Triage with AI review')
   assert.equal(act('?', { shift: true }).action, 'help')
   assert.equal(act('q').action, 'none')
   assert.equal(act('ArrowLeft').action, 'none')

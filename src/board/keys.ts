@@ -49,7 +49,7 @@ export interface KeyScreen {
   help: boolean
   /** A send form or the merge confirm step. */
   form: 'send' | 'project' | 'merge' | null
-  /** The Tidy up with AI review is shown in place of the tasks. */
+  /** The Triage with AI review is shown in place of the tasks. */
   triage: boolean
   /** A row of that review asks "Delete …?". */
   confirming?: boolean
@@ -81,9 +81,9 @@ export type KeyAction =
   /** Esc on a review row asking "Delete …?": keep the task (the row stops asking). */
   | 'keep-task'
   /** Esc in the review: No to its question about the whole run (Accept all shown, Undo last
-   *  tidy-up), else unmark the date row S or D armed in a row's editor, else leave that editor. */
+   *  triage), else unmark the date row S or D armed in a row's editor, else leave that editor. */
   | 'review-back'
-  /** A key of the Tidy up with AI review (`review` in the result). */
+  /** A key of the Triage with AI review (`review` in the result). */
   | 'review'
   /** ⌘Z (Ctrl+Z): take back the review's last action, or on the list the last change made from
    *  the status menu or quick triage. */
@@ -135,7 +135,7 @@ const NOTHING: KeyResult = { leave: false, action: 'none' }
 /** What Esc closes, from the top down: the status menu, the shortcuts, a form (asking once when an
  *  instruction was typed in it), a review row asking "Delete …?" (keeping the task), the review's
  *  question about the whole run, a date row armed in a review row's editor, that editor, the
- *  details, Statuses, the Tidy up with AI review, then the picked tasks. */
+ *  details, Statuses, the Triage with AI review, then the picked tasks. */
 export function escape(screen: KeyScreen): KeyAction {
   if (screen.menu) return 'close-menu'
   if (screen.help) return 'close-help'
@@ -188,7 +188,7 @@ export function keyAction(press: KeyPress, screen: KeyScreen): KeyResult {
   const latin = /^[a-z]$/.test(key)
   const isZ = latin ? key === 'z' : press.code === 'KeyZ'
   const isY = latin ? key === 'y' : press.code === 'KeyY'
-  // In the Tidy up with AI review they step through its actions; on the list or the board, through
+  // In the Triage with AI review they step through its actions; on the list or the board, through
   // the changes made from the status menu and quick triage (not over Statuses, and not in a
   // review that does not take the keys, its focus in the details beside it).
   const steps = Boolean(screen.review) || (!screen.triage && !screen.settings)
@@ -204,7 +204,7 @@ export function keyAction(press: KeyPress, screen: KeyScreen): KeyResult {
   if (press.target === 'button' && (key === 'Enter' || key === ' ')) return NOTHING
   // The menu has its own keys; the others wait until it is closed.
   if (screen.menu) return NOTHING
-  // The Tidy up with AI review's own keys come first while it takes the keys; what it leaves goes
+  // The Triage with AI review's own keys come first while it takes the keys; what it leaves goes
   // on (?, N, /, and the task keys for the task open beside it).
   if (screen.review && key !== '?') {
     const review = reviewKey(key, press.shift, screen.review)
@@ -271,7 +271,7 @@ export function shortcutList(sidebar: boolean): [string, string][] {
     ...(sidebar ? [] : ([['/', 'Search'], ['V', 'List or board']] as [string, string][])),
     ['O', 'Order: manual (as you drag them) or smart, for the view shown (also in the ⋯ menu)'],
     ['Cmd/Ctrl+Enter', 'Save the field (notes, title); in a send form, send'],
-    ['Esc', 'Close the menu, the form, the details, Statuses, the Tidy up with AI review (its keys are below); clear the picked tasks. In a field: leave it (details fields save)'],
+    ['Esc', 'Close the menu, the form, the details, Statuses, the Triage with AI review (its keys are below); clear the picked tasks. In a field: leave it (details fields save)'],
     ['Mouse back button, Cmd+[', 'Back: close the menu, the form, the details, Statuses, as Esc does; then the view before (Show, project' + (sidebar ? '' : ', list or board') + ')'],
     ['Mouse forward button, Cmd+]', 'Forward again: the view, or the task Back closed'],
     ['⌘Z  or  Ctrl+Z', 'Undo the last change made from the status menu or quick triage (status, priority, start, due, Done), one at a time; not in a text field'],

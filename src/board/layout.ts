@@ -8,7 +8,7 @@
 // - Board columns are at least COLUMN_MIN wide, more on wider surfaces, and share what is left;
 //   when they do not fit, the board scrolls sideways inside itself, never the page.
 // - The toolbar is one row from ONE_ROW_MIN wide (since 1.0.0), else two: List | Board, quick add,
-//   Tidy up with AI and ⋯ on the first, search, the filters and the counts on the second. The
+//   Triage with AI and ⋯ on the first, search, the filters and the counts on the second. The
 //   "Agent Tasks" title shows from TITLE_MIN wide.
 
 /** Narrower than this, the details are stacked under the list or the board. */

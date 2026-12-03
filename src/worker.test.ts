@@ -732,7 +732,7 @@ test('merge through the worker, and undo it', async () => {
   await t.stop()
 })
 
-test('Tidy up with AI finds duplicates in the same run: a group merged from the review is one step of its history, ⌘Z puts it back, Redo merges again; a group skipped is not suggested again; the duplicates prompt failing leaves the changes', async () => {
+test('Triage with AI finds duplicates in the same run: a group merged from the review is one step of its history, ⌘Z puts it back, Redo merges again; a group skipped is not suggested again; the duplicates prompt failing leaves the changes', async () => {
   const home = await mkdtemp(join(tmpdir(), 'orca-tasks-worker-'))
   const command = await stubAgent(home)
   const env: Record<string, string | undefined> = { ...process.env, STUB_MODE: 'echo', STUB_ANSWER: '{"suggestions":[]}' }
@@ -771,7 +771,7 @@ test('Tidy up with AI finds duplicates in the same run: a group merged from the 
   await t.stop()
 })
 
-test('Tidy up with AI: one run for two presses, its batch while it runs, accept one then the rest, undo in one step; cancel, timeout and a missing Claude Code are errors with a code', async () => {
+test('Triage with AI: one run for two presses, its batch while it runs, accept one then the rest, undo in one step; cancel, timeout and a missing Claude Code are errors with a code', async () => {
   const agentDir = await mkdtemp(join(tmpdir(), 'orca-tasks-agent-'))
   const command = await stubAgent(agentDir)
   const env: Record<string, string | undefined> = { ...process.env, STUB_MODE: 'echo', STUB_ANSWER: '{"suggestions":[]}' }
@@ -823,7 +823,7 @@ test('Tidy up with AI: one run for two presses, its batch while it runs, accept 
   await rm(agentDir, { recursive: true, force: true })
 })
 
-test('Tidy up with AI comes back: the run goes on without its panel, a panel that comes back follows it (never a second run), the decisions are kept beside the run, apply and undo mark the rows', async () => {
+test('Triage with AI comes back: the run goes on without its panel, a panel that comes back follows it (never a second run), the decisions are kept beside the run, apply and undo mark the rows', async () => {
   const agentDir = await mkdtemp(join(tmpdir(), 'orca-tasks-agent-'))
   const command = await stubAgent(agentDir)
   const count = join(agentDir, 'count')
