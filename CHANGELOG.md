@@ -1,5 +1,56 @@
 # Changelog
 
+## 1.0.0
+
+**One AI feature, Tidy up with AI, and a compact top area**
+
+Updating does not ask you to approve the plugin again: the manifest changes only its version and
+its screenshots. The task file keeps its format. `triage-suggestions.json` gains the run's
+duplicate groups and their rows, which 0.9.x keeps and leaves alone (see the reference's Data
+format). The CLI's commands get new names; the old ones keep working.
+
+- **Tidy up with AI** replaces both Triage with AI and Suggest merges: one button, one run, one
+  review. Claude Code is asked which open tasks look like duplicates (every status, as Suggest
+  merges did) and what to set on each To Do task (as Triage with AI did), at the same time. The
+  review shows the **Duplicates** first, then the **Changes**.
+- **Duplicate rows** have the same buttons, keys and history as the change rows: **Merge** (A)
+  folds the others into the kept task as a merge by hand does; **Edit** (E) chooses the task to
+  keep, its due day and priority; **Skip** (S) means "not duplicates", and the next run leaves the
+  group out; **Done** (X) merges, then marks the kept task done; **Delete** (⌫) asks once, then
+  deletes the other copies without merging. ⌘Z puts a merge back whole (both tasks, or neither
+  when one changed since), ⇧⌘Z merges again, and **Undo last tidy-up** takes back merges with the
+  rest of the run. **Accept all shown** never merges.
+- **One part failing** (an answer that is not the JSON asked for, an error, no answer in time)
+  leaves the other part's rows, with the failure among the warnings; Claude Code missing or
+  stopped still stops the whole run.
+- **One button**, in the top area: ✦ in the sidebar, **Tidy up with AI** on the board, with the
+  count of rows still waiting after Close (**Review (N waiting)**). The buttons on the To Do header
+  and column, and Suggest merges, are gone.
+- **The top area is compact.** The sidebar takes two rows instead of four: quick add and Board ▾;
+  then Show, overdue, the counts, ✦ and **⋯**. The board is one row from 1100 px wide (List |
+  Board, quick add, search, Show, project, overdue, the counts, Tidy up with AI, ⋯) and two below
+  (the floating workspace beside other windows), with its "Agent Tasks" title from 1440 px.
+- **⋯** holds what is set less often: the order (Manual or Smart), Group by project (the sidebar),
+  Statuses and start reminders, and the keyboard shortcuts. A new key, **O**, switches the order;
+  ? still shows the shortcuts. Quick add shows a short example, with the whole syntax in its
+  tooltip.
+- **CLI.** `orca-tasks tidy` (was `suggest-triage`) prints the duplicate groups and the changes,
+  `--no-duplicates` leaves the groups out; `orca-tasks apply-tidy` (was `apply-triage`) gains
+  `--merge` (with `--done` or `--delete` for the other two ways). `suggest-triage` and
+  `apply-triage` are the same commands under their earlier names; `suggest-merges` still prints
+  the duplicates alone, as before. The worker's `tasks.suggestMerges` and `tasks.dismissMerge`
+  requests are gone (only the panel used them).
+- Accepted changes now add `AI tidy-up <day>: …` to a task's notes, in place of such a line (or an
+  earlier `AI triage …` one) at the end.
+- Help (?), the README, the reference and the screenshots show the new review and the top area.
+- Tests: duplicate groups in the store (merge, done, delete, refused whole when a task changed, ⌘Z
+  whole or not at all), in the worker (one run, the history, a skipped group remembered, one part
+  failing) and the CLI (`tidy`, `apply-tidy --merge`, the earlier names); the 0.9.x CLI and store,
+  taken from the last v0.9 tag, reading and applying a 1.0.0 run (`compat.test.ts`; CI fetches the
+  tags for it); the layout's rows by width and the O key; in Chrome, the duplicate rows by mouse
+  and keys, ⌘Z on a merge, Accept all never merging, and the top area in the sidebar and on boards
+  of three widths.
+
 ## 0.9.6
 
 **⌘Z on the list and the board**

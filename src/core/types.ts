@@ -190,8 +190,11 @@ export interface LastTriage {
   run: string
   /** Each task changed: when (its updated_at after the change; a task changed after it is not put
    *  back) and as it was before. A task deleted from the review has `deleted` and its place in the
-   *  list (`index`), to go back there; 0.9.1 reads such an entry as a task deleted since. */
-  entries: { id: string; at: string; before: Task; deleted?: true; index?: number }[]
+   *  list (`index`), to go back there; 0.9.1 reads such an entry as a task deleted since. A task
+   *  changed again in the same run (since 1.0.0: its change row and its duplicate group) has
+   *  `steps`: the task as it was before each later change, so ⌘Z takes back one at a time; older
+   *  versions keep them as unknown fields. */
+  entries: { id: string; at: string; before: Task; deleted?: true; index?: number; steps?: Task[] }[]
 }
 
 /** What undoing the latest merge puts back. */

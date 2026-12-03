@@ -7,12 +7,16 @@
 //   the other.
 // - Board columns are at least COLUMN_MIN wide, more on wider surfaces, and share what is left;
 //   when they do not fit, the board scrolls sideways inside itself, never the page.
-// - Quick add sits in the toolbar's single row from INLINE_MIN wide, else on a row of its own.
+// - The toolbar is one row from ONE_ROW_MIN wide (since 1.0.0), else two: List | Board, quick add,
+//   Tidy up with AI and ⋯ on the first, search, the filters and the counts on the second. The
+//   "Agent Tasks" title shows from TITLE_MIN wide.
 
 /** Narrower than this, the details are stacked under the list or the board. */
 export const DOCK_MIN = 900
-/** From this wide, quick add joins the toolbar row. */
-export const INLINE_MIN = 1440
+/** From this wide, the toolbar is one row. */
+export const ONE_ROW_MIN = 1100
+/** From this wide, the toolbar starts with the "Agent Tasks" title. */
+export const TITLE_MIN = 1440
 export const DETAILS_MIN = 340
 export const DETAILS_MAX = 480
 
@@ -22,8 +26,10 @@ export interface BoardLayout {
   detailsWidth: number | null
   /** The least width of a board column, in pixels. */
   columnMin: number
-  /** Quick add in the toolbar row. */
-  quickInline: boolean
+  /** The toolbar in one row. */
+  oneRow: boolean
+  /** The title at the toolbar's start. */
+  title: boolean
 }
 
 /** The board's layout for a surface `width` pixels wide. */
@@ -33,6 +39,7 @@ export function boardLayout(width: number): BoardLayout {
     details: docked ? 'docked' : 'stacked',
     detailsWidth: docked ? Math.round(Math.min(DETAILS_MAX, Math.max(DETAILS_MIN, width / 3))) : null,
     columnMin: !docked ? 220 : width < 1600 ? 250 : 290,
-    quickInline: width >= INLINE_MIN
+    oneRow: width >= ONE_ROW_MIN,
+    title: width >= TITLE_MIN
   }
 }

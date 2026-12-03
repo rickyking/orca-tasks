@@ -49,9 +49,7 @@ export interface KeyScreen {
   help: boolean
   /** A send form or the merge confirm step. */
   form: 'send' | 'project' | 'merge' | null
-  /** The merge suggestions (Suggest merges) are shown. */
-  suggestions: boolean
-  /** The Triage with AI review is shown in place of the tasks. */
+  /** The Tidy up with AI review is shown in place of the tasks. */
   triage: boolean
   /** A row of that review asks "Delete …?". */
   confirming?: boolean
@@ -77,16 +75,15 @@ export type KeyAction =
   /** Esc on a send form with a typed instruction: say that the next Esc discards it. */
   | 'warn-draft'
   | 'close-form'
-  | 'close-suggestions'
   | 'close-details'
   | 'close-settings'
   | 'close-triage'
   /** Esc on a review row asking "Delete …?": keep the task (the row stops asking). */
   | 'keep-task'
   /** Esc in the review: No to its question about the whole run (Accept all shown, Undo last
-   *  triage), else unmark the date row S or D armed in a row's editor, else leave that editor. */
+   *  tidy-up), else unmark the date row S or D armed in a row's editor, else leave that editor. */
   | 'review-back'
-  /** A key of the Triage with AI review (`review` in the result). */
+  /** A key of the Tidy up with AI review (`review` in the result). */
   | 'review'
   /** ⌘Z (Ctrl+Z): take back the review's last action, or on the list the last change made from
    *  the status menu or quick triage. */
@@ -108,6 +105,8 @@ export type KeyAction =
   | 'quick-add'
   | 'search'
   | 'toggle-view'
+  /** O: manual or smart order, for the view shown. */
+  | 'toggle-order'
   | 'help'
   /** Cmd/Ctrl+Enter in a details field: save it (leave the field), the pane stays. */
   | 'save'
@@ -134,14 +133,13 @@ export interface KeyResult {
 const NOTHING: KeyResult = { leave: false, action: 'none' }
 
 /** What Esc closes, from the top down: the status menu, the shortcuts, a form (asking once when an
- *  instruction was typed in it), the merge suggestions, a review row asking "Delete …?" (keeping
- *  the task), the review's question about the whole run, a date row armed in a review row's
- *  editor, that editor, the details, Statuses, the Triage with AI review, then the picked tasks. */
+ *  instruction was typed in it), a review row asking "Delete …?" (keeping the task), the review's
+ *  question about the whole run, a date row armed in a review row's editor, that editor, the
+ *  details, Statuses, the Tidy up with AI review, then the picked tasks. */
 export function escape(screen: KeyScreen): KeyAction {
   if (screen.menu) return 'close-menu'
   if (screen.help) return 'close-help'
   if (screen.form) return screen.draft && !screen.armed ? 'warn-draft' : 'close-form'
-  if (screen.suggestions) return 'close-suggestions'
   // A review row asking "Delete …?" is answered No before anything else closes.
   if (screen.triage && screen.confirming) return 'keep-task'
   if (screen.review && (screen.review.asking || screen.review.editing)) return 'review-back'
@@ -190,15 +188,15 @@ export function keyAction(press: KeyPress, screen: KeyScreen): KeyResult {
   const latin = /^[a-z]$/.test(key)
   const isZ = latin ? key === 'z' : press.code === 'KeyZ'
   const isY = latin ? key === 'y' : press.code === 'KeyY'
-  // In the Triage with AI review they step through its actions; on the list or the board, through
+  // In the Tidy up with AI review they step through its actions; on the list or the board, through
   // the changes made from the status menu and quick triage (not over Statuses, and not in a
   // review that does not take the keys, its focus in the details beside it).
   const steps = Boolean(screen.review) || (!screen.triage && !screen.settings)
   if (steps && mod && !press.alt && !(press.meta && press.ctrl) && (isZ || isY)) {
     // Ctrl+Y redoes (as on Windows); Cmd+Y and Ctrl+Shift+Y mean nothing here. Nothing either
-    // while a question, a menu, the shortcuts, a form or the merge suggestions are on top.
+    // while a question, a menu, the shortcuts or a form are on top.
     const redo = isZ ? press.shift : press.ctrl && !press.shift
-    if ((isY && !redo) || screen.review?.asking || screen.review?.confirming || screen.menu || screen.help || screen.form || screen.suggestions) return NOTHING
+    if ((isY && !redo) || screen.review?.asking || screen.review?.confirming || screen.menu || screen.help || screen.form) return NOTHING
     return { leave: false, action: redo ? 'redo-step' : 'undo-step' }
   }
   if (mod || press.alt) return NOTHING
@@ -206,7 +204,7 @@ export function keyAction(press: KeyPress, screen: KeyScreen): KeyResult {
   if (press.target === 'button' && (key === 'Enter' || key === ' ')) return NOTHING
   // The menu has its own keys; the others wait until it is closed.
   if (screen.menu) return NOTHING
-  // The Triage with AI review's own keys come first while it takes the keys; what it leaves goes
+  // The Tidy up with AI review's own keys come first while it takes the keys; what it leaves goes
   // on (?, N, /, and the task keys for the task open beside it).
   if (screen.review && key !== '?') {
     const review = reviewKey(key, press.shift, screen.review)
@@ -241,6 +239,9 @@ export function keyAction(press: KeyPress, screen: KeyScreen): KeyResult {
       return { leave: false, action: screen.sidebar ? 'quick-add' : 'search' }
     case 'v':
       return press.shift || screen.sidebar ? NOTHING : { leave: false, action: 'toggle-view' }
+    case 'o':
+      // Not over the review: the order is the list's, hidden behind it.
+      return press.shift || screen.triage ? NOTHING : { leave: false, action: 'toggle-order' }
     default:
       return NOTHING
   }
@@ -268,8 +269,9 @@ export function shortcutList(sidebar: boolean): [string, string][] {
     ['S  or  D, then 1 2 3 M W', 'Start or due: 1, 2 or 3 days on, the Monday after, 1 week on (the menu shows each date); P picks a day, 0 clears'],
     [sidebar ? 'N  or  /' : 'N', 'Add a task (quick add)'],
     ...(sidebar ? [] : ([['/', 'Search'], ['V', 'List or board']] as [string, string][])),
+    ['O', 'Order: manual (as you drag them) or smart, for the view shown (also in the ⋯ menu)'],
     ['Cmd/Ctrl+Enter', 'Save the field (notes, title); in a send form, send'],
-    ['Esc', 'Close the menu, the form, the merge suggestions, the details, Statuses, the AI triage review (its keys are below); clear the picked tasks. In a field: leave it (details fields save)'],
+    ['Esc', 'Close the menu, the form, the details, Statuses, the Tidy up with AI review (its keys are below); clear the picked tasks. In a field: leave it (details fields save)'],
     ['Mouse back button, Cmd+[', 'Back: close the menu, the form, the details, Statuses, as Esc does; then the view before (Show, project' + (sidebar ? '' : ', list or board') + ')'],
     ['Mouse forward button, Cmd+]', 'Forward again: the view, or the task Back closed'],
     ['⌘Z  or  Ctrl+Z', 'Undo the last change made from the status menu or quick triage (status, priority, start, due, Done), one at a time; not in a text field'],

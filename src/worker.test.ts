@@ -732,33 +732,46 @@ test('merge through the worker, and undo it', async () => {
   await t.stop()
 })
 
-test('suggest merges: the groups the agent finds come back, nothing merges, a dismissed one does not come back; bad JSON and a timeout are errors', async () => {
+test('Tidy up with AI finds duplicates in the same run: a group merged from the review is one step of its history, ⌘Z puts it back, Redo merges again; a group skipped is not suggested again; the duplicates prompt failing leaves the changes', async () => {
   const home = await mkdtemp(join(tmpdir(), 'orca-tasks-worker-'))
   const command = await stubAgent(home)
-  const env: Record<string, string | undefined> = { ...process.env, STUB_MODE: 'good' }
-  const t = await start({ home, suggestAgent: { command, env, timeoutMs: 400 } })
-  await t.worker.request('tasks.add', { text: 'Send the board memo' })
-  await t.worker.request('tasks.add', { text: 'Board memo to Bob' })
+  const env: Record<string, string | undefined> = { ...process.env, STUB_MODE: 'echo', STUB_ANSWER: '{"suggestions":[]}' }
+  const t = await start({ home, suggestAgent: { command, env, timeoutMs: 5000 } })
+  const memo = (await t.worker.request('tasks.add', { text: 'Send the board memo' })).task
+  const copy = (await t.worker.request('tasks.add', { text: 'Board memo to Bob !high' })).task
   await t.worker.request('tasks.add', { text: 'Reply to Alice' })
+  env.STUB_DUPES = JSON.stringify({ groups: [{ ids: [memo.id, copy.id], keep: memo.id, reason: 'Both send the memo', confidence: 0.9 }] })
   const before = JSON.stringify((await t.worker.request('tasks.list')).tasks)
-  const [first, second] = await Promise.all([t.worker.request('tasks.suggestMerges'), t.worker.request('tasks.suggestMerges')])
-  assert.deepEqual(first, second, 'two presses, one run')
-  assert.equal(first.considered, 3)
-  assert.equal(first.suggestions.length, 1)
-  assert.equal(first.suggestions[0].reason, 'Both ask for the Q4 memo')
+  const run = await t.worker.request('tasks.suggestTriage', {})
+  const group = run.merges?.[0]
+  assert.deepEqual([group?.key, group?.ids, group?.reason], [`merge:${memo.id}`, [memo.id, copy.id], 'Both send the memo'])
   assert.equal(JSON.stringify((await t.worker.request('tasks.list')).tasks), before, 'nothing merged')
-  await t.worker.request('tasks.dismissMerge', { ids: first.suggestions[0].ids })
-  const again = await t.worker.request('tasks.suggestMerges')
-  assert.deepEqual([again.suggestions.length, again.hidden], [0, 1])
-  await assert.rejects(t.worker.request('tasks.dismissMerge', { ids: ['t-1'] }), /two or more tasks/)
-  env.STUB_MODE = 'bad'
-  await assert.rejects(t.worker.request('tasks.suggestMerges'), /did not answer with the JSON it was asked for/)
-  env.STUB_MODE = 'slow'
-  await assert.rejects(t.worker.request('tasks.suggestMerges'), /did not answer within 0 s/)
+  const item = { id: `merge:${memo.id}`, merge: { keep: memo.id, others: [copy.id], mode: 'merge' as const, due: 'earliest' as const, priority: 'highest' as const, based_on: group?.based_on ?? {} } }
+  const merged = await t.worker.request('tasks.applyTriage', { run: run.run, runDate: run.run_date, items: [item], label: 'Merge into "Send the board memo"' })
+  assert.deepEqual(merged.merges.map((m) => [m.row, m.keeper.priority]), [['accepted', 'high']])
+  let state = await t.worker.request('tasks.triageState')
+  assert.deepEqual([state.last?.review?.rows[item.id], state.last?.review?.history?.map((a) => a.label)], ['accepted', ['Merge into "Send the board memo"']])
+  const back = await t.worker.request('tasks.undoTriageStep', { run: run.run })
+  assert.deepEqual([back.restored.map((x) => x.id).sort(), back.review?.rows[item.id]], [[memo.id, copy.id].sort(), 'pending'])
+  assert.equal(JSON.stringify((await t.worker.request('tasks.list')).tasks), before, 'both tasks back exactly')
+  const redo = await t.worker.request('tasks.redoTriageStep', { run: run.run, runDate: run.run_date })
+  assert.equal(redo.review?.rows[item.id], 'accepted')
+  await t.worker.request('tasks.undoTriageStep', { run: run.run })
+  // Skipped, then a new run: not suggested again.
+  await t.worker.request('tasks.triageReview', { run: run.run, patch: { rows: { [item.id]: 'skipped' } } })
+  const again = await t.worker.request('tasks.suggestTriage', {})
+  assert.deepEqual(again.merges, [])
+  // The duplicates answer is not JSON: the changes part still answers, with a warning.
+  env.STUB_DUPES = 'I think they are the same.'
+  env.STUB_ANSWER = JSON.stringify({ suggestions: [{ id: memo.id, priority: 'low', reason: 'Small', confidence: 0.6 }] })
+  const half = await t.worker.request('tasks.suggestTriage', {})
+  assert.deepEqual([half.suggestions.length, half.merges, half.warnings.some((w) => /^No duplicates: /.test(w))], [1, [], true])
+  state = await t.worker.request('tasks.triageState')
+  assert.equal(state.last?.run, half.run)
   await t.stop()
 })
 
-test('AI triage: one run for two presses, its batch while it runs, accept one then the rest, undo in one step; cancel, timeout and a missing Claude Code are errors with a code', async () => {
+test('Tidy up with AI: one run for two presses, its batch while it runs, accept one then the rest, undo in one step; cancel, timeout and a missing Claude Code are errors with a code', async () => {
   const agentDir = await mkdtemp(join(tmpdir(), 'orca-tasks-agent-'))
   const command = await stubAgent(agentDir)
   const env: Record<string, string | undefined> = { ...process.env, STUB_MODE: 'echo', STUB_ANSWER: '{"suggestions":[]}' }
@@ -810,7 +823,7 @@ test('AI triage: one run for two presses, its batch while it runs, accept one th
   await rm(agentDir, { recursive: true, force: true })
 })
 
-test('AI triage comes back: the run goes on without its panel, a panel that comes back follows it (never a second run), the decisions are kept beside the run, apply and undo mark the rows', async () => {
+test('Tidy up with AI comes back: the run goes on without its panel, a panel that comes back follows it (never a second run), the decisions are kept beside the run, apply and undo mark the rows', async () => {
   const agentDir = await mkdtemp(join(tmpdir(), 'orca-tasks-agent-'))
   const command = await stubAgent(agentDir)
   const count = join(agentDir, 'count')

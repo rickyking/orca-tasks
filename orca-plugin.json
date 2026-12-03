@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "agent-tasks",
   "name": "Agent Tasks",
-  "version": "0.9.6",
+  "version": "1.0.0",
   "description": "Scheduled bots collect tasks from your other apps into one board in Orca. From it, hand any task to a bot or start it in its project with a coding agent.",
   "license": "MIT",
   "author": {
@@ -29,14 +29,14 @@
       "caption": "Quick triage from the status dot"
     },
     {
-      "path": "docs/screenshots/ai-triage-review-light.png",
-      "alt": "Triage with AI review: changes as before → after with reasons; Accept, Edit, Skip, Done, Delete, each with its key; one row edited by keys.",
-      "caption": "Triage with AI: review by keys or by mouse"
+      "path": "docs/screenshots/tidy-review-light.png",
+      "alt": "Tidy up with AI: duplicates to merge first, then changes as before → after with reasons; Merge or Accept, Edit, Skip, Done, Delete, each with its key.",
+      "caption": "Tidy up with AI: duplicates and changes in one review"
     },
     {
-      "path": "docs/screenshots/ai-triage-waiting-dark.png",
-      "alt": "The board's To Do column offering the closed review's waiting rows: Review (5 waiting).",
-      "caption": "Come back to the rows still waiting"
+      "path": "docs/screenshots/top-area-board-dark.png",
+      "alt": "The board's toolbar in one row, with the ⋯ menu open: the order, Statuses and start reminders, and the keyboard shortcuts.",
+      "caption": "A compact top area; the rest in ⋯"
     },
     {
       "path": "docs/screenshots/send-light.png",

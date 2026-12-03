@@ -51,9 +51,11 @@ declare module 'node:path' {
 
 declare module 'node:url' {
   export function fileURLToPath(url: string): string
+  export function pathToFileURL(path: string): { href: string }
 }
 
 declare module 'node:child_process' {
+  export function execFileSync(file: string, args: readonly string[], options: { cwd?: string; encoding?: 'utf8' }): string
   export function execFile(
     file: string,
     args: readonly string[],
@@ -61,12 +63,13 @@ declare module 'node:child_process' {
     callback: (error: Error | null, stdout: string, stderr: string) => void
   ): { stdin: { end(data: string): void; on(event: 'error', listener: (error: Error) => void): void } | null }
   export interface ChildProcess {
-    kill(): boolean
+    pid?: number
+    kill(signal?: string): boolean
     stdout: { on(event: 'data', listener: (chunk: unknown) => void): void }
     stderr: { on(event: 'data', listener: (chunk: unknown) => void): void }
     on(event: 'close', listener: (code: number | null) => void): void
   }
-  export function spawn(command: string, args: readonly string[], options: { env?: Record<string, string | undefined> }): ChildProcess
+  export function spawn(command: string, args: readonly string[], options: { env?: Record<string, string | undefined>; stdio?: 'ignore'; detached?: boolean }): ChildProcess
   export function spawnSync(
     command: string,
     args: readonly string[],
@@ -105,7 +108,7 @@ declare const process: {
   exitCode?: number
   version: string
   versions: { node: string }
-  kill(pid: number, signal: 0): void
+  kill(pid: number, signal: 0 | 'SIGKILL'): void
   cwd(): string
   stdin: { setEncoding(encoding: 'utf8'): void; on(event: 'data', listener: (chunk: string) => void): void; on(event: 'end', listener: () => void): void; isTTY?: boolean }
   stdout: { write(text: string): boolean }

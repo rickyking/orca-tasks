@@ -278,12 +278,23 @@ textarea {
   padding-left: 28px;
 }
 .quick-add {
+  position: relative;
   display: flex;
-  gap: 8px;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.quick-add .icon {
+  position: absolute;
+  left: 9px;
+  color: var(--muted-fg);
+  pointer-events: none;
 }
 .quick-add .input {
   flex: 1;
-  height: 32px;
+  min-width: 0;
+  height: var(--control);
+  padding-left: 27px;
   font-size: 13px;
 }
 .hint {
@@ -1224,44 +1235,68 @@ kbd.key {
   font-weight: 500;
 }
 
-/* ---- The board's layout for its width (layout.ts sets data-details, data-quick-inline and the
+/* ---- The board's layout for its width (layout.ts sets data-details, data-one-row, data-title and the
    variables); the sidebar keeps its own ---- */
 
-/* One compact toolbar: the header rows flow as one, wrapping only when the width runs out. */
+/* The board's toolbar (since 1.0.0): one row from ONE_ROW_MIN wide (data-one-row), else two:
+   List | Board, quick add, Tidy up with AI and ⋯; then search, the filters and the counts. The
+   title shows from TITLE_MIN wide (data-title). */
 html.adaptive .app {
   overflow: hidden;
 }
-html.adaptive .header {
+html.adaptive .header.toolbar {
   flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 8px;
   padding: 8px 12px;
 }
-html.adaptive .header-row {
-  display: contents;
-}
-html.adaptive .header-row > .spacer ~ * {
-  order: 2;
-}
-html.adaptive .quick-add {
-  order: 3;
-  flex: 1 1 100%;
-}
-html.adaptive[data-quick-inline] .quick-add {
-  order: 1;
-  flex: 1 1 300px;
-  min-width: 300px;
-}
-html.adaptive[data-quick-inline] .header-row > .spacer {
+html.adaptive .toolbar > .title {
   display: none;
 }
-html.adaptive .quick-add .input {
-  height: var(--control);
+html.adaptive[data-title] .toolbar > .title {
+  display: inline;
+}
+html.adaptive .toolbar > .row-break {
+  flex: 1 0 100%;
+  height: 0;
+}
+html.adaptive .toolbar > .quick-add {
+  flex: 1 1 240px;
+}
+html.adaptive:not([data-one-row]) .view-word {
+  display: none;
+}
+html.adaptive[data-one-row] .toolbar > .row-break,
+html.adaptive[data-one-row] .toolbar > .spacer {
+  display: none;
+}
+html.adaptive[data-one-row] .toolbar > .search {
+  order: 1;
+  flex: 0 1 200px;
+  min-width: 120px;
+}
+html.adaptive[data-one-row] .toolbar > .select,
+html.adaptive[data-one-row] .toolbar > .overdue-toggle,
+html.adaptive[data-one-row] .toolbar > .stats {
+  order: 1;
+}
+html.adaptive[data-one-row] .toolbar > .tidy-ai,
+html.adaptive[data-one-row] .toolbar > .more-button {
+  order: 2;
+}
+html.adaptive[data-one-row]:not([data-title]) .stats-bot {
+  display: none;
 }
 html.adaptive .header-notice {
   order: 4;
   flex: 1 1 100%;
+}
+.stats {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 html.adaptive .header-notice:empty {
   display: none;
@@ -1341,11 +1376,24 @@ html.adaptive .column {
 /* ---- The sidebar (sidebar.html) ---- */
 
 .sidebar .header {
-  padding: 10px 10px 8px;
+  padding: 8px 10px;
+  gap: 6px;
+}
+.sidebar .header-row {
+  flex-wrap: nowrap;
   gap: 6px;
 }
 .sidebar .header-row .select {
-  max-width: 150px;
+  flex: 0 1 auto;
+  min-width: 70px;
+  max-width: 120px;
+}
+.sidebar .stats {
+  flex: 0 1 auto;
+  font-size: 12px;
+}
+.sidebar .stats-bot {
+  display: none;
 }
 .sidebar .list {
   padding: 6px 4px 12px;
@@ -1467,31 +1515,10 @@ html.adaptive .column {
 .card.cursor:not(.selected) {
   box-shadow: 0 0 0 1px var(--ring);
 }
-.notice.shortcuts,
-.notice.suggestions {
+.notice.shortcuts {
   align-items: flex-start;
 }
-/* Suggest merges: each group, its reason, and Review merge… / Dismiss. */
-.notice.suggestions .section-label {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.suggestion-list {
-  margin: 6px 0;
-  padding: 0;
-  list-style: none;
-  display: grid;
-  gap: 6px;
-  max-height: 50vh;
-  overflow: auto;
-}
-.suggestion {
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--card);
-}
+/* A review row's head (its title and confidence) and its reason. */
 .suggestion-title {
   display: flex;
   align-items: baseline;
@@ -1503,18 +1530,13 @@ html.adaptive .column {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.suggestion .confidence {
+.triage-row .confidence {
   color: var(--muted-fg);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .suggestion-reason {
   margin: 3px 0 5px;
-}
-.suggestion-actions {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
 }
 .notice.shortcuts dl {
   display: grid;
@@ -1534,24 +1556,38 @@ html.adaptive .column {
   stroke-width: 3;
 }
 
-/* ---- Triage with AI ---- */
+/* ---- Tidy up with AI ---- */
 
-/* The sidebar's To Do header with its Triage with AI button beside it. */
-.group-head-row {
-  display: flex;
-  align-items: center;
-  gap: 2px;
+/* Its one button, in the top area. */
+.tidy-ai {
+  flex: none;
 }
-.group-head-row .group-head {
-  flex: 1;
-  min-width: 0;
-}
-.column-head .triage-ai {
-  margin-left: auto;
-  font-weight: 500;
-}
-.triage-ai .icon {
+.tidy-ai .icon {
   color: var(--st-purple);
+}
+/* ⋯ in the top area. */
+.more-button {
+  flex: none;
+}
+.menu-sep {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--border);
+}
+.menu-mark {
+  width: 14px;
+  text-align: center;
+  color: var(--muted-fg);
+}
+.more-menu .menu-item.current .hint {
+  font-weight: 400;
+}
+.more-menu .menu-item .key,
+.more-menu .menu-item .icon {
+  margin-left: auto;
+}
+.more-menu .menu-item > .icon:first-child {
+  margin-left: 0;
 }
 .ai-triage {
   padding: 12px 16px 16px;
@@ -1747,11 +1783,11 @@ html.adaptive .column {
   margin: 4px 0 0;
   padding-left: 18px;
 }
-/* The last run's rows still waiting: the To Do header offers them back. */
-.triage-ai.waiting {
+/* The last run's rows still waiting: the button offers them back. */
+.tidy-ai.waiting {
   color: var(--st-purple);
 }
-.triage-count {
+.tidy-count {
   min-width: 14px;
   height: 14px;
   padding: 0 3px;
@@ -1768,7 +1804,7 @@ html.adaptive .column {
   opacity: 0.75;
   border-style: dashed;
 }
-.btn.sm.icon-only.triage-ai.waiting {
+.btn.sm.icon-only.tidy-ai.waiting {
   width: auto;
   padding: 0 4px;
   gap: 3px;
@@ -1801,7 +1837,7 @@ html.adaptive .column {
 .triage-row.deleted .suggestion-title strong {
   text-decoration: line-through;
 }
-/* The column's name never wraps beside its Triage with AI button: a long one shortens. */
+/* The column's name never wraps: a long one shortens. */
 .column-head {
   white-space: nowrap;
 }
@@ -1810,9 +1846,39 @@ html.adaptive .column {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.column-head .count,
-.column-head .triage-ai {
+.column-head .count {
   flex: none;
+}
+/* The review's two parts: the duplicates, then the changes. */
+.triage-section {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 12px 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted-fg);
+}
+.triage-section .hint {
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.triage-head .triage-scope {
+  margin-left: 8px;
+}
+.merge-row .changes:empty {
+  display: none;
+}
+.merge-tasks {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 10px;
+  margin: 4px 0;
+  font-size: 12px;
 }
 /* The review's keys: the row they act on wears a ring; each button shows its key. */
 .ai-triage .triage-row:focus {

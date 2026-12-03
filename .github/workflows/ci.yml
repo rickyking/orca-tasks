@@ -14,6 +14,9 @@ jobs:
         node: ['22', '24']
     steps:
       - uses: actions/checkout@v5
+        with:
+          # The tags too: compat.test.ts reads a 1.0.0 run with the last v0.9 tag's code.
+          fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}

@@ -7,13 +7,12 @@ import type { OrcaProject, ProjectSummary } from './core/projects.ts'
 import type { NavLogInput } from './core/nav-log.ts'
 import type { BotSendInput, ProjectSendInput } from './core/send-input.ts'
 import type { FloatingBoards } from './core/board-place.ts'
-import type { SuggestResult } from './core/suggest.ts'
-import type { ReviewAction, ReviewPatch, TriageResult, TriageReview } from './core/triage-view.ts'
+import type { MergeOutcome, ReviewAction, ReviewPatch, TriageResult, TriageReview } from './core/triage-view.ts'
 import type { TriageItem } from './core/store.ts'
 import type { StatusOp } from './core/statuses.ts'
 import type { Handoff, ProjectAgent, ProjectSend, SendType, StatusDef, Task, TaskPatch, View } from './core/types.ts'
 
-/** A Triage with AI run still going in the worker. */
+/** A Tidy up with AI run still going in the worker. */
 export interface TriageRunning {
   /** The status being triaged (its id). */
   state: string
@@ -154,19 +153,14 @@ declare module 'orca' {
       input: { keep: string; ids: string[]; due?: DueChoice; priority?: PriorityChoice; created?: CreatedChoice; dryRun?: boolean }
       output: { keeper: Task; merged: Task[] }
     }
-    /** Asks Claude Code which open tasks look like duplicates (core/suggest.ts): groups with the
-     *  task to keep, a reason and a confidence, without the ones dismissed before. Merges nothing;
-     *  only ever called when the person presses Suggest merges. */
-    'tasks.suggestMerges': { output: SuggestResult }
-    /** Dismisses a suggestion: its pairs of tasks are not suggested again. */
-    'tasks.dismissMerge': { input: { ids: string[] }; output: { dismissed: boolean } }
     /** Undoes the latest merge, when nothing it touched changed since. */
     'tasks.undoMerge': { output: { keeper: Task; restored: Task[] } }
-    /** Asks Claude Code to triage the tasks of status `state` (default the first open one, To Do;
-     *  core/ai-triage.ts): checked suggestions with a reason and a confidence. Changes nothing;
-     *  only ever called when the person presses Triage with AI. */
+    /** Tidy up with AI: asks Claude Code about the tasks of status `state` (default the first open
+     *  one, To Do) and about duplicates among the open tasks (core/ai-triage.ts): checked
+     *  suggestions and duplicate groups, each with a reason and a confidence. Changes nothing; only
+     *  ever called when the person presses Tidy up with AI. */
     'tasks.suggestTriage': { input: { state?: string | null }; output: TriageResult }
-    /** What the panel needs to show Triage with AI again when it comes back: the run still going
+    /** What the panel needs to show Tidy up with AI again when it comes back: the run still going
      *  (its status, batch, and when it started), and the last run kept, with the person's
      *  decisions on it. */
     'tasks.triageState': { output: { running: TriageRunning | null; last: TriageResult | null } }
@@ -176,15 +170,15 @@ declare module 'orca' {
     /** Changes the person's decisions on the last run (rows accepted, skipped, edited; the review
      *  shown or closed), when `run` is still the last one; answers the review as kept. */
     'tasks.triageReview': { input: { run: string; patch: ReviewPatch }; output: { review: TriageReview | null } }
-    /** Stops the triage run that is going. */
+    /** Stops the Tidy up with AI run that is going. */
     'tasks.cancelTriage': { output: { cancelled: boolean } }
     /** Applies the suggestions the person accepted (as they edited them), marks done the tasks the
-     *  person pressed Done on (`done`) and deletes those they pressed Delete on (`delete`), in one
-     *  write. */
+     *  person pressed Done on (`done`), deletes those they pressed Delete on (`delete`), and merges
+     *  the duplicate groups they pressed Merge, Done or Delete on (`merge`), in one write. */
     'tasks.applyTriage': {
       /** `label`: the action as the review's history names it, for ⌘Z (none from the CLI). */
       input: { run: string; runDate: string; items: TriageItem[]; label?: string }
-      output: { applied: Task[]; done: Task[]; deleted: Task[]; skipped: { id: string; reason: string }[] }
+      output: { applied: Task[]; done: Task[]; deleted: Task[]; merges: (MergeOutcome & { keeper: Task })[]; skipped: { id: string; reason: string }[] }
     }
     /** ⌘Z in the review: takes back the last action of the run's history (its tasks put back as
      *  they were, its rows as they were); answers it, the tasks kept (changed since), and the
@@ -192,7 +186,7 @@ declare module 'orca' {
     'tasks.undoTriageStep': { input: { run: string }; output: { action: ReviewAction; restored: Task[]; kept: { id: string; reason: string }[]; review: TriageReview | null } }
     /** ⇧⌘Z in the review: takes the action ⌘Z took back again. */
     'tasks.redoTriageStep': { input: { run: string; runDate: string }; output: { action: ReviewAction; skipped: { id: string; reason: string }[]; review: TriageReview | null } }
-    /** Undoes the latest accepted triage, except tasks changed since. */
+    /** Undoes the latest accepted Tidy up with AI, except tasks changed since. */
     'tasks.undoTriage': { output: { run: string; restored: Task[]; kept: { id: string; reason: string }[] } }
     /** Reads the chat the task was sent to, now. */
     'tasks.botStatus': { input: { id: string }; output: { status: BotStatus | null } }
@@ -214,7 +208,7 @@ declare module 'orca' {
     /** Posted to every open panel when the file changed, from the panel, an agent or the inbox,
      *  or when the day turned over, or when a bot's chat changed. */
     'tasks.changed': { revision: number; today: string }
-    /** Posted when a Triage with AI run starts or ends, or the kept run's review changes, so every
+    /** Posted when a Tidy up with AI run starts or ends, or the kept run's review changes, so every
      *  open surface shows the same (it asks tasks.triageState). */
     'tasks.triageChanged': Record<string, never>
   }

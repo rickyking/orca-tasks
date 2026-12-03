@@ -34,7 +34,8 @@ streams its logs and reloads until Ctrl-C.
 
 ```sh
 npm test                    # store, CLI, merge, project send, send form, send menu and drag helper tests,
-                            # plain Node (CI runs it)
+                            # plain Node (CI runs it); compat.test.ts runs the last v0.9 tag's own code
+                            # on what 1.0.0 writes (skipped without the tags, so CI fetches them)
 npm run test:browser        # the sidebar and the board in headless Chrome, dragged with real
                             # mouse input over the DevTools protocol (CI runs it; skipped without
                             # Chrome; AGENT_TASKS_SHOTS=<dir> saves screenshots)
@@ -59,7 +60,7 @@ src/
 ├── core/               shared by everything: types, days and times, the Simple Todo line
 │                       format, pure task operations, statuses, checklists, sections, the
 │                       orders (order.ts: manual, smart...), reminders (reminders.ts), bots
-│                       (Orca's CLI), sending to a project, merging, AI triage (ai-triage.ts), what the send forms
+│                       (Orca's CLI), sending to a project, merging, Tidy up with AI (ai-triage.ts), what the send forms
 │                       send (send-input.ts), and the locked file store with its migration
 ├── cli.ts, cli-bin.ts  the CLI
 ├── worker.ts           requests from the sidebar and the board, file watching, inbox, status bar,
@@ -68,7 +69,7 @@ src/
 │                       editor): one page, board.ts, in an isolated frame; drag.ts drags with
 │                       pointer events; layout.ts has the board's layout rules by width;
 │                       triage.ts the triage menu's one-click days and keys;
-│                       review-keys.ts the Triage with AI review's keys; test/
+│                       review-keys.ts the Tidy up with AI review's keys; test/
 │                       has the stand-in worker the browser test uses and
 │                       the demo data for the screenshots
 ├── protocol.ts         the sidebar/board <-> worker requests

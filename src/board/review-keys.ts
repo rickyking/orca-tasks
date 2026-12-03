@@ -1,4 +1,4 @@
-// The keys of the Triage with AI review: moving between its rows, acting on the focused row, the
+// The keys of the Tidy up with AI review: moving between its rows, acting on the focused row, the
 // quick-triage grammar inside a row's editor, and the whole run's two actions, each behind a
 // confirm. Pure, so the rules are tested without a browser (review-keys.test.ts); keys.ts asks
 // here first while the review takes the keys, and board.ts applies what comes back.
@@ -6,13 +6,13 @@
 // Keys, with the review shown and the focus not in a field or in the details beside it:
 //   ↓ ↑  J K        the next or previous row that can still be acted on
 //   Home End        the first or last waiting row
-//   A               accept the focused row
+//   A               accept the focused row (merge a duplicate row)
 //   E               edit it
 //   S               skip it, or restore a skipped one
 //   X               mark its task done (as the status menu's X)
 //   Delete ⌫        ask "Delete …?"; again (or Enter) deletes, Esc keeps it
 //   Shift+A         Accept all shown, after a confirm (Shift+A again or Enter)
-//   U               Undo last triage, after a confirm (U again or Enter)
+//   U               Undo last tidy-up, after a confirm (U again or Enter)
 //   Esc             close the review (after any question, edit or armed date row)
 // In a row's editor (quick triage, triage.ts):
 //   1 2 3 4 0       priority urgent, high, medium, low, none
@@ -32,7 +32,7 @@ export interface ReviewScreen {
   armed: DateField | null
   /** A row asks "Delete …?". */
   confirming: boolean
-  /** The whole run's question shown: Accept all shown, or Undo last triage. */
+  /** The whole run's question shown: Accept all shown, or Undo last tidy-up. */
   asking: RunQuestion | null
 }
 
@@ -138,14 +138,14 @@ export function afterAct(order: readonly string[], waiting: readonly string[], f
 export function reviewShortcutList(): [string, string][] {
   return [
     ['↑ ↓  or  J K', 'Move between the rows still to decide (Home, End: the first, the last waiting row)'],
-    ['A', 'Accept the row'],
-    ['E', 'Edit the row; in the editor 1 2 3 4 0 set the priority, S or D then 1 2 3 M W the start or due (P picks a day, 0 leaves it as it is), Enter accepts, Esc cancels'],
-    ['S', 'Skip the row, or restore a skipped one'],
-    ['X', 'Mark the task done'],
-    ['Delete  or  ⌫', 'Delete the task: asks once in the row; again or Enter deletes, Esc keeps it'],
+    ['A', 'Accept the row; on a duplicate row, merge its tasks into the one to keep'],
+    ['E', 'Edit the row; in the editor 1 2 3 4 0 set the priority, S or D then 1 2 3 M W the start or due (P picks a day, 0 leaves it as it is), Enter accepts, Esc cancels. On a duplicate row: the task to keep, its due day and priority'],
+    ['S', 'Skip the row, or restore a skipped one (a duplicate group skipped is not suggested again)'],
+    ['X', 'Mark the task done; on a duplicate row, merge, then mark the kept task done'],
+    ['Delete  or  ⌫', 'Delete the task (on a duplicate row, the other copies, without merging): asks once in the row; again or Enter deletes, Esc keeps it'],
     ['Shift+A', 'Accept all shown, after a confirm (Shift+A again or Enter)'],
-    ['U', 'Undo last triage, after a confirm (U again or Enter)'],
-    ['⌘Z  or  Ctrl+Z', 'Undo the last action in the review (accept, edit accepted, skip or restore, done, delete; Accept all shown is one), one at a time'],
+    ['U', 'Undo last tidy-up, after a confirm (U again or Enter)'],
+    ['⌘Z  or  Ctrl+Z', 'Undo the last action in the review (accept, edit accepted, merge, skip or restore, done, delete; Accept all shown is one), one at a time'],
     ['⇧⌘Z  or  Ctrl+Shift+Z, Ctrl+Y', 'Redo what ⌘Z took back'],
     ['Esc', 'Answer No, leave the editor, or close the review']
   ]

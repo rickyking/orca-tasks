@@ -1,6 +1,6 @@
-// AI triage (ai-triage.ts) with a stand-in for Claude Code: what the prompt holds, how the answer
-// is checked, dates across a month end and a year end, batches, apply and undo. Nothing here runs
-// the real agent.
+// Tidy up with AI (ai-triage.ts) with a stand-in for Claude Code: what the prompt holds, how the
+// answer is checked, dates across a month end and a year end, batches, duplicates, apply (merges
+// too) and undo. Nothing here runs the real agent.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -10,7 +10,7 @@ import { TaskStore } from './store.ts'
 import { DEFAULT_STATUSES } from './statuses.ts'
 import { stubAgent } from './test/stub-agent.ts'
 import { AGENT_ARGS, runAgent, SuggestError } from './suggest.ts'
-import { dayLoad, quotedFrom, NOTE_PREFIX, parseTriage, readDay, readTriage, reviewOrder, saveTriage, suggestTriage, triageInputs, triageNote, triagePrompt, withTriageNote, workloadTasks, type TriageSuggestion } from './ai-triage.ts'
+import { changeItem, dayLoad, emptyReview, markApplied, markRestored, mergeApplies, mergeItem, mergeKey, patchReview, stampsOf, quotedFrom, NOTE_PREFIX, parseTriage, readDay, readTriage, reviewOrder, saveTriage, suggestTriage, triageInputs, triageNote, triagePrompt, withTriageNote, workloadTasks, type MergeMode, type TriageItem, type TriageSuggestion } from './ai-triage.ts'
 import type { Task } from './types.ts'
 
 const statuses = DEFAULT_STATUSES.map((s) => ({ ...s }))
@@ -98,7 +98,7 @@ test('readDay: exact dates, with or without the right weekday; relative words an
   assert.equal(readDay(''), null)
 })
 
-test('a good answer: priority, start, a due day quoted from the notes, Pending with what it waits on, a project, a close flag, a duplicate', async () => {
+test('a good answer: priority, start, a due day quoted from the notes, Pending with what it waits on, a project, a close flag; duplicate_of (asked before 1.0.0) is left to the duplicates part', async () => {
   const t = await setup()
   try {
     const tasks = (await t.store.read()).tasks
@@ -119,7 +119,7 @@ test('a good answer: priority, start, a due day quoted from the notes, Pending w
     assert.deepEqual(by.get(t.invoice.id)?.changes, { priority: 'medium', start: '2026-12-03' }, 'the project it already has is no change')
     assert.equal(by.get(t.invoice.id)?.confidence, 0.7)
     assert.deepEqual(by.get(t.review.id)?.changes, { state: 'pending', waiting_on: 'the draft from the design team' })
-    assert.deepEqual(by.get(t.review.id)?.duplicates, [t.invoice.id])
+    assert.deepEqual(by.get(t.review.id)?.duplicates, [], 'duplicates are the run\'s own groups since 1.0.0')
     assert.deepEqual(by.get(t.cleanup.id)?.changes, {}, 'closing is never a change accepted with the rest')
     assert.deepEqual(by.get(t.cleanup.id)?.close, { state: 'done', name: 'Done', kind: 'done' })
     assert.deepEqual(by.get(t.report.id)?.before, { priority: 'none', start: null, due: null, state: 'todo', state_name: 'To Do', waiting_on: null, project: null })
@@ -279,7 +279,7 @@ test('apply: as an edit, with a line in the notes; a changed or unfitting task i
     assert.equal(first.applied.length, 1)
     const report = first.applied[0]
     assert.deepEqual([report.priority, report.start, report.due], ['high', '2026-12-02', '2026-12-04'])
-    assert.match(report.notes, /The board wants it by Friday 2026-12-04\.\n\nAI triage Tue 2026-12-01: priority high, start Wed 2026-12-02, due Fri 2026-12-04$/)
+    assert.match(report.notes, /The board wants it by Friday 2026-12-04\.\n\nAI tidy-up Tue 2026-12-01: priority high, start Wed 2026-12-02, due Fri 2026-12-04$/)
     t.tick()
     const second = await t.store.applyTriage(
       'run-1',
@@ -304,7 +304,7 @@ test('apply: as an edit, with a line in the notes; a changed or unfitting task i
     assert.deepEqual(undo.restored.map((x) => [x.id, x.priority, x.start ?? null, x.notes]), [[t.report.id, 'none', null, 'The board wants it by Friday 2026-12-04.']])
     assert.deepEqual(undo.kept.map((x) => x.id), [t.review.id])
     assert.equal((await t.store.read()).last_triage, null)
-    await assert.rejects(t.store.undoTriage(), /no AI triage to undo/)
+    await assert.rejects(t.store.undoTriage(), /no Tidy up with AI change to undo/)
     // Another run starts its own undo.
     await t.store.applyTriage('run-1', [{ id: t.invoice.id, changes: { priority: 'low' } }], '2026-12-01')
     await t.store.applyTriage('run-2', [{ id: t.cleanup.id, changes: { priority: 'low' } }], '2026-12-01')
@@ -439,14 +439,14 @@ test('one action of a triage run undone at a time (⌘Z): its tasks back as they
     t.tick()
     await t.store.applyTriage('run-1', [{ id: t.cleanup.id, delete: true }], '2026-12-01')
     // The last first: the deleted task back exactly, at its place.
-    const del = await t.store.undoTriageItems('run-1', [t.cleanup.id])
+    const del = await t.store.undoTriageItems('run-1', [{ id: t.cleanup.id, delete: true }])
     assert.deepEqual(del.restored.map((x) => x.id), [t.cleanup.id])
     let tasksAfter = (await t.store.read()).tasks
     assert.deepEqual(tasksAfter.map((x) => x.id), before.map((x) => x.id), 'back in its place')
     assert.deepEqual(tasksAfter.find((x) => x.id === t.cleanup.id), before.find((x) => x.id === t.cleanup.id), 'back exactly')
     assert.equal(tasksAfter.find((x) => x.id === t.review.id)?.state, 'done', 'the action before it stays')
     // Then Done: back in To Do.
-    await t.store.undoTriageItems('run-1', [t.review.id])
+    await t.store.undoTriageItems('run-1', [{ id: t.review.id, done: true }])
     tasksAfter = (await t.store.read()).tasks
     assert.deepEqual(tasksAfter.find((x) => x.id === t.review.id), before.find((x) => x.id === t.review.id))
     // The batch is left for Undo last triage, which puts back only what is still there.
@@ -455,7 +455,7 @@ test('one action of a triage run undone at a time (⌘Z): its tasks back as they
     assert.deepEqual(all.restored.map((x) => x.id).sort(), [t.report.id, t.invoice.id].sort())
     assert.deepEqual((await t.store.read()).tasks, before, 'every task as it was')
     // Nothing left of that run: a step of it puts nothing back and says why.
-    const gone = await t.store.undoTriageItems('run-1', [t.report.id])
+    const gone = await t.store.undoTriageItems('run-1', [{ id: t.report.id, changes: { priority: 'high' } }])
     assert.deepEqual([gone.restored, gone.kept], [[], [{ id: t.report.id, reason: 'its change was undone already' }]])
   } finally {
     await t.stop()
@@ -469,9 +469,153 @@ test('a task changed since an action is kept as it is when that action is undone
     await t.store.applyTriage('run-1', [{ id: t.report.id, changes: { priority: 'high' } }], '2026-12-01')
     t.tick()
     await t.store.update(t.report.id, { title: 'Write the yearly report' })
-    const out = await t.store.undoTriageItems('run-1', [t.report.id])
+    const out = await t.store.undoTriageItems('run-1', [{ id: t.report.id, changes: { priority: 'high' } }])
     assert.deepEqual([out.restored, out.kept.map((k) => k.id)], [[], [t.report.id]])
     assert.equal((await t.store.get(t.report.id)).title, 'Write the yearly report')
+  } finally {
+    await t.stop()
+  }
+})
+
+test('a duplicate group in a tidy-up run: merged as merge does, merged and done, or the copies deleted; refused whole when a task changed; ⌘Z puts the group back whole or not at all', async () => {
+  const t = await setup()
+  try {
+    const before = (await t.store.read()).tasks
+    const stamp = (...ids: string[]) => Object.fromEntries(ids.map((id) => [id, before.find((x) => x.id === id)?.updated_at ?? '']))
+    const group = (mode: MergeMode, keep: string, other: string): TriageItem => ({ id: mergeKey(keep), merge: { keep, others: [other], mode, due: 'earliest', priority: 'highest', based_on: stamp(keep, other) } })
+    // Merge: as `orca-tasks merge` does, the other cancelled and pointing to the kept task.
+    t.tick()
+    const merged = await t.store.applyTriage('run-1', [group('merge', t.report.id, t.invoice.id)], '2026-12-01')
+    assert.deepEqual(merged.merges.map((m) => [m.id, m.row, m.keeper.id]), [[mergeKey(t.report.id), 'accepted', t.report.id]])
+    let tasks = (await t.store.read()).tasks
+    assert.equal(tasks.find((x) => x.id === t.invoice.id)?.merged_into, t.report.id)
+    assert.match(tasks.find((x) => x.id === t.report.id)?.notes ?? '', /## Merged from Pay the hosting invoice/)
+    // A group with a task changed since is refused whole.
+    t.tick()
+    await t.store.update(t.cleanup.id, { title: 'Tidy the old bucket' })
+    const refused = await t.store.applyTriage('run-1', [group('done', t.review.id, t.cleanup.id)], '2026-12-01')
+    assert.deepEqual([refused.merges, refused.skipped.map((k) => k.id)], [[], [mergeKey(t.review.id)]])
+    assert.match(refused.skipped[0].reason, /changed after the suggestion was made/)
+    // ⌘Z on the merge: both tasks back exactly.
+    const undone = await t.store.undoTriageItems('run-1', [group('merge', t.report.id, t.invoice.id)])
+    assert.deepEqual([undone.restored.map((x) => x.id).sort(), undone.kept], [[t.report.id, t.invoice.id].sort(), []])
+    tasks = (await t.store.read()).tasks
+    for (const id of [t.report.id, t.invoice.id]) assert.deepEqual(tasks.find((x) => x.id === id), before.find((x) => x.id === id))
+    // Merge and done: the kept task closed, undone together.
+    t.tick()
+    const done = await t.store.applyTriage('run-2', [group('done', t.report.id, t.invoice.id)], '2026-12-01')
+    assert.deepEqual(done.merges.map((m) => [m.row, m.keeper.state]), [['done', 'done']])
+    // A kept task changed after the merge: ⌘Z leaves the whole group as it is and says why.
+    t.tick()
+    await t.store.update(t.report.id, { title: 'Write the yearly report' })
+    const stuck = await t.store.undoTriageItems('run-2', [group('done', t.report.id, t.invoice.id)])
+    assert.deepEqual([stuck.restored, stuck.kept.map((k) => k.id)], [[], [mergeKey(t.report.id)]])
+    assert.equal((await t.store.get(t.invoice.id)).merged_into, t.report.id, 'the other stays merged too')
+    // Delete the copies: the other deleted as rm does, back at its place on undo.
+    const fresh = (await t.store.read()).tasks
+    const del: TriageItem = { id: mergeKey(t.review.id), merge: { keep: t.review.id, others: [t.busy.id], mode: 'delete', due: 'earliest', priority: 'highest', based_on: Object.fromEntries([t.review.id, t.busy.id].map((id) => [id, fresh.find((x) => x.id === id)?.updated_at ?? ''])) } }
+    const deleted = await t.store.applyTriage('run-3', [del], '2026-12-01')
+    assert.deepEqual(deleted.merges.map((m) => m.row), ['deleted'])
+    assert.equal((await t.store.read()).tasks.some((x) => x.id === t.busy.id), false)
+    await t.store.undoTriageItems('run-3', [del])
+    assert.deepEqual((await t.store.read()).tasks.map((x) => x.id), fresh.map((x) => x.id), 'back at its place')
+  } finally {
+    await t.stop()
+  }
+})
+
+test('suggestTriage with a home: the duplicates and the changes in one run; a group skipped in the run before is not suggested again; one part failing leaves the other with a warning', async () => {
+  const t = await setup()
+  try {
+    const tasks = (await t.store.read()).tasks
+    const changes = JSON.stringify({ suggestions: [{ id: t.report.id, priority: 'high', reason: 'Big', confidence: 0.9 }] })
+    const dupes = JSON.stringify({ groups: [{ ids: [t.report.id, t.invoice.id], keep: t.report.id, reason: 'Same', confidence: 0.8 }] })
+    const base = { runDate: '2026-12-01', projects: PROJECTS, command: t.agent, home: t.home }
+    const run = await suggestTriage(tasks, statuses, { ...base, env: t.env(changes, { STUB_DUPES: dupes }) })
+    assert.deepEqual(run.suggestions.map((s) => s.id), [t.report.id])
+    assert.deepEqual(run.merges?.map((m) => [m.key, m.ids, m.based_on[t.invoice.id]]), [[mergeKey(t.report.id), [t.report.id, t.invoice.id], t.invoice.updated_at]])
+    assert.match(await readFile(`${t.seen}.dupes`, 'utf8'), /^You find duplicate tasks/)
+    // Skipped in the review: remembered, so the next run leaves it out.
+    await saveTriage(t.home, { ...run, review: { ...emptyReview(false), rows: { [mergeKey(t.report.id)]: 'skipped' } } })
+    const again = await suggestTriage(tasks, statuses, { ...base, env: t.env(changes, { STUB_DUPES: dupes }) })
+    assert.deepEqual(again.merges, [])
+    // --no-duplicates: the duplicates prompt is not sent.
+    await rm(`${t.seen}.dupes`, { recursive: true, force: true })
+    const without = await suggestTriage(tasks, statuses, { ...base, home: undefined, env: t.env(changes, { STUB_DUPES: dupes }) })
+    assert.deepEqual(without.merges, [])
+    await assert.rejects(readFile(`${t.seen}.dupes`, 'utf8'))
+    // The duplicates answer is not JSON: the changes stay, with a warning.
+    const half = await suggestTriage(tasks, statuses, { ...base, env: t.env(changes, { STUB_DUPES: 'not json' }) })
+    assert.deepEqual([half.suggestions.length, half.merges, half.warnings.some((w) => /^No duplicates: /.test(w))], [1, [], true])
+  } finally {
+    await t.stop()
+  }
+})
+
+test('a task changed by the review itself still fits its other rows: a change accepted, then its duplicate group merged; Undo last tidy-up sets the group\'s row waiting again; an unknown status fails before Claude Code is asked', async () => {
+  const t = await setup()
+  try {
+    const tasks = (await t.store.read()).tasks
+    const stamp = (id: string) => tasks.find((x) => x.id === id)?.updated_at ?? ''
+    const s = { id: t.report.id, title: t.report.title, before: { priority: 'none', start: null, due: null, state: 'todo', state_name: 'To Do', waiting_on: null, project: null }, changes: { priority: 'high' }, due_from: null, close: null, delete_reason: null, duplicates: [], reason: '', confidence: 1, based_on: stamp(t.report.id) } as TriageSuggestion
+    const m = { key: mergeKey(t.report.id), ids: [t.report.id, t.invoice.id], keep: t.report.id, reason: '', confidence: 1, based_on: { [t.report.id]: stamp(t.report.id), [t.invoice.id]: stamp(t.invoice.id) } }
+    let review = emptyReview(true)
+    t.tick()
+    const change = await t.store.applyTriage('run-1', [changeItem(s, { changes: s.changes }, review)], '2026-12-01')
+    review = patchReview(review, markApplied(review, change))
+    const stamps = stampsOf((await t.store.read()).tasks)
+    assert.equal(mergeApplies(m, stamps), false, 'against the run\'s stamps the group looks changed')
+    assert.equal(mergeApplies(m, stamps, review), true, 'against the review\'s own change it still fits')
+    t.tick()
+    const merged = await t.store.applyTriage('run-1', [mergeItem(m, review, 'merge')], '2026-12-01')
+    assert.deepEqual([merged.merges.map((x) => x.row), merged.skipped], [['accepted'], []])
+    review = patchReview(review, markApplied(review, merged))
+    assert.equal(review.rows[m.key], 'accepted')
+    // Undo last tidy-up: both tasks back, and the group's row waits again.
+    const undone = await t.store.undoTriage()
+    review = patchReview(review, markRestored(review, undone.restored.map((x) => x.id), [m]))
+    assert.deepEqual([review.rows[m.key], review.rows[s.id], review.bases], ['pending', 'pending', {}])
+    assert.equal(mergeApplies(m, stampsOf((await t.store.read()).tasks), review), true)
+    // A status that does not exist: said at once, before any agent runs (a slow one would hold it).
+    const started = Date.now()
+    await assert.rejects(suggestTriage(tasks, statuses, { runDate: '2026-12-01', projects: [], state: 'Nope', home: t.home, command: t.agent, env: { ...process.env, STUB_MODE: 'slow' } }), /Nope/)
+    assert.ok(Date.now() - started < 2000)
+  } finally {
+    await t.stop()
+  }
+})
+
+test('a task changed twice in one run (merged, then its own change accepted): ⌘Z takes back the change alone, then the merge; Undo last tidy-up takes back both', async () => {
+  const t = await setup()
+  try {
+    const before = (await t.store.read()).tasks
+    const stamp = (id: string) => before.find((x) => x.id === id)?.updated_at ?? ''
+    const m = { key: mergeKey(t.report.id), ids: [t.report.id, t.invoice.id], keep: t.report.id, reason: '', confidence: 1, based_on: { [t.report.id]: stamp(t.report.id), [t.invoice.id]: stamp(t.invoice.id) } }
+    const s = { id: t.report.id, title: t.report.title, before: { priority: 'none', start: null, due: null, state: 'todo', state_name: 'To Do', waiting_on: null, project: null }, changes: { start: '2026-12-03' }, due_from: null, close: null, delete_reason: null, duplicates: [], reason: '', confidence: 1, based_on: stamp(t.report.id) } as TriageSuggestion
+    let review = emptyReview(true)
+    t.tick()
+    const merge = mergeItem(m, review, 'merge')
+    review = patchReview(review, markApplied(review, await t.store.applyTriage('run-1', [merge], '2026-12-01')))
+    const merged = await t.store.get(t.report.id)
+    t.tick()
+    const change = changeItem(s, { changes: s.changes }, review)
+    const accepted = await t.store.applyTriage('run-1', [change], '2026-12-01')
+    assert.deepEqual([accepted.applied.length, accepted.skipped], [1, []])
+    // ⌘Z on the change: the kept task as the merge left it, the other still merged into it.
+    await t.store.undoTriageItems('run-1', [change])
+    assert.deepEqual(await t.store.get(t.report.id), merged)
+    assert.equal((await t.store.get(t.invoice.id)).merged_into, t.report.id)
+    // ⌘Z on the merge: both as they were.
+    await t.store.undoTriageItems('run-1', [merge])
+    assert.deepEqual((await t.store.read()).tasks, before)
+    // Again, with Undo last tidy-up for the whole run.
+    review = emptyReview(true)
+    t.tick()
+    review = patchReview(review, markApplied(review, await t.store.applyTriage('run-2', [mergeItem(m, review, 'merge')], '2026-12-01')))
+    t.tick()
+    await t.store.applyTriage('run-2', [changeItem(s, { changes: s.changes }, review)], '2026-12-01')
+    await t.store.undoTriage()
+    assert.deepEqual((await t.store.read()).tasks, before)
   } finally {
     await t.stop()
   }

@@ -1,7 +1,7 @@
-// Suggest merges: an AI agent reads the open tasks and says which look like duplicates, each group
-// with the task to keep, a one-line reason and a confidence. Nothing is merged here: the panel
-// opens its merge confirm step with a suggestion filled in, and `orca-tasks suggest-merges` only
-// prints them.
+// Duplicates: an AI agent reads the open tasks and says which look like duplicates, each group
+// with the task to keep, a one-line reason and a confidence. Nothing is merged here: since 1.0.0
+// Tidy up with AI (ai-triage.ts) shows the groups in its review, one row each, and
+// `orca-tasks suggest-merges` (kept for scripts) only prints them.
 //
 // The agent is Claude Code, run once and non-interactively on this computer (`claude --print`),
 // straight from the worker or the CLI as a child process: no terminal, no workspace and no new
@@ -200,11 +200,13 @@ export async function readDismissed(home: string): Promise<Set<string>> {
   }
 }
 
-/** Remembers that the person dismissed this group: its pairs are not suggested again. */
-export async function dismissSuggestion(home: string, ids: readonly string[]): Promise<number> {
+/** Remembers that the person dismissed these groups (each two or more task ids): their pairs are
+ *  not suggested again. One read and at most one write. */
+export async function dismissSuggestion(home: string, ...groups: readonly (readonly string[])[]): Promise<number> {
   const pairs = await readDismissed(home)
-  for (const pair of pairKeys(ids)) pairs.add(pair)
-  await writeFile(join(home, DISMISSED_FILE), `${JSON.stringify({ pairs: [...pairs].sort() }, null, 2)}\n`, 'utf8')
+  const before = pairs.size
+  for (const ids of groups) for (const pair of pairKeys(ids)) pairs.add(pair)
+  if (pairs.size > before) await writeFile(join(home, DISMISSED_FILE), `${JSON.stringify({ pairs: [...pairs].sort() }, null, 2)}\n`, 'utf8')
   return pairs.size
 }
 
