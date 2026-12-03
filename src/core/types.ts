@@ -134,6 +134,12 @@ export interface Handoff {
 export const PROJECT_AGENTS = ['claude', 'codex'] as const
 export type ProjectAgent = (typeof PROJECT_AGENTS)[number]
 
+/** How a task sent to a project is worked on: `worktree`, a new workspace (a branch and worktree)
+ *  for it; `branch`, a new branch off a base branch in the project's own checkout, no new
+ *  worktree. Since 1.1.0. */
+export const PROJECT_MODES = ['worktree', 'branch'] as const
+export type ProjectMode = (typeof PROJECT_MODES)[number]
+
 /** A task sent to its project: a new Orca workspace (a branch and worktree of the project) with a
  *  coding agent whose first prompt is the task. Since 0.5.0. */
 export interface ProjectSend {
@@ -152,6 +158,12 @@ export interface ProjectSend {
   sent_at: string
   /** Where the person pressed send: the panel, the board or the CLI. */
   by: 'panel' | 'board' | 'cli'
+  /** `branch` when the agent works in the project's own checkout (`workspace_id` and
+   *  `workspace_name` are that checkout's); missing for a new worktree. Since 1.1.0. */
+  mode?: 'branch'
+  /** For `branch`: the branch the agent was told to start, and the one it starts from. */
+  branch?: string
+  base?: string
 }
 
 /** The data schema this version writes. 1: 0.1.0 and 0.2.0 files (no `schema` field); 2: 0.3.0

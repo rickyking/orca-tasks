@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { OrcaRun } from './bots.ts'
 import { projectPrompt, projectTarget, PROMPT_MAX, workspaceName, workspaceStatus, workspaceStatusWords } from './project-send.ts'
-import { createWorkspaceWithCli, worktreeCreateArgs } from './workspace-cli.ts'
+import { createWorkspaceWithCli, launchInCheckoutWithCli, worktreeCreateArgs } from './workspace-cli.ts'
 import { matchOrcaProject, type OrcaProject } from './projects.ts'
 import { makeTask } from './tasks.ts'
 
@@ -44,6 +44,28 @@ test('the first prompt: the instruction, the task, its source and notes, cut to 
   const cut = projectPrompt(huge)
   assert.ok(cut.length <= PROMPT_MAX, `${cut.length}`)
   assert.match(cut, /…\(the notes go on: orca-tasks get t-big12345\)\n\nTo read the task again/, 'the notes are cut, the way back is kept')
+})
+
+test('the first prompt in place: the checkout, the steps to a new branch off the base, and to stop on uncommitted changes', () => {
+  const task = makeTask({ title: 'Fix the login bug', project: 'online-store' }, 't-2ec27hs8', NOW)
+  const prompt = projectPrompt(task, { inPlace: { base: 'dev', branch: 'fix-the-login-bug-2ec2' } })
+  assert.match(prompt, /^Your owner sent you this task from Agent Tasks \(their task list in Orca\)\. Work on it in online-store's own checkout \(this workspace\) on a new branch, not in a new worktree\. Before you change anything:\n1\. Run git status --porcelain --untracked-files=no\. If it prints anything, the checkout has uncommitted changes: stop, do not stash, reset, check out or discard anything, and tell your owner which files are changed\.\n2\. git switch dev, then git pull --ff-only if dev tracks a remote[^\n]*If there is no dev branch, stop and say so\.\n3\. git switch -c fix-the-login-bug-2ec2, and do all the work and commits on fix-the-login-bug-2ec2\.\n\nTask: Fix the login bug\n/)
+})
+
+test('the CLI starts the agent in the checkout with orca agent launch and records it', async () => {
+  const task = makeTask({ title: 'Fix the login bug', project: 'online-store' }, 't-2ec27hs8', NOW)
+  const calls: string[][] = []
+  const run = async (a: readonly string[]): Promise<OrcaRun> => {
+    calls.push([...a])
+    const result = a[0] === 'worktree' ? { worktree: { id: 'repo-web::/p/web', displayName: 'online-store' } } : { outcome: { kind: 'terminal', handle: 'term_4' } }
+    return { code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' }
+  }
+  const send = await launchInCheckoutWithCli(run, { task, project: { name: 'online-store', id: 'p-web', path: '/p/web' }, agent: 'codex', base: 'main', branch: 'fix-the-login-bug-2ec2', by: 'cli', now: () => NOW })
+  assert.deepEqual(calls[0], ['worktree', 'show', '--worktree', 'path:/p/web', '--json'])
+  assert.deepEqual([calls[1].slice(0, 6), calls[1].at(-1)], [['agent', 'launch', '--agent', 'codex', '--worktree', 'path:/p/web'], '--json'])
+  assert.deepEqual(send, { project: 'online-store', project_id: 'p-web', workspace_id: 'repo-web::/p/web', workspace_name: 'online-store', terminal_id: 'term_4', agent: 'codex', sent_at: NOW.toISOString(), by: 'cli', mode: 'branch', branch: 'fix-the-login-bug-2ec2', base: 'main' })
+  const noCheckout = async (): Promise<OrcaRun> => ({ code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'not_found', message: 'no worktree at /p/web' } }), stderr: '' })
+  await assert.rejects(launchInCheckoutWithCli(noCheckout, { task, project: { name: 'online-store', id: 'p-web', path: '/p/web' }, agent: 'codex', base: 'main', branch: 'b', by: 'cli' }), /orca worktree show path:\/p\/web failed: no worktree at \/p\/web/)
 })
 
 test('workspace status: from workspace.list, gone when it is not listed', () => {

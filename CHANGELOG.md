@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.1.0
+
+**Send to the project: a new worktree, or a new branch in the project's checkout**
+
+Updating does not ask you to approve the plugin again: the manifest changes only its version, and
+a branch in place uses the `agent:launch` capability the plugin already has. The task file keeps
+its format; a send in place adds three optional fields to its `workspaces` entry.
+
+- **Work in**, everywhere a task goes to a project agent: **A new worktree** (an Orca workspace
+  of its own, as before) or **A new branch in its checkout**: no new worktree; the agent starts
+  in the project's own checkout and is told to start a new branch, named after the task, off a
+  **base branch**.
+- **The base branch** is main (or the repo's default branch) or dev, only those that exist; it
+  starts at dev when there is one. A project on another host, whose branches the plugin cannot
+  read, offers main and dev, and the agent stops if the one chosen is missing.
+- **A clean checkout first.** The plugin reads the checkout with `git` before anything starts and
+  refuses when it has uncommitted changes, naming the files. The agent is told to check again
+  and, if it finds changes, to stop and say which files, never stash, reset or discard them. A
+  branch name already taken gets `-2`.
+- **Remembered per project** with the other send choices, so the next send to that project
+  starts with the same Work in and base; each send can change them.
+- **Where**: the form in a task's details (**Send to the project…**, also from ⋯ on a row or a
+  card) has **Work in** and **Base**; the ▷ send menu in the sidebar, on the board and in the
+  floating workspace has **Work in** at the end of its projects, and lists each project once per
+  base branch when it is set to a branch; the CLI takes `orca-tasks send <id> --to-project --mode
+  worktree|branch --base <branch>`, defaulting to what the panel last chose for the project. A
+  project without a checkout open in Orca, or without main or dev, offers only a new worktree,
+  and says why.
+- **Afterwards** the details show `<branch> off <base> in <checkout>`, and the notice names the
+  branch.
+- **? lists the send menu**: ▷, then the arrows and Enter, with Work in.
+- Tests: the base branches, the free branch name and what `git` says; the prompt for a branch in
+  place; the worker's send in place (the checkout's workspace, `agent.launch`, refused on
+  uncommitted changes, no checkout or no base); the CLI's `--mode` and `--base`; the form and the
+  send menu in headless Chrome.
 ## 1.0.2
 
 **A click on the status bar item shows or hides the sidebar**

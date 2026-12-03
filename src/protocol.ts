@@ -10,7 +10,8 @@ import type { FloatingBoards } from './core/board-place.ts'
 import type { MergeOutcome, ReviewAction, ReviewPatch, TriageResult, TriageReview } from './core/triage-view.ts'
 import type { TriageItem } from './core/store.ts'
 import type { StatusOp } from './core/statuses.ts'
-import type { Handoff, ProjectAgent, ProjectSend, SendType, StatusDef, Task, TaskPatch, View } from './core/types.ts'
+import type { ProjectPrefs } from './core/send-prefs.ts'
+import type { Handoff, ProjectAgent, ProjectMode, ProjectSend, SendType, StatusDef, Task, TaskPatch, View } from './core/types.ts'
 
 /** A Triage with AI run still going in the worker. */
 export interface TriageRunning {
@@ -52,14 +53,25 @@ export interface SendPrefs {
   chatChosen: boolean
 }
 
-/** What the send-to-project form chose last time, per project. */
-export interface ProjectPrefs {
-  agent: ProjectAgent
-  notes: boolean
-  state: string | null
-  /** As for a bot send: "leave the status as it is" was the choice. */
-  keepState: boolean
-  open: boolean
+export type { ProjectPrefs }
+
+/** Where a task sent to a project would be worked on there. */
+export interface ProjectPlace {
+  /** What was chosen last time for this project: a new worktree (also when nothing was), or a
+   *  new branch in its own checkout. */
+  mode: ProjectMode
+  /** The base branches a branch in place can start from: those of main (or the repo's default
+   *  branch) and dev that exist; main and dev when they could not be read (`basesRead` false: a
+   *  project on another host). */
+  bases: string[]
+  /** The one to start at: the one chosen last time while it exists, else dev, else the default. */
+  base: string
+  basesRead: boolean
+  /** The project's own checkout as Orca names its workspace, or null when Orca has none (then
+   *  only a new worktree can be offered). */
+  checkout: string | null
+  /** Why a branch in its checkout cannot be offered (no checkout, no main or dev), or null. */
+  unavailable: string | null
 }
 
 /** Whether a task can be sent to its project. */
@@ -72,6 +84,8 @@ export interface ProjectOffer {
   access: string | null
   agents: ProjectAgent[]
   last: ProjectPrefs | null
+  /** How it can be worked on there, or null when it cannot be sent. Since 1.1.0. */
+  place: ProjectPlace | null
 }
 
 /** The bots to offer for one task: its project's bot first, then Orca, then the rest. */
@@ -140,9 +154,14 @@ declare module 'orca' {
     /** Whether the task can be sent to its project (or to `project`, another of the person's Orca
      *  projects), and the choices made last time for that project. */
     'tasks.projectOffer': { input: { id: string; project?: string }; output: ProjectOffer }
-    /** Sends the task to its project (or to `project`, from the send menu): a new Orca workspace (`workspace.create`) with `agent`, whose
-     *  first prompt is the task; records it on the task and moves it to `state` when given. Only
-     *  ever called when the person presses Send to project. */
+    /** For the send menu: where a task would be worked on in each of the person's Orca Git
+     *  projects, by name. Reads each local project's branches (`git for-each-ref`). */
+    'tasks.projectPlaces': { input: { id: string }; output: { places: Record<string, ProjectPlace> } }
+    /** Sends the task to its project (or to `project`, from the send menu): `agent`, whose first
+     *  prompt is the task, in a new Orca workspace (`workspace.create`), or with `mode: 'branch'`
+     *  in the project's own checkout (`agent.launch`), told to start a new branch off `base`;
+     *  records it on the task and moves it to `state` when given. Only ever called when the person
+     *  presses Send to project. */
     'tasks.sendToProject': { input: Pick<ProjectSendInput, 'id'> & Partial<ProjectSendInput>; output: { task: Task; workspace: ProjectSend } }
     /** Reads the agent status of the workspace the task was sent to, now. */
     'tasks.workspaceStatus': { input: { id: string }; output: { status: WorkspaceStatus | null } }

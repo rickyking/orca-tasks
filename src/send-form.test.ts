@@ -102,23 +102,37 @@ test('every project form: plain JSON and accepted by the worker as sent', () => 
       for (const state of THEN)
         for (const notes of [true, false])
           for (const open of [true, false])
-            for (const by of SURFACES) {
-              const form: ProjectForm = { agent, note, notes, state, open }
-              const input = projectSendInput('t-1', form, by)
-              assert.equal(jsonProblem(input), null, JSON.stringify(form))
-              assert.deepEqual(checkProjectSend(input), input)
-              count += 1
-            }
-  assert.equal(count, 2 * 4 * 4 * 2 * 2 * 2)
+            for (const by of SURFACES)
+              for (const [mode, base] of [['worktree', ''], ['branch', 'dev'], ['branch', '']] as const) {
+                const form: ProjectForm = { agent, note, notes, state, open, mode, base }
+                const input = projectSendInput('t-1', form, by)
+                assert.equal(jsonProblem(input), null, JSON.stringify(form))
+                assert.deepEqual(checkProjectSend(input), input)
+                count += 1
+              }
+  assert.equal(count, 2 * 4 * 4 * 2 * 2 * 2 * 3)
 })
 
 test('a project form for another project than the task\'s own (the send menu): the project goes with it', () => {
-  const form: ProjectForm = { agent: 'claude', note: '', notes: true, state: 'in-progress', open: false, project: ' docs-site ' }
+  const form: ProjectForm = { agent: 'claude', note: '', notes: true, state: 'in-progress', open: false, project: ' docs-site ', mode: 'worktree', base: 'dev' }
   const input = projectSendInput('t-1', form, 'panel')
-  assert.deepEqual(input, { id: 't-1', agent: 'claude', notes: true, state: 'in-progress', open: false, by: 'panel', project: 'docs-site' })
+  assert.deepEqual(input, { id: 't-1', agent: 'claude', notes: true, state: 'in-progress', open: false, by: 'panel', project: 'docs-site', mode: 'worktree' }, 'no base for a new worktree')
   assert.deepEqual(checkProjectSend(input), input)
   assert.equal('project' in projectSendInput('t-1', { ...form, project: '' }, 'panel'), false, 'none chosen: the task\'s own')
   assert.throws(() => checkProjectSend({ id: 't-1', project: 7 }), /^Error: Project: must be text/)
+})
+
+test('a project form for a branch in place: the mode and the base go with it, checked', () => {
+  const form: ProjectForm = { agent: 'codex', note: '', notes: true, state: '', open: true, mode: 'branch', base: ' dev ' }
+  const input = projectSendInput('t-1', form, 'board')
+  assert.deepEqual(input, { id: 't-1', agent: 'codex', notes: true, state: null, open: true, by: 'board', mode: 'branch', base: 'dev' })
+  assert.deepEqual(checkProjectSend(input), input)
+  assert.equal('mode' in checkProjectSend({ id: 't-1' }), false, 'no mode: the worker takes what was chosen last for the project, else a new worktree')
+  assert.equal('mode' in projectSendInput('t-1', { ...form, mode: undefined }, 'board'), false, 'the send menu before it knows: no mode')
+  assert.equal('base' in checkProjectSend({ id: 't-1', mode: 'worktree', base: 'dev' }), false, 'a base only for a branch')
+  assert.throws(() => checkProjectSend({ id: 't-1', mode: 'in-place' }), /^Error: Work in: must be worktree or branch/)
+  assert.throws(() => checkProjectSend({ id: 't-1', mode: 'branch', base: '--force' }), /^Error: Base branch: "--force" is not a branch name/)
+  assert.throws(() => checkProjectSend({ id: 't-1', mode: 'branch', base: 'dev; rm -rf' }), /^Error: Base branch: /)
 })
 
 test('the worker names the field it refuses, and takes what 0.4.x panels sent', () => {

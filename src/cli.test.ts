@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { run } from './cli.ts'
 import type { OrcaRun } from './core/bots.ts'
+import type { RunGit } from './core/branches.ts'
 import { stubAgent } from './core/test/stub-agent.ts'
 
 interface Ran {
@@ -37,6 +38,8 @@ function fakeOrca() {
       const subject = calls.find((c) => c[1] === 'send')?.[calls.find((c) => c[1] === 'send')!.indexOf('--subject') + 1] ?? ''
       return ok({ bot: args[3], chats: [{ id: 'home-chat', title: 'Home', home: true, lastActivityAt: 1 }, { id: '3540ecf3-47c3-4876-b825-81bf5d6b3595', title: `your owner's agent: ${subject}`, home: false, lastActivityAt: Date.now() }] })
     }
+    if (command === 'worktree show') return ok({ worktree: { id: `repo::${args[3].slice('path:'.length)}`, displayName: 'online-store - main', path: args[3].slice('path:'.length) } })
+    if (command === 'agent launch') return ok({ outcome: { kind: 'terminal', handle: 'term_in_place' } })
     if (command === 'agent read') return ok({ orcaSessionId: args[2].slice('orca_session_id:'.length), kind: 'chat', state: 'done', entries: [{ kind: 'message', role: 'user', text: 'task' }, { kind: 'message', role: 'assistant', text: 'Drafted it; see the PR.' }, { kind: 'message', role: 'assistant', text: 'NO_REPLY' }] })
     return { code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'unknown', message: `no fake for ${args.join(' ')}` } }), stderr: '' }
   }
@@ -49,6 +52,13 @@ async function setup(now = new Date(2026, 10, 23, 15)) {
   let clock = now
   /** More environment for the commands (the stand-in agent's settings). */
   const env: Record<string, string> = {}
+  /** The projects' checkouts as `git` answers for them: their branches and changed files. */
+  const git = { heads: ['main', 'dev'], dirty: [] as string[] }
+  const runGit: RunGit = async (_cwd, args) => {
+    if (args[0] === 'for-each-ref') return { code: 0, stdout: git.heads.map((b) => `refs/heads/${b}`).join('\n'), stderr: '' }
+    if (args[0] === 'status') return { code: 0, stdout: git.dirty.map((f) => ` M ${f}`).join('\n'), stderr: '' }
+    return { code: 1, stdout: '', stderr: '' }
+  }
   async function cli(...args: string[]): Promise<Ran> {
     let stdout = ''
     let stderr = ''
@@ -60,7 +70,8 @@ async function setup(now = new Date(2026, 10, 23, 15)) {
       stdin: async () => '- [ ] From stdin !low\n',
       readFile: (path) => readFile(path, 'utf8'),
       orcaProjects: async () => ({ projects: ORCA, from: 'host-api', updated_at: '2026-11-23T00:00:00.000Z' }),
-      runOrca: orca.runOrca
+      runOrca: orca.runOrca,
+      runGit
     })
     let json: any
     try {
@@ -75,6 +86,7 @@ async function setup(now = new Date(2026, 10, 23, 15)) {
     cli,
     orcaCalls: orca.calls,
     env,
+    git,
     setNow: (date: Date) => (clock = date),
     done: () => rm(home, { recursive: true, force: true })
   }
@@ -582,6 +594,48 @@ test('send --to-project: dry run shows the workspace and the prompt; a send runs
   assert.ok(created)
   assert.deepEqual(created.slice(2, 8), ['--project', 'online-store', '--name', `fix-the-login-bug-${task.id.slice(2, 6)}`, '--agent', 'claude'])
   assert.equal((await t.cli('get', task.id, '--json')).json.task.workspaces, undefined, 'nothing recorded when the create failed')
+  await t.done()
+})
+
+test('send --to-project --mode branch: the agent in the checkout, on a new branch off --base; the panel\'s choice is the default; a checkout with changes is refused', async () => {
+  const t = await setup()
+  const task = (await t.cli('add', 'Fix the login bug', '--project', 'online-store', '--json')).json.task
+  const branch = `fix-the-login-bug-${task.id.slice(2, 6)}`
+
+  const dry = await t.cli('send', task.id, '--to-project', '--mode', 'branch', '--dry-run', '--json')
+  assert.equal(dry.code, 0, dry.stderr)
+  assert.deepEqual([dry.json.mode, dry.json.checkout, dry.json.base, dry.json.branch], ['branch', '/p/online-store', 'dev', branch], 'dev when it exists')
+  assert.match(dry.json.prompt, /online-store's own checkout \(this workspace\) on a new branch, not in a new worktree/)
+  assert.match(dry.json.prompt, new RegExp(`git switch -c ${branch}`))
+  assert.equal(t.orcaCalls.length, 0, 'a dry run starts nothing')
+
+  assert.equal((await t.cli('send', task.id, '--to-project', '--base', 'main')).code, 2, '--base goes with --mode branch')
+  assert.equal((await t.cli('send', task.id, '--to-project', '--mode', 'elsewhere')).code, 2)
+  assert.equal((await t.cli('send', task.id, '--to-project', '--mode', 'branch', '--base', '--force')).code, 2)
+  assert.equal((await t.cli('send', task.id, '--mode', 'branch')).code, 2, '--mode goes with --to-project')
+  const missing = await t.cli('send', task.id, '--to-project', '--mode', 'branch', '--base', 'release')
+  assert.equal(missing.code, 2)
+  assert.match(missing.stderr, /online-store has no release branch; it has main and dev/)
+
+  t.git.dirty = ['src/cart.ts']
+  const dirty = await t.cli('send', task.id, '--to-project', '--mode', 'branch')
+  assert.equal(dirty.code, 2)
+  assert.match(dirty.stderr, /online-store's checkout has uncommitted changes \(src\/cart\.ts\)/)
+  assert.equal(t.orcaCalls.length, 0, 'refused before Orca is asked')
+  t.git.dirty = []
+
+  // What the panel chose last for the project is the default: a branch off main.
+  await writeFile(join(t.home, 'send-prefs.json'), JSON.stringify({ toProject: { 'online-store': { agent: 'claude', mode: 'branch', base: 'main' } } }), 'utf8')
+  const sent = await t.cli('send', task.id, '--to-project', '--open', '--json')
+  assert.equal(sent.code, 0, sent.stderr)
+  const launch = t.orcaCalls.find((c) => c[0] === 'agent' && c[1] === 'launch')
+  assert.ok(launch)
+  assert.deepEqual([launch.slice(2, 6), launch.slice(8)], [['--agent', 'claude', '--worktree', 'path:/p/online-store'], ['--focus', '--json']])
+  assert.match(launch[7], /git switch main, then git pull --ff-only/)
+  const ws = sent.json.workspace
+  assert.deepEqual([ws.mode, ws.branch, ws.base, ws.workspace_id, ws.workspace_name, ws.terminal_id, ws.by], ['branch', branch, 'main', 'repo::/p/online-store', 'online-store - main', 'term_in_place', 'cli'])
+  assert.equal(sent.json.task.workspaces.length, 1)
+  assert.equal((await t.cli('send', task.id, '--to-project', '--mode', 'worktree', '--dry-run', '--json')).json.mode, 'worktree', '--mode wins over what was chosen')
   await t.done()
 })
 

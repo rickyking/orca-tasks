@@ -271,6 +271,7 @@ export function shortcutList(sidebar: boolean): [string, string][] {
     ...(sidebar ? [] : ([['/', 'Search'], ['V', 'List or board']] as [string, string][])),
     ['O', 'Order: manual (as you drag them) or smart, for the view shown (also in the ⋯ menu)'],
     ['Cmd/Ctrl+Enter', 'Save the field (notes, title); in a send form, send'],
+    ['▷ on a task, then ↑ ↓ and Enter', 'Send it to a bot or a project; Work in, at the end of the menu, picks a new worktree or a new branch in the project\'s checkout (one row per base branch)'],
     ['Esc', 'Close the menu, the form, the details, Statuses, the Triage with AI review (its keys are below); clear the picked tasks. In a field: leave it (details fields save)'],
     ['Mouse back button, Cmd+[', 'Back: close the menu, the form, the details, Statuses, as Esc does; then the view before (Show, project' + (sidebar ? '' : ', list or board') + ')'],
     ['Mouse forward button, Cmd+]', 'Forward again: the view, or the task Back closed'],

@@ -19,7 +19,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { watch, type FSWatcher } from 'node:fs'
 import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir, platform } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseLine } from './core/line.ts'
 import { addDays, localDay, localTime } from './core/dates.ts'
@@ -39,9 +39,11 @@ import { botChatStatus, botChoices, defaultBot, defaultRunOrca, findHandoffChat,
 import { fromHostApi, matchOrcaProject, summarizeProjects, type OrcaProject } from './core/projects.ts'
 import { writeProjectsCache } from './core/orca-projects.ts'
 import { checkNavLog, NAV_LOG_PER_MINUTE, NAV_LOG_SETTING, navLine, navStartLine } from './core/nav-log.ts'
-import type { BotOffer, ProjectOffer, ProjectPrefs, SendPrefs, TaskPaths, TriageRunning } from './protocol.ts'
+import type { BotOffer, ProjectOffer, ProjectPlace, SendPrefs, TaskPaths, TriageRunning } from './protocol.ts'
+import { prefsKey, readPrefsFile, readProjectPrefs, writePrefsFile, writeProjectPrefs, type ProjectPrefs } from './core/send-prefs.ts'
+import { branchUnavailable, chooseBase, defaultRunGit, planInPlace, readBases, type RunGit } from './core/branches.ts'
 
-export const VERSION = '1.0.2'
+export const VERSION = '1.1.0'
 const TICK_MS = 2_000
 const STATUS_ITEM = 'today'
 /** The status bar tooltip's last line, as in the manifest: what a click on the item does. */
@@ -60,8 +62,6 @@ const REMINDER_TIME_SETTING = 'reminderTime'
 const START_REMINDERS_SETTING = 'startReminders'
 /** Where the worker keeps which reminders it sent, so a restart does not send them again. */
 const REMINDERS_FILE = 'reminders.json'
-/** Where the worker keeps the send form's last choices, per project. */
-const SEND_PREFS_FILE = 'send-prefs.json'
 /** Where the worker keeps what the sidebar and the board were showing. */
 const UI_STATE_FILE = 'ui-state.json'
 /** How long Send waits for `orca-tasks send` in its terminal, and how often it looks. */
@@ -72,7 +72,7 @@ export const BOARD_FILE = `${BOARD_TAB_NAME}${BOARD_EXTENSION}`
 
 /** The CLI's own files, copied beside the data so the installed command keeps working when the
  *  plugin's folder moves on an update. Paths are relative to this file's folder. */
-const CLI_FILES = ['cli-bin.ts', 'cli.ts', 'core/bots.ts', 'core/checklist.ts', 'core/dates.ts', 'core/json-file.ts', 'core/line.ts', 'core/list-history.ts', 'core/merge.ts', 'core/orca-projects.ts', 'core/order.ts', 'core/project-send.ts', 'core/projects.ts', 'core/sections.ts', 'core/statuses.ts', 'core/store.ts', 'core/suggest.ts', 'core/ai-triage.ts', 'core/triage-apply.ts', 'core/triage-view.ts', 'core/tasks.ts', 'core/types.ts', 'core/workspace-cli.ts']
+const CLI_FILES = ['cli-bin.ts', 'cli.ts', 'core/bots.ts', 'core/branches.ts', 'core/checklist.ts', 'core/dates.ts', 'core/json-file.ts', 'core/line.ts', 'core/list-history.ts', 'core/merge.ts', 'core/orca-projects.ts', 'core/order.ts', 'core/project-send.ts', 'core/projects.ts', 'core/sections.ts', 'core/send-prefs.ts', 'core/statuses.ts', 'core/store.ts', 'core/suggest.ts', 'core/ai-triage.ts', 'core/triage-apply.ts', 'core/triage-view.ts', 'core/tasks.ts', 'core/types.ts', 'core/workspace-cli.ts']
 
 /** The capabilities sending a task to its project needs, as the manifest names them. */
 export const PROJECT_SEND_CAPABILITIES = ['workspace:create', 'agent:launch'] as const
@@ -91,6 +91,8 @@ export interface WorkerOptions {
   floatingFolder?: string | null
   /** Runs Orca's CLI (`orca bot list`, `orca orchestration send`...); default the real one. */
   runOrca?: RunOrca
+  /** Runs `git` in a project's folder, for a branch in place; default the real one. */
+  runGit?: RunGit
   /** The agent Triage with AI runs (tests: a stand-in); default Claude Code. */
   suggestAgent?: { command?: string; timeoutMs?: number; env?: Record<string, string | undefined> }
 }
@@ -148,75 +150,30 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** The key a project's send choices are kept under: its name, or "" for tasks without one. */
-function prefsKey(project: string | null): string {
-  return project ?? ''
-}
-
 /** The send choices kept for each project, or none when the file is missing or unreadable. */
 async function readSendPrefs(home: string): Promise<Record<string, SendPrefs>> {
-  try {
-    const raw = JSON.parse(await readFile(join(home, SEND_PREFS_FILE), 'utf8')) as { projects?: unknown }
-    const projects = raw && typeof raw.projects === 'object' && raw.projects !== null ? (raw.projects as Record<string, unknown>) : {}
-    const out: Record<string, SendPrefs> = {}
-    for (const [key, value] of Object.entries(projects)) {
-      const p = value as Partial<SendPrefs> | null
-      if (!p || typeof p.bot !== 'string') continue
-      out[key] = {
-        bot: p.bot,
-        type: (SEND_TYPES as readonly unknown[]).includes(p.type) ? (p.type as SendPrefs['type']) : 'handoff',
-        chat: rememberedChat(p),
-        notes: p.notes !== false,
-        state: typeof p.state === 'string' && p.state !== '' ? p.state : null,
-        keepState: p.keepState === true,
-        chatChosen: p.chatChosen === true
-      }
-    }
-    return out
-  } catch {
-    return {}
-  }
-}
-
-async function readPrefsFile(home: string): Promise<{ projects?: Record<string, unknown>; toProject?: Record<string, unknown> }> {
-  try {
-    const raw = JSON.parse(await readFile(join(home, SEND_PREFS_FILE), 'utf8')) as Record<string, unknown>
-    return raw && typeof raw === 'object' ? raw : {}
-  } catch {
-    return {}
-  }
-}
-
-async function writeSendPrefs(home: string, key: string, prefs: SendPrefs): Promise<void> {
-  const all = await readSendPrefs(home)
-  all[key] = prefs
-  const file = await readPrefsFile(home)
-  await writeFile(join(home, SEND_PREFS_FILE), `${JSON.stringify({ ...file, projects: all }, null, 2)}\n`, 'utf8')
-}
-
-/** What the send-to-project form chose last time, per project. */
-async function readProjectPrefs(home: string): Promise<Record<string, ProjectPrefs>> {
-  const raw = (await readPrefsFile(home)).toProject
-  const out: Record<string, ProjectPrefs> = {}
-  for (const [key, value] of Object.entries(raw && typeof raw === 'object' ? raw : {})) {
-    const p = value as Partial<ProjectPrefs> | null
-    if (!p || typeof p !== 'object') continue
+  const { projects } = await readPrefsFile(home)
+  const out: Record<string, SendPrefs> = {}
+  for (const [key, value] of Object.entries(projects && typeof projects === 'object' ? projects : {})) {
+    const p = value as Partial<SendPrefs> | null
+    if (!p || typeof p.bot !== 'string') continue
     out[key] = {
-      agent: (PROJECT_AGENTS as readonly unknown[]).includes(p.agent) ? (p.agent as ProjectPrefs['agent']) : 'claude',
+      bot: p.bot,
+      type: (SEND_TYPES as readonly unknown[]).includes(p.type) ? (p.type as SendPrefs['type']) : 'handoff',
+      chat: rememberedChat(p),
       notes: p.notes !== false,
       state: typeof p.state === 'string' && p.state !== '' ? p.state : null,
       keepState: p.keepState === true,
-      open: p.open === true
+      chatChosen: p.chatChosen === true
     }
   }
   return out
 }
 
-async function writeProjectPrefs(home: string, key: string, prefs: ProjectPrefs): Promise<void> {
-  const file = await readPrefsFile(home)
-  const all = await readProjectPrefs(home)
+async function writeSendPrefs(home: string, key: string, prefs: SendPrefs): Promise<void> {
+  const all = await readSendPrefs(home)
   all[key] = prefs
-  await writeFile(join(home, SEND_PREFS_FILE), `${JSON.stringify({ ...file, toProject: all }, null, 2)}\n`, 'utf8')
+  await writePrefsFile(home, { ...(await readPrefsFile(home)), projects: all })
 }
 
 /** An error from running Claude Code, with the code the panel reads: `unavailable` when it is
@@ -259,6 +216,7 @@ export function createWorker(options: WorkerOptions = {}) {
     const simpleTodoInbox = options.simpleTodoInbox ?? join(homedir(), '.simple-todo', 'inbox.md')
     const floatingFolder = options.floatingFolder !== undefined ? options.floatingFolder : defaultFloatingFolder(platform(), homedir(), process.env)
     const runOrca = options.runOrca ?? defaultRunOrca(process.env)
+    const runGit = options.runGit ?? defaultRunGit()
     let cliPath: string | null = null
     let lastKey = ''
     /** What each task's bot last said, by task id. */
@@ -731,6 +689,36 @@ export function createWorker(options: WorkerOptions = {}) {
 
     // ---- Sending a task to its project ----
 
+    type Listed = Awaited<ReturnType<typeof listWorkspaces>>['workspaces']
+
+    /** The project's own checkout as Orca lists its workspace (the one at the project's folder),
+     *  or null; `listed` is what `workspace.list` answered, or null when it could not be asked. */
+    function checkoutOf(project: OrcaProject, listed: Listed | null): Listed[number] | null {
+      const at = project.path ? resolve(project.path) : null
+      return listed?.find((w) => w.projectId === project.id && w.kind === 'worktree' && resolve(w.path) === at) ?? null
+    }
+
+    async function listedOrNull(): Promise<Listed | null> {
+      if (!orca.host.has('workspace.list')) return null
+      return (await orca.host.call('workspace.list', {}).catch(() => null))?.workspaces ?? null
+    }
+
+    /** Where a task sent to `project` would be worked on: the mode chosen last time (a branch in
+     *  place only while the checkout and a base exist), the bases and the checkout. */
+    async function placeOf(project: OrcaProject, remembered: ProjectPrefs | null, listed: Listed | null): Promise<ProjectPlace> {
+      const { bases } = await readBases(runGit, project)
+      const checkout = checkoutOf(project, listed)?.name ?? null
+      const unavailable = branchUnavailable(project.name, bases, checkout)
+      return {
+        mode: unavailable === null && remembered?.mode === 'branch' ? 'branch' : 'worktree',
+        bases: bases.branches,
+        base: chooseBase(bases, remembered?.base),
+        basesRead: bases.read,
+        checkout,
+        unavailable
+      }
+    }
+
     /** Whether the task can be sent to its project, and what the form chose last time. */
     orca.panels.handle('tasks.projectOffer', async ({ id, project: chosen }): Promise<ProjectOffer> => {
       const task = await store.get(id)
@@ -738,9 +726,9 @@ export function createWorker(options: WorkerOptions = {}) {
       const named = typeof chosen === 'string' && chosen.trim() !== '' ? chosen.trim() : undefined
       const target = projectTarget(task, orcaProjects, matchOrcaProject, named)
       // The choices are kept per project the workspace goes to.
-      const key = named ? ('project' in target ? target.project.name : named) : task.project
-      const remembered = (await readProjectPrefs(home))[prefsKey(key)] ?? null
-      const statuses = await store.statuses()
+      const key = 'project' in target ? target.project.name : (named ?? task.project)
+      const [prefs, statuses, listed] = await Promise.all([readProjectPrefs(home), store.statuses(), 'project' in target ? listedOrNull() : null])
+      const remembered = prefs[prefsKey(key)] ?? null
       const last = remembered ? { ...remembered, state: remembered.state && statuses.some((s) => s.id === remembered.state) ? remembered.state : null } : null
       const access = hasProjectAccess()
       return {
@@ -748,8 +736,18 @@ export function createWorker(options: WorkerOptions = {}) {
         error: 'error' in target ? target.error : null,
         access: access ? null : needAccessText(),
         agents: [...PROJECT_AGENTS],
-        last
+        last,
+        place: 'project' in target ? await placeOf(target.project, remembered, listed) : null
       }
+    })
+
+    orca.panels.handle('tasks.projectPlaces', async ({ id }) => {
+      await store.get(id)
+      await refreshProjects().catch(() => undefined)
+      const [remembered, listed] = await Promise.all([readProjectPrefs(home), listedOrNull()])
+      const git = orcaProjects.filter((p) => p.id !== null && p.kind !== 'folder')
+      const places = await Promise.all(git.map(async (p) => [p.name, await placeOf(p, remembered[prefsKey(p.name)] ?? null, listed)] as const))
+      return { places: Object.fromEntries(places) }
     })
 
     /** Whether Orca gave Agent Tasks what a project send needs (the host checks each call again). */
@@ -763,8 +761,29 @@ export function createWorker(options: WorkerOptions = {}) {
       return `Agent Tasks needs your OK to start workspaces and agents (${PROJECT_SEND_CAPABILITIES.join(' and ')}). Approve it in Orca's plugin settings (Plugins, Agent Tasks), then try again.`
     }
 
+    /** A failed host call as the form shows it: what to approve, or what failed. */
+    function startError(error: unknown, what: string): Error {
+      const code = codeOf(error)
+      if (code === 'capability_denied' || code === 'consent_required' || code === 'not_permitted') return Object.assign(new Error(needAccessText()), { code })
+      return Object.assign(new Error(`${what} failed: ${errorText(error)}`), { code: code || 'action_failed' })
+    }
+
+    /** A branch in place: the checkout's workspace, the base and the new branch's name, checked
+     *  as far as `git` can from here (core/branches.ts); the agent is told to check again before
+     *  it changes anything. */
+    async function inPlace(project: OrcaProject, name: string, asked: string | undefined, remembered: ProjectPrefs | null) {
+      if (!orca.host.has('agent.launch')) throw Object.assign(new Error('This Orca cannot start an agent in an existing workspace (agent.launch); send the task in a new worktree.'), { code: 'unavailable' })
+      const [listed, plan] = await Promise.all([orca.host.call('workspace.list', { includeStatus: true }).then((l) => l.workspaces, () => null), planInPlace(runGit, project, name, asked, remembered?.base)])
+      const checkout = checkoutOf(project, listed)
+      if (!checkout) throw Object.assign(new Error(`Orca has no workspace for ${project.name}'s own checkout${project.path ? ` (${project.path})` : ''}; open the project in Orca, or send the task in a new worktree.`), { code: 'conflict' })
+      // Another agent at work there would have its branch switched away under it.
+      if (checkout.status?.state === 'working' || checkout.status?.state === 'permission') throw Object.assign(new Error(`An agent is at work in ${project.name}'s checkout (${checkout.name}); let it finish, or send the task in a new worktree.`), { code: 'conflict' })
+      if ('problem' in plan) throw plan.problem === 'base' ? new SendFieldError('Base branch', plan.text) : Object.assign(new Error(plan.text), { code: 'conflict' })
+      return { checkout, ...plan }
+    }
+
     orca.panels.handle('tasks.sendToProject', async (raw) => {
-      const { id, agent, note, notes, state, open, by, project: chosen } = checkProjectSend(raw)
+      const { id, agent, note, notes, state, open, by, project: chosen, mode: askedMode, base: asked } = checkProjectSend(raw)
       const task = await store.get(id)
       if (isClosed(task)) throw invalid(`Task: ${task.title} is closed; reopen it before sending it to its project.`)
       await refreshProjects(true).catch(() => undefined)
@@ -775,31 +794,46 @@ export function createWorker(options: WorkerOptions = {}) {
       if (state && !after) throw new SendFieldError('Then', `there is no status ${state} any more; choose another`)
       if (!hasProjectAccess()) throw Object.assign(new Error(needAccessText()), { code: 'capability_denied' })
       const { project } = target
+      const key = prefsKey(project.name)
+      const remembered = (await readProjectPrefs(home))[key] ?? null
+      // Left out (the send menu before it knew): what was chosen last for the project.
+      const mode = askedMode ?? remembered?.mode ?? 'worktree'
       const name = workspaceName(task)
-      const prompt = projectPrompt(task, { note, notes, cli: cliPath ?? undefined, ...(chosen ? { project: project.name } : {}) })
+      const place = mode === 'branch' ? await inPlace(project, name, asked, remembered) : null
+      const prompt = projectPrompt(task, { note, notes, cli: cliPath ?? undefined, ...(chosen ? { project: project.name } : {}), ...(place ? { inPlace: { base: place.base, branch: place.branch } } : {}) })
       const sentAt = now()
       let created: { workspaceId: string; terminalId?: string }
-      try {
-        created = await orca.host.call('workspace.create', { projectId: project.id as string, ...(project.hostId ? { hostId: project.hostId } : {}), name, agent, prompt, open })
-      } catch (error) {
-        const code = codeOf(error)
-        if (code === 'capability_denied' || code === 'consent_required' || code === 'not_permitted') throw Object.assign(new Error(needAccessText()), { code })
-        throw Object.assign(new Error(`Starting a workspace in ${project.name} failed: ${errorText(error)}`), { code: code || 'action_failed' })
+      if (place) {
+        try {
+          const { terminalId } = await orca.host.call('agent.launch', { workspaceId: place.checkout.id, agent, prompt })
+          created = { workspaceId: place.checkout.id, terminalId }
+        } catch (error) {
+          throw startError(error, `Starting ${agent} in ${project.name}'s checkout`)
+        }
+        if (open) await orca.host.call('workspace.open', { workspaceId: place.checkout.id }).catch((error: unknown) => orca.log(`open ${place.checkout.name}: ${errorText(error)}`))
+      } else {
+        try {
+          created = await orca.host.call('workspace.create', { projectId: project.id as string, ...(project.hostId ? { hostId: project.hostId } : {}), name, agent, prompt, open })
+        } catch (error) {
+          throw startError(error, `Starting a workspace in ${project.name}`)
+        }
       }
       const send: ProjectSend = {
         project: project.name,
         project_id: project.id,
         workspace_id: created.workspaceId,
-        workspace_name: name,
+        workspace_name: place ? place.checkout.name : name,
         terminal_id: created.terminalId ?? null,
         agent,
         sent_at: sentAt.toISOString(),
-        by: by === 'cli' ? 'panel' : by
+        by: by === 'cli' ? 'panel' : by,
+        ...(place ? { mode: 'branch' as const, branch: place.branch, base: place.base } : {})
       }
+      const where = place ? place.branch : name
       let saved = await store.recordWorkspace(task.id, send)
-      if (after) saved = await store.update(task.id, { state: after.id, ...(after.kind === 'hold' ? { waiting_on: `${agent} in ${name}` } : {}) })
-      await writeProjectPrefs(home, prefsKey(chosen ? project.name : task.project), { agent, notes, state: state ?? null, keepState: !state, open }).catch((error: unknown) => orca.log(`send choices: ${errorText(error)}`))
-      orca.log(`sent ${task.id} to project ${project.name}: workspace ${name} (${created.workspaceId}) with ${agent}`)
+      if (after) saved = await store.update(task.id, { state: after.id, ...(after.kind === 'hold' ? { waiting_on: `${agent} in ${where}` } : {}) })
+      await writeProjectPrefs(home, key, { agent, notes, state: state ?? null, keepState: !state, open, mode, base: place?.base ?? remembered?.base ?? null }).catch((error: unknown) => orca.log(`send choices: ${errorText(error)}`))
+      orca.log(place ? `sent ${task.id} to project ${project.name}: ${agent} in its checkout ${place.checkout.name} (${place.checkout.id}), branch ${place.branch} off ${place.base}` : `sent ${task.id} to project ${project.name}: workspace ${name} (${created.workspaceId}) with ${agent}`)
       await refreshWorkspaces([saved], saved.id).catch(() => undefined)
       await refresh(true)
       return { task: saved, workspace: send }

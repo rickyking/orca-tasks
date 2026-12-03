@@ -1,17 +1,21 @@
-// Sending a task to its project: a new Orca workspace (a branch and worktree of the project) with
-// a coding agent whose first prompt is the task. The worker does it with Orca's host API
-// (`workspace.create` with `agent` and `prompt`, which needs the `workspace:create` and
-// `agent:launch` capabilities); the CLI with `orca worktree create --project ... --agent ...
-// --prompt ...`. Nothing here sends on its own: only when the person presses the button or runs
-// `orca-tasks send <id> --to-project` (core/workspace-cli.ts). Pure functions: the panel uses
-// them too.
+// Sending a task to its project: a coding agent whose first prompt is the task, either in a new
+// Orca workspace (a branch and worktree of the project) or, in place, in the project's own
+// checkout, told to start a new branch off main or dev there. The worker does it with Orca's host
+// API (`workspace.create` with `agent` and `prompt`, or `agent.launch` in the checkout's
+// workspace; the `workspace:create` and `agent:launch` capabilities); the CLI with `orca worktree
+// create --project ... --agent ... --prompt ...` or `orca agent launch --worktree path:...`. Nothing here
+// sends on its own: only when the person presses the button or runs `orca-tasks send <id>
+// --to-project` (core/workspace-cli.ts). Pure functions: the panel uses them too.
 
 import type { OrcaProject } from './projects.ts'
 import { sourcesOf } from './tasks.ts'
-import type { ProjectAgent, Task } from './types.ts'
+import type { ProjectAgent, ProjectSend, Task } from './types.ts'
 
 /** The longest first prompt Orca takes (`workspace.create`'s `prompt`). */
 export const PROMPT_MAX = 4096
+/** A branch name as a base can be named: letters, digits, `/`, `.`, `_` and `-`, not starting
+ *  with `-` (it goes into the agent's git commands and the CLI's arguments). */
+export const BRANCH_NAME = /^(?!-)[\w./-]{1,100}$/
 /** The longest workspace name used (Orca takes 200; the branch takes it too). */
 const NAME_MAX = 48
 
@@ -54,13 +58,30 @@ export interface PromptOptions {
   cli?: string
   /** The project the workspace is in, when it is not the task's own. */
   project?: string
+  /** A branch in place: the agent works in the project's own checkout and starts `branch` off
+   *  `base` there, instead of working in a new worktree. */
+  inPlace?: { base: string; branch: string }
+}
+
+/** What the agent is told about where to work: in its new worktree, or (in place) the steps to
+ *  start a branch in the project's own checkout, stopping when the checkout is not clean. */
+function placeLines(project: string, inPlace: PromptOptions['inPlace']): string[] {
+  const from = 'Your owner sent you this task from Agent Tasks (their task list in Orca).'
+  if (!inPlace) return [`${from} Work on it in this workspace, a new branch of ${project}.`]
+  const { base, branch } = inPlace
+  return [
+    `${from} Work on it in ${project}'s own checkout (this workspace) on a new branch, not in a new worktree. Before you change anything:`,
+    `1. Run git status --porcelain --untracked-files=no. If it prints anything, the checkout has uncommitted changes: stop, do not stash, reset, check out or discard anything, and tell your owner which files are changed.`,
+    `2. git switch ${base}, then git pull --ff-only if ${base} tracks a remote (if the pull fails, say so and go on from the local ${base}). If there is no ${base} branch, stop and say so.`,
+    `3. git switch -c ${branch}, and do all the work and commits on ${branch}.`
+  ]
 }
 
 /** The agent's first prompt: what the person asks, the task (title, due, priority, tags, source,
  *  notes), and how to report back; cut to PROMPT_MAX, notes first. */
 export function projectPrompt(task: Task, options: PromptOptions = {}): string {
   const cli = options.cli ?? 'orca-tasks'
-  const head = [`Your owner sent you this task from Agent Tasks (their task list in Orca). Work on it in this workspace, a new branch of ${options.project ?? task.project ?? 'the project'}.`, '']
+  const head = [...placeLines(options.project ?? task.project ?? 'the project', options.inPlace), '']
   if (options.note && options.note.trim() !== '') head.push(options.note.trim(), '')
   head.push(`Task: ${task.title}`)
   if (task.due) head.push(`Due: ${task.due}${task.due_time ? ` ${task.due_time}` : ''}`)
@@ -82,6 +103,12 @@ export function projectPrompt(task: Task, options: PromptOptions = {}): string {
 
 function cut(text: string): string {
   return text.length <= PROMPT_MAX ? text : `${text.slice(0, PROMPT_MAX - 1)}…`
+}
+
+/** Where a send went, in words: `workspace <name>`, or `branch <branch> off <base> in <checkout>`
+ *  for a branch in place. */
+export function sendPlaceWords(send: Pick<ProjectSend, 'workspace_name' | 'mode' | 'branch' | 'base'>): string {
+  return send.mode === 'branch' ? `branch ${send.branch} off ${send.base} in ${send.workspace_name}` : `workspace ${send.workspace_name}`
 }
 
 /** What an agent in a workspace is doing, as `workspace.list` with `includeStatus` says. */
