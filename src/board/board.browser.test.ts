@@ -101,7 +101,9 @@ class Browser {
   static async open(): Promise<Browser> {
     const port = await freePort()
     const profile = await mkdtemp(join(tmpdir(), 'agent-tasks-chrome-'))
-    const chrome = spawn(chromePath as string, ['--headless=new', '--disable-gpu', '--no-sandbox', '--no-first-run', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'], {})
+    // Its own process group, with no pipes to this one: closing kills Chrome and its helpers, and
+    // a helper left behind cannot hold the test run open.
+    const chrome = spawn(chromePath as string, ['--headless=new', '--disable-gpu', '--no-sandbox', '--no-first-run', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore', detached: true })
     const browser = new Browser(chrome, profile)
     let target: { webSocketDebuggerUrl?: string; type?: string }[] = []
     for (let i = 0; i < 100; i += 1) {
@@ -233,7 +235,11 @@ class Browser {
 
   async close(): Promise<void> {
     this.ws.close()
-    this.chrome.kill()
+    try {
+      if (this.chrome.pid) process.kill(-this.chrome.pid, 'SIGKILL')
+    } catch {
+      this.chrome.kill('SIGKILL')
+    }
     await sleep(200)
     await rm(this.profile, { recursive: true, force: true }).catch(() => undefined)
   }
