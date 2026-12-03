@@ -458,7 +458,7 @@ export class TaskStore {
     await writeJson(join(this.home, LIST_HISTORY_FILE), history)
   }
 
-  /** Undoes the latest accepted Tidy up with AI: puts each task it changed back as it was, and each
+  /** Undoes the last accepted Tidy up with AI: puts each task it changed back as it was, and each
    *  task it deleted back at its place, except a task deleted or changed since (named in `kept`). */
   async undoTriage(): Promise<{ run: string; restored: Task[]; kept: { id: string; reason: string }[] }> {
     return this.mutate((file) => {

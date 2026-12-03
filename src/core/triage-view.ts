@@ -298,7 +298,7 @@ export function markApplied(review: TriageReview, result: { applied: readonly { 
   for (const t of result.done) [rows[t.id], failed[t.id]] = ['done', null]
   for (const t of result.deleted) [rows[t.id], failed[t.id]] = ['deleted', null]
   for (const m of result.merges ?? []) [rows[m.id], failed[m.id]] = [m.row, null]
-  // The tasks it changed: the run's other rows for them apply against their stamps now.
+  // The tasks it changed: the run's other rows for them apply against their stamps after it.
   const bases: Record<string, string> = {}
   for (const t of [...result.applied, ...result.done, ...(result.merges ?? []).flatMap((m) => (m.keeper ? [m.keeper] : []))]) if (t.updated_at) bases[t.id] = t.updated_at
   for (const k of result.skipped ?? []) if (!isSettled(review.rows[k.id])) [rows[k.id], failed[k.id]] = ['pending', k.reason]
