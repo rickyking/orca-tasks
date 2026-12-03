@@ -161,7 +161,7 @@ test('⌘Z and Ctrl+Z undo a review action, ⇧⌘Z, Ctrl+Shift+Z and Ctrl+Y red
   assert.equal(act('z', { meta: true }, { review: { ...ROWS, asking: 'undo' } }).action, 'none', 'a question waits for its answer')
   assert.equal(act('z', { meta: true }, { review: { ...ROWS, confirming: true }, confirming: true }).action, 'none')
   assert.equal(act('z', { meta: true }, { review: null }).action, 'none', 'not while the focus is in the details beside the review')
-  assert.equal(act('z', { meta: true }, { triage: false, review: null }).action, 'undo-step', 'no review shown: the list\'s own ⌘Z (since 0.9.5)')
+  assert.equal(act('z', { meta: true }, { triage: false, review: null }).action, 'undo-step', 'no review shown: the list\'s own ⌘Z (since 0.9.6)')
   assert.ok(reviewShortcutList().some(([k]) => k.startsWith('⌘Z')) && reviewShortcutList().some(([k]) => k.startsWith('⇧⌘Z')), 'listed under ?')
 })
 

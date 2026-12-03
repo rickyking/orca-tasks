@@ -468,7 +468,7 @@ shows what it suggests for you to review. Nothing changes until you accept.
     under its lock, from the copies `last_triage` keeps; a step undone leaves `last_triage` with
     the run's other changes. 0.9.3 reads both files as before (it drops the history when it next
     writes the review).
-  - The list and the board have a ⌘Z of their own (since 0.9.5, see [Shortcuts](#shortcuts)); in
+  - The list and the board have a ⌘Z of their own (since 0.9.6, see [Shortcuts](#shortcuts)); in
     the review, ⌘Z is the review's.
 - **What Claude Code gets**, run as for Suggest merges (`claude --print`, no tools, no MCP servers,
   no saved session, from the temp folder, the prompt on standard input), and only this: the run
