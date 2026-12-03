@@ -19,7 +19,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { watch, type FSWatcher } from 'node:fs'
 import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir, platform } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseLine } from './core/line.ts'
 import { addDays, localDay, localTime } from './core/dates.ts'
@@ -38,6 +38,7 @@ import { normalizeStatuses } from './core/statuses.ts'
 import { botChatStatus, botChoices, defaultBot, defaultRunOrca, parseAnswer, findHandoffChat, listBotChats, listBots, type BotChat, type BotStatus, type RunOrca } from './core/bots.ts'
 import { fromHostApi, matchOrcaProject, summarizeProjects, type OrcaProject } from './core/projects.ts'
 import { writeProjectsCache } from './core/orca-projects.ts'
+import { ownPluginKey } from './core/plugin-key.ts'
 import { checkNavLog, NAV_LOG_PER_MINUTE, NAV_LOG_SETTING, navLine, navStartLine } from './core/nav-log.ts'
 import type { BotOffer, ProjectOffer, ProjectPlace, SendPrefs, TaskPaths, TriageRunning } from './protocol.ts'
 import { prefsKey, readPrefsFile, readProjectPrefs, writePrefsFile, writeProjectPrefs, type ProjectPrefs } from './core/send-prefs.ts'
@@ -46,8 +47,7 @@ import { branchUnavailable, chooseBase, defaultRunGit, planInPlace, readBases, t
 export const VERSION = '1.1.1'
 const TICK_MS = 2_000
 const STATUS_ITEM = 'today'
-/** The manifest's `id`, and the panel the status bar item shows (`contributes.panels`). */
-const PLUGIN_ID = 'agent-tasks'
+/** The panel the status bar item shows (`contributes.panels`). */
 const PANEL_ID = 'tasks'
 /** The status bar tooltip's last line, as in the manifest: what a click on the item does. */
 export const STATUS_HINT = 'Click to show Agent Tasks in the sidebar'
@@ -98,19 +98,12 @@ export interface WorkerOptions {
   runGit?: RunGit
   /** The agent Triage with AI runs (tests: a stand-in); default Claude Code. */
   suggestAgent?: { command?: string; timeoutMs?: number; env?: Record<string, string | undefined> }
-}
-
-/** This plugin's key, which `orca plugin open` needs, from where Orca runs the worker: an
- *  installed copy lives in `<plugins>/<key>/<content hash>/src/`, and a development folder loads
- *  as `local.agent-tasks`. */
-export function ownPluginKey(workerFile: string): string {
-  const key = basename(dirname(dirname(dirname(workerFile))))
-  return key.endsWith(`.${PLUGIN_ID}`) ? key : `local.${PLUGIN_ID}`
+  /** This plugin's key for `orca plugin open`; default the one Orca runs the worker under. */
+  pluginKey?: string
 }
 
 /** This file, where Orca runs the worker from; the CLI is copied from beside it. */
 const WORKER_FILE = fileURLToPath(import.meta.url)
-const PLUGIN_KEY = ownPluginKey(WORKER_FILE)
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -232,6 +225,7 @@ export function createWorker(options: WorkerOptions = {}) {
     const floatingFolder = options.floatingFolder !== undefined ? options.floatingFolder : defaultFloatingFolder(platform(), homedir(), process.env)
     const runOrca = options.runOrca ?? defaultRunOrca(process.env)
     const runGit = options.runGit ?? defaultRunGit()
+    const pluginKey = options.pluginKey ?? ownPluginKey(WORKER_FILE)
     let cliPath: string | null = null
     let lastKey = ''
     /** What each task's bot last said, by task id. */
@@ -1111,14 +1105,16 @@ export function createWorker(options: WorkerOptions = {}) {
     })
 
     // Orca has no host call that shows a plugin's panel, so this asks its CLI, as a person running
-    // `orca plugin open` does: the sidebar opens if it is closed and switches to Agent Tasks.
+    // `orca plugin open` does: the sidebar opens if it is closed and switches to Agent Tasks. When
+    // the CLI cannot (not found, no workspace), it shows or hides the sidebar as 1.0.2 did.
     orca.commands.register('agent-tasks.showPanel', async () => {
       try {
-        parseAnswer(await runOrca(['plugin', 'open', PLUGIN_KEY, '--panel', PANEL_ID, '--json']), 'orca plugin open')
-        return 'Showing Agent Tasks.'
+        parseAnswer(await runOrca(['plugin', 'open', pluginKey, '--panel', PANEL_ID, '--json']), 'orca plugin open')
+        return undefined
       } catch (error) {
         orca.log(errorText(error))
-        return errorText(error)
+        const toggled = orca.host.has('commands.run') && (await orca.host.call('commands.run', { action: 'sidebar.right.toggle' }).then(() => true, () => false))
+        return toggled ? undefined : errorText(error)
       }
     })
 

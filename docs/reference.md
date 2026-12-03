@@ -727,8 +727,9 @@ to In Progress.
 - **The status bar item** (`12 open · 3 high · 2 overdue`) runs **Agent Tasks: Show in the
   Sidebar** when it is clicked: the right sidebar opens if it is closed and switches to Agent Tasks
   from any other tab. A click while Agent Tasks is showing leaves it open; Show or Hide Sidebar
-  hides it. The worker runs `orca plugin open <key> --panel tasks` for this; without a workspace
-  open, Orca refuses and nothing changes. Its tooltip has the counts and says what a click does.
+  hides it. The worker runs `orca plugin open <key> --panel tasks` for this. When that cannot
+  work (Orca's CLI is not found, or no workspace is open), the click shows or hides the sidebar
+  instead, as Show or Hide Sidebar does. Its tooltip has the counts and says what a click does.
 - **Open Board in the Main Area** opens the board file in the focused workspace, like **Main
   area** under the sidebar's **Board** button (see
   [Where to open the board](#where-to-open-the-board)); without one it says how to make it.

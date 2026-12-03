@@ -320,8 +320,8 @@ and prints a fingerprint. Read the list, then run the command it prints:
 
 Then:
 
-- **The panel**: the check icon in the right sidebar's activity bar, a click on the status bar
-  item, or **Cmd+Shift+U** (Ctrl+Shift+U on Windows and Linux) to show or hide the sidebar.
+- **The panel**: the check icon in the right sidebar's activity bar, or a click on the status bar
+  item. **Cmd+Shift+U** (Ctrl+Shift+U on Windows and Linux) shows or hides the sidebar.
 - **The board**: in Orca's floating workspace (recommended), press **+** and choose **Open Agent
   Tasks board**; the panel's **Board** button shows it from then on. Or, for the main area, save
   that tab as `Agent Tasks.agenttasks` at the top of a workspace and open it with **Cmd+Shift+X**
