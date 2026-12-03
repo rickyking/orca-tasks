@@ -200,11 +200,13 @@ export async function readDismissed(home: string): Promise<Set<string>> {
   }
 }
 
-/** Remembers that the person dismissed this group: its pairs are not suggested again. */
-export async function dismissSuggestion(home: string, ids: readonly string[]): Promise<number> {
+/** Remembers that the person dismissed these groups (each two or more task ids): their pairs are
+ *  not suggested again. One read and at most one write. */
+export async function dismissSuggestion(home: string, ...groups: readonly (readonly string[])[]): Promise<number> {
   const pairs = await readDismissed(home)
-  for (const pair of pairKeys(ids)) pairs.add(pair)
-  await writeFile(join(home, DISMISSED_FILE), `${JSON.stringify({ pairs: [...pairs].sort() }, null, 2)}\n`, 'utf8')
+  const before = pairs.size
+  for (const ids of groups) for (const pair of pairKeys(ids)) pairs.add(pair)
+  if (pairs.size > before) await writeFile(join(home, DISMISSED_FILE), `${JSON.stringify({ pairs: [...pairs].sort() }, null, 2)}\n`, 'utf8')
   return pairs.size
 }
 

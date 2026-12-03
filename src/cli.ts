@@ -7,7 +7,7 @@ import { BotError, botChoices, defaultBot, handoffBody, handoffSubject, listBots
 import { checklist } from './core/checklist.ts'
 import { keeperOf, type MergeChoices } from './core/merge.ts'
 import { agentFromEnv, SuggestError, suggestMerges } from './core/suggest.ts'
-import { BATCH_SIZE, changeRows, changeReview, emptyReview, markApplied, markRestored, mergeItem, readTriage, reviewOf, shownDay, saveTriage, suggestTriage, type MergeMode, type TidyMerge, type TriageChanges, type TriageResult } from './core/ai-triage.ts'
+import { BATCH_SIZE, changeItem, changeRows, changeReview, emptyReview, markApplied, markRestored, mergeItem, readTriage, reviewOf, shownDay, saveTriage, suggestTriage, type MergeMode, type TidyMerge, type TriageChanges, type TriageResult } from './core/ai-triage.ts'
 import { projectPrompt, projectTarget, workspaceName } from './core/project-send.ts'
 import { createWorkspaceWithCli } from './core/workspace-cli.ts'
 import { formatLine, parseLine } from './core/line.ts'
@@ -806,14 +806,7 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
         const { tasks } = await store.read()
         const result = await suggestMerges(tasks, store.home, { command: agentFromEnv(env), env, ...(seconds ? { timeoutMs: seconds * 1000 } : {}) })
         const byId = new Map(tasks.map((t) => [t.id, t]))
-        const title = (id: string) => `${id} "${byId.get(id)?.title ?? ''}"`
-        const lines = result.suggestions.map((s, i) =>
-          [
-            `${i + 1}. Keep ${title(s.keep)} (${Math.round(s.confidence * 100)}%): ${s.reason}`,
-            ...s.ids.filter((id) => id !== s.keep).map((id) => `   merge ${title(id)}`),
-            `   orca-tasks merge ${s.keep} ${s.ids.filter((id) => id !== s.keep).join(' ')}`
-          ].join('\n')
-        )
+        const lines = result.suggestions.map((g, i) => groupText(`${i + 1}.`, g, (id) => byId.get(id), `orca-tasks merge ${g.keep} ${g.ids.filter((id) => id !== g.keep).join(' ')}`))
         const head = result.suggestions.length === 0
           ? `No likely duplicates among ${result.considered} open tasks (${result.agent}).`
           : `${result.suggestions.length} likely duplicate group${result.suggestions.length === 1 ? '' : 's'} among ${result.considered} open tasks (${result.agent}). Nothing is merged until you run merge:`
@@ -836,8 +829,7 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
           limit,
           runDate: today,
           projects,
-          home: store.home,
-          duplicates: !options['no-duplicates'],
+          home: options['no-duplicates'] ? undefined : store.home,
           command: agentFromEnv(env),
           env,
           ...(seconds ? { timeoutMs: seconds * 1000 } : {}),
@@ -894,12 +886,13 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
           return found
         })
         const items: TriageItem[] = options.delete
-          ? wanted.map((s) => ({ id: s.id, based_on: s.based_on, delete: true }))
+          ? wanted.map((s) => changeItem(s, { delete: true }))
           : options.done
-          ? wanted.map((s) => ({ id: s.id, based_on: s.based_on, done: true }))
+          ? wanted.map((s) => changeItem(s, { done: true }))
           : wanted
-              .map((s) => ({ id: s.id, based_on: s.based_on, changes: { ...s.changes, ...(options['confirm-close'] && s.close ? { state: s.close.state } : {}) } as TriageChanges }))
-              .filter((item) => Object.keys(item.changes).length > 0)
+              .map((s) => ({ s, changes: { ...s.changes, ...(options['confirm-close'] && s.close ? { state: s.close.state } : {}) } as TriageChanges }))
+              .filter(({ changes }) => Object.keys(changes).length > 0)
+              .map(({ s, changes }) => changeItem(s, { changes }))
         if (items.length === 0) throw new TaskInputError('those suggestions change nothing on their own (a close flag needs --confirm-close; a task is deleted only with --delete; duplicates are merged with --merge)')
         const { applied, done, deleted, skipped } = await store.applyTriage(last.run, items, last.run_date)
         await changeReview(store.home, last.run, (review) => markApplied(review, { applied, done, deleted })).catch(warnReview)
@@ -994,17 +987,18 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
 }
 
 /** A triage run as the CLI prints it: each suggestion's changes as before → after. */
+/** A duplicate group as the CLI prints it: the task to keep, the others, and the command that
+ *  merges them. */
+function groupText(n: string, g: { ids: readonly string[]; keep: string; reason: string; confidence: number }, task: (id: string) => Task | undefined, command: string): string {
+  const title = (id: string) => `${id} "${task(id)?.title ?? ''}"`
+  return [`${n} Keep ${title(g.keep)} (${Math.round(g.confidence * 100)}%): ${g.reason}`, ...g.ids.filter((id) => id !== g.keep).map((id) => `   merge ${title(id)}`), `   ${command}`].join('\n')
+}
+
 function triageText(result: TriageResult, statuses: readonly StatusDef[], tasks: readonly Task[]): string {
   const name = (id: string) => statuses.find((s) => s.id === id)?.name ?? id
-  const title = (id: string) => `${id} "${tasks.find((t) => t.id === id)?.title ?? ''}"`
   const merges = result.merges ?? []
-  const dupes = merges.map((m, i) =>
-    [
-      `D${i + 1}. Keep ${title(m.keep)} (${Math.round(m.confidence * 100)}%): ${m.reason}`,
-      ...m.ids.filter((id) => id !== m.keep).map((id) => `   merge ${title(id)}`),
-      `   orca-tasks apply-tidy ${m.keep} --merge`
-    ].join('\n')
-  )
+  const byId = new Map(tasks.map((t) => [t.id, t]))
+  const dupes = merges.map((m, i) => groupText(`D${i + 1}.`, m, (id) => byId.get(id), `orca-tasks apply-tidy ${m.keep} --merge`))
   const dupeHead = merges.length ? [`${merges.length} likely duplicate group${merges.length === 1 ? '' : 's'} among the open tasks. Nothing is merged until you apply one:`] : []
   const head = result.considered === 0
     ? `No tasks in ${result.status.name} to suggest changes for.`

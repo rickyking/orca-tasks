@@ -14,10 +14,8 @@
 // `merged_into` set to the keeper, so `orca-tasks get <old id>` and `add --dedupe` find the keeper.
 
 import { firstOfKind } from './statuses.ts'
-import { normalizeStatuses } from './statuses.ts'
-import { fitStart, isClosed, keepTriageEntry, patchTask, PRIORITY_RANK as RANK, sourcesOf, TaskInputError } from './tasks.ts'
-import type { MergeItem, MergeOutcome } from './triage-view.ts'
-import { PRIORITIES, type LastTriage, type Priority, type ProjectSend, type StatusDef, type Task, type TaskFile } from './types.ts'
+import { fitStart, patchTask, PRIORITY_RANK as RANK, sourcesOf, TaskInputError } from './tasks.ts'
+import { PRIORITIES, type Priority, type ProjectSend, type StatusDef, type Task } from './types.ts'
 
 /** Which due day the keeper gets: the earliest of all, the keeper's own, none, or a day. */
 export type DueChoice = 'earliest' | 'keep' | 'none' | { due: string; due_time: string | null }
@@ -145,45 +143,3 @@ export function keeperOf(tasks: readonly Task[], task: Task): Task {
   return current
 }
 
-/** One duplicate group of a Tidy up with AI apply (since 1.0.0), in `file`, as the store and the
- *  test stand-in apply it: merged (as `merge` does), merged and the kept task marked done, or the
- *  others deleted (as `rm` does). What each task was before goes into `entries`, for the undo.
- *  Refused whole (with why) when one of its tasks is gone, changed since the run, closed or merged
- *  already. */
-export function applyMergeItem(file: TaskFile, id: string, merge: MergeItem, entries: LastTriage['entries'], now: Date): (MergeOutcome & { keeper: Task }) | { reason: string } {
-  const statuses = file.statuses ?? normalizeStatuses(undefined)
-  const ids = [merge.keep, ...(Array.isArray(merge.others) ? merge.others : [])]
-  const tasks: Task[] = []
-  for (const taskId of ids) {
-    const task = file.tasks.find((t) => t.id === taskId)
-    if (!task) return { reason: `${taskId} was deleted` }
-    if (merge.based_on?.[taskId] && merge.based_on[taskId] !== task.updated_at) return { reason: `"${task.title}" changed after the suggestion was made; run Tidy up with AI again` }
-    if (task.merged_into) return { reason: `"${task.title}" was merged already` }
-    if (isClosed(task)) return { reason: `"${task.title}" is closed already` }
-    tasks.push(task)
-  }
-  const [keeper, ...others] = tasks
-  if (others.length === 0) return { reason: 'a duplicate group needs two or more tasks' }
-  if (merge.mode === 'delete') {
-    for (const task of others) {
-      const index = file.tasks.indexOf(task)
-      file.tasks.splice(index, 1)
-      keepTriageEntry(entries, { id: task.id, at: '', before: task, deleted: true, index })
-    }
-    return { id, row: 'deleted', keeper }
-  }
-  let plan: MergePlan
-  try {
-    plan = mergeTasks(keeper, others, { due: merge.due === 'keep' || merge.due === 'none' ? merge.due : 'earliest', priority: merge.priority === 'keep' ? 'keep' : 'highest' }, now, statuses)
-  } catch (error) {
-    if (!(error instanceof TaskInputError)) throw error
-    return { reason: error.message }
-  }
-  const kept = merge.mode === 'done' ? patchTask(plan.keeper, { done_at: now.toISOString() }, now, [], statuses) : plan.keeper
-  for (const next of [kept, ...plan.merged]) {
-    const before = tasks.find((t) => t.id === next.id) as Task
-    file.tasks[file.tasks.indexOf(before)] = next
-    keepTriageEntry(entries, { id: next.id, at: next.updated_at, before })
-  }
-  return { id, row: merge.mode === 'done' ? 'done' : 'accepted', keeper: kept }
-}

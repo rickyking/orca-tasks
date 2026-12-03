@@ -15,7 +15,7 @@
 // come from uttam-gelot/orca-todos (MIT); the code is this plugin's own.
 
 import type { BotStatus } from '../core/bots.ts'
-import { earliestDue, highestPriority, mergeDefaults, type CreatedChoice, type DueChoice, type PriorityChoice } from '../core/merge.ts'
+import { earliestDue, highestPriority, mergeDefaults, mergeTasks, type CreatedChoice, type DueChoice, type MergePlan, type PriorityChoice } from '../core/merge.ts'
 import { workspaceStatusWords, type WorkspaceStatus } from '../core/project-send.ts'
 import { botSendInput, initialChat, initialThen, projectSendInput, readableError, settleBotForm, withoutUndefined } from '../core/send-input.ts'
 import { checklist, checklistLabel, setChecklistItem } from '../core/checklist.ts'
@@ -32,8 +32,8 @@ import { PRIORITIES, STATUS_COLORS, STATUS_KINDS, type Handoff, type Priority, t
 import type { BotOffer, ProjectOffer, TaskPaths } from '../protocol.ts'
 import { cx, h, icon, mountInto } from './dom.ts'
 import { autoScroll, ghostOf, insertionIndex, moveIndex, pointerDrag } from './drag.ts'
-import type { TaskItem, TriageItem } from '../core/triage-view.ts'
-import { appliedPatch, BATCH_SIZE, changeRows, isSettled, isWaiting, markRestored, mergeApplies, mergeItem, mergePick, mergeWaiting, patchReview, priorityLabel, reviewOf, skipPatch, stampsOf, stillApplies, waitingRows, type MergeMode, type MergePick, type ReviewPatch, type TidyMerge, type TriageChanges, type TriageResult, type TriageReview, type TriageRowState, type TriageSuggestion } from '../core/triage-view.ts'
+import type { TriageItem } from '../core/triage-view.ts'
+import { appliedPatch, BATCH_SIZE, changeItem, changeRows, isSettled, isWaiting, markRestored, mergeApplies, mergeItem, mergePick, patchReview, priorityLabel, reviewOf, reviewRows, rowApplies, rowWaiting, shownDay, skipPatch, stampsOf, stillApplies, waitingRows, type ChangeAct, type ChangeRow, type MergeMode, type MergePick, type ReviewPatch, type ReviewRow, type TidyMerge, type TriageChanges, type TriageResult, type TriageReview, type TriageRowState, type TriageSuggestion } from '../core/triage-view.ts'
 import { backAction, forwardAction, MOUSE_NAV_EVENTS, MouseNav, ViewHistory, type View } from './history.ts'
 import { keyTarget as statusKeyTarget, QUICK_ROOM, quickIcon, quickStatuses } from './quick.ts'
 import { keyAction, moveCursor, shortcutList, type FieldPlace, type KeyAction, type KeyScreen, type KeyTarget } from './keys.ts'
@@ -147,7 +147,7 @@ interface TriageView {
 
 const SURFACE = SIDEBAR ? 'sidebar' : 'board'
 /** How long the panel waits for one Claude Code run: its 3 minutes, and a little. */
-const SUGGEST_WAIT_MS = 200_000
+const AGENT_WAIT_MS = 200_000
 const STORE_KEY = `agent-tasks-${SURFACE}`
 const FIRST = SIDEBAR ? 10 : 30
 const MORE = SIDEBAR ? 20 : 50
@@ -1231,9 +1231,8 @@ function renderList(): HTMLElement {
         def.name,
         h('span', { class: 'count' }, String(list.length))
       )
-      const headRow = head
       // The whole group takes a dragged task; a closed one by its header, and opens after the drop.
-      if (closed) return h('div', { class: 'group closed', 'data-drop-status': id }, headRow)
+      if (closed) return h('div', { class: 'group closed', 'data-drop-status': id }, head)
       const shown = list.slice(0, limit)
       const rest = list.length - shown.length
       const rows = state.byProject
@@ -1249,7 +1248,7 @@ function renderList(): HTMLElement {
       return h(
         'div',
         { class: 'group', 'data-drop-status': id },
-        headRow,
+        head,
         list.length === 0 ? h('div', { class: 'empty' }, emptyText(def)) : rows,
         rest > 0 ? h('button', { class: 'btn ghost sm more', onclick: () => ((state.limits[id] = limit + MORE), render()) }, `Show ${Math.min(rest, MORE)} more`) : null
       )
@@ -2876,7 +2875,7 @@ function tidyPressed(): void {
 function triageWaitMs(view: TriageView): number {
   // The run's own batches when the worker said (a run followed after coming back), and never
   // fewer than the tasks shown would need; one batch more for a run already going.
-  return (Math.max(1, view.batches, Math.ceil(view.count / BATCH_SIZE)) + (view.joined ? 1 : 0)) * SUGGEST_WAIT_MS
+  return (Math.max(1, view.batches, Math.ceil(view.count / BATCH_SIZE)) + (view.joined ? 1 : 0)) * AGENT_WAIT_MS
 }
 
 /** A view of a run going in the worker. */
@@ -3026,9 +3025,10 @@ function setRow(view: TriageView, id: string, row: TriageRowState): void {
   render()
 }
 
-/** Skips a row, or restores a skipped one: an action of the review's history (⌘Z). */
-function skipRow(view: TriageView, s: TriageSuggestion, skip: boolean): void {
-  keepReview(view, skipPatch(reviewIn(view), s.id, skip, `${skip ? 'Skip' : 'Restore'} on "${s.title}"`))
+/** Skips a row (by its key), or restores a skipped one: an action of the review's history (⌘Z),
+ *  named after `what`. */
+function skipRow(view: TriageView, key: string, skip: boolean, what: string): void {
+  keepReview(view, skipPatch(reviewIn(view), key, skip, `${skip ? 'Skip' : 'Restore'} on ${what}`))
   render()
 }
 
@@ -3098,8 +3098,8 @@ function rowChanges(view: TriageView, s: TriageSuggestion): TriageChanges {
   return reviewIn(view).edits[s.id] ?? s.changes
 }
 
-/** A row to apply: its changes, Done, or Delete (the store's TriageItem, for the row's task). */
-type ApplyRow = { s: TriageSuggestion } & (TaskItem extends infer T ? (T extends unknown ? Omit<T, 'id' | 'based_on' | 'merge'> : never) : never)
+/** A row to apply: its changes, Done, or Delete. */
+type ApplyRow = { s: TriageSuggestion } & ChangeAct
 
 /** ⌘Z (`undo`) or ⇧⌘Z (`redo`) on the list: the worker takes back the last change made from the
  *  status menu or quick triage, or takes it again, while its task is as that change left it; the
@@ -3125,9 +3125,9 @@ function acceptAllLabel(count: number): string {
 
 /** What an apply of one row is called in the review's history (and the undo notice). */
 function applyLabel(view: TriageView, row: ApplyRow): string {
-  const verb = row.delete
+  const verb = 'delete' in row
     ? 'Delete'
-    : row.done
+    : 'done' in row
       ? 'Done'
       : row.changes.state && row.s.close?.state === row.changes.state
         ? `Mark ${row.s.close.name}`
@@ -3142,7 +3142,7 @@ function applyLabel(view: TriageView, row: ApplyRow): string {
  *  named `label` (by default after its one row). */
 async function acceptTriage(view: TriageView, rows: readonly ApplyRow[], label = rows.length === 1 ? applyLabel(view, rows[0]) : acceptAllLabel(rows.length)): Promise<void> {
   if (rows.length === 0) return
-  await applyItems(view, rows.map(({ s, ...item }) => ({ id: s.id, based_on: s.based_on, ...item }) as TriageItem), label)
+  await applyItems(view, rows.map(({ s, ...act }) => changeItem(s, act)), label)
 }
 
 /** Sends items of the review (rows' changes, Done, Delete, or a duplicate group) to the worker in
@@ -3185,9 +3185,18 @@ async function undoTriage(view: TriageView | null): Promise<void> {
 /** What a row changes, as before → after. */
 function changeLines(s: TriageSuggestion, changes: TriageChanges): HTMLElement[] {
   const name = (id: string) => state.statuses.find((d) => d.id === id)?.name ?? id
-  return changeRows(s, changes, name).map((r) =>
-    h('div', { class: 'change' }, h('span', { class: 'change-label' }, r.label), h('span', { class: 'before' }, r.before), h('span', { class: 'arrow', 'aria-label': 'to' }, '→'), h('strong', { class: 'after' }, r.after), r.note ? h('span', { class: 'hint' }, r.note) : null)
-  )
+  return changeRows(s, changes, name).map(changeLine)
+}
+
+/** One before → after line of a row. */
+function changeLine(r: Pick<ChangeRow, 'label' | 'before' | 'after'> & { note?: string | null }): HTMLElement {
+  return h('div', { class: 'change' }, h('span', { class: 'change-label' }, r.label), h('span', { class: 'before' }, r.before), h('span', { class: 'arrow', 'aria-label': 'to' }, '→'), h('strong', { class: 'after' }, r.after), r.note ? h('span', { class: 'hint' }, r.note) : null)
+}
+
+/** A row's badge: what was done with it, else whether it is stale or was refused. */
+function rowBadge(rowState: TriageRowState, stale: boolean, failed: string | undefined, words: Partial<Record<TriageRowState, [string, string]>>): HTMLElement | null {
+  const [badgeClass, badgeText] = words[rowState] ?? (stale ? ['', 'Changed since'] : failed ? ['error', 'Not applied'] : ['', ''])
+  return badgeText ? h('span', { class: cx('row-badge', badgeClass) }, badgeText) : null
 }
 
 /** What a row's open editor holds: its draft, kept in the view so a redraw (a key, another panel's
@@ -3218,7 +3227,7 @@ function saveEdit(view: TriageView, s: TriageSuggestion): void {
   view.armed = null
   if (Object.keys(next).length === 0) {
     delete view.drafts?.[s.id]
-    actOn(view, s, () => skipRow(view, s, true))
+    actOn(view, s, () => skipRow(view, s.id, true, `"${s.title}"`))
     return
   }
   const problem = startProblem({ start: next.start ?? s.before.start, due: next.due ?? s.before.due })
@@ -3335,7 +3344,8 @@ function triageEditor(view: TriageView, s: TriageSuggestion): HTMLElement {
 /** Acts on a row (accept, skip, done, delete): when it has the review's focus, the focus first
  *  moves on to the next row still waiting. */
 function actOn(view: TriageView, s: { id: string }, act: () => void): void {
-  const next = view.focus === s.id ? afterAct(reviewIds(view).order, reviewIds(view).waiting, s.id) : null
+  const ids = view.focus === s.id ? reviewIds(view) : null
+  const next = ids ? afterAct(ids.order, ids.waiting, s.id) : null
   if (next) setReviewFocus(view, next)
   // The action redraws; the focused row then takes the keyboard (render) and comes into view.
   act()
@@ -3345,16 +3355,16 @@ function actOn(view: TriageView, s: { id: string }, act: () => void): void {
 /** The review's rows by id, in its order: all of them, those that can still be acted on (waiting,
  *  skipped or being edited, unchanged since the run), and those waiting. */
 function reviewIds(view: TriageView): { order: string[]; open: string[]; waiting: string[] } {
-  const suggestions = view.result?.suggestions ?? []
-  const merges = view.result?.merges ?? []
+  const rows = view.result ? reviewRows(view.result) : []
   const review = reviewIn(view)
   const stamps = taskStamps()
-  // The duplicates come first, as the review shows them.
-  return {
-    order: [...merges.map((m) => m.key), ...suggestions.map((x) => x.id)],
-    open: [...merges.filter((m) => !isSettled(review.rows[m.key]) && mergeApplies(m, stamps)).map((m) => m.key), ...suggestions.filter((x) => !isSettled(review.rows[x.id]) && stillApplies(x, stamps)).map((x) => x.id)],
-    waiting: [...merges.filter((m) => mergeWaiting(m, review, stamps)).map((m) => m.key), ...suggestions.filter((x) => isWaiting(x, review, stamps)).map((x) => x.id)]
-  }
+  const keys = (keep: (row: ReviewRow) => boolean) => rows.filter(keep).map((row) => row.key)
+  return { order: keys(() => true), open: keys((row) => !isSettled(review.rows[row.key]) && rowApplies(row, stamps)), waiting: keys((row) => rowWaiting(row, review, stamps)) }
+}
+
+/** The review's row of `key` (a task id, or a duplicate group's key), if any. */
+function rowAt(view: TriageView, key: string | null | undefined): ReviewRow | undefined {
+  return key && view.result ? reviewRows(view.result).find((row) => row.key === key) : undefined
 }
 
 /** Gives the review's focus to the row of `id` without a redraw (a click on its button goes on):
@@ -3380,13 +3390,9 @@ function triageRow(view: TriageView, s: TriageSuggestion, first: boolean): HTMLE
   // Its task changed after the run (by hand, an agent, another panel): the suggestion is stale.
   const stale = !done && !stillApplies(s, taskStamps())
   const editing = rowState === 'editing' && !stale
-  const title = (id: string) => state.tasks.find((t) => t.id === id)?.title ?? id
   const closeDef = s.close ? state.statuses.find((d) => d.id === s.close?.state) : null
   const failed = review.failed[s.id]
-  const [badgeClass, badgeText] =
-    ({ deleted: ['deleted', 'Deleted'], accepted: ['ok', '✓ Accepted'], done: ['ok', '✓ Done'], skipped: ['', 'Skipped'] } as Partial<Record<TriageRowState, [string, string]>>)[rowState] ??
-    (stale ? ['', 'Changed since'] : failed ? ['error', 'Not applied'] : ['', ''])
-  const badge = badgeText ? h('span', { class: cx('row-badge', badgeClass) }, badgeText) : null
+  const badge = rowBadge(rowState, stale, failed, { deleted: ['deleted', 'Deleted'], accepted: ['ok', '✓ Accepted'], done: ['ok', '✓ Done'], skipped: ['', 'Skipped'] })
   const focused = view.focus ? view.focus === s.id : first
   return h(
     'li',
@@ -3407,9 +3413,6 @@ function triageRow(view: TriageView, s: TriageSuggestion, first: boolean): HTMLE
     s.delete_reason && !done && !stale
       ? h('div', { class: 'triage-flag' }, `Looks safe to delete: ${s.delete_reason.replace(/\.$/, '')}. Delete below if you agree.`)
       : null,
-    s.duplicates.length
-      ? h('div', { class: 'triage-flag' }, `May be the same task as ${s.duplicates.map((id) => `"${title(id)}"`).join(', ')}.`, h('button', { class: 'btn ghost sm', title: 'Open the merge step for these; nothing merges until you press Merge', onclick: () => openMerge([s.id, ...s.duplicates], s.id) }, icon('merge', 12), 'Review merge…'))
-      : null,
     h('div', { class: 'suggestion-reason' }, s.reason),
     stale ? h('div', { class: 'hint' }, 'This task changed after the run, so the suggestion is left as it is. Run again to ask afresh.') : failed && !done ? h('div', { class: 'hint error-text' }, failed) : null,
     confirming
@@ -3428,8 +3431,8 @@ function triageRow(view: TriageView, s: TriageSuggestion, first: boolean): HTMLE
           Object.keys(changes).length ? h('button', { class: 'btn sm', disabled: view.working, onclick: () => actOn(view, s, () => void acceptTriage(view, [{ s, changes }])) }, 'Accept', kbd('a')) : null,
           h('button', { class: 'btn ghost sm', disabled: view.working, onclick: () => editRow(view, s.id) }, 'Edit', kbd('e')),
           rowState === 'skipped'
-            ? h('button', { class: 'btn ghost sm', disabled: view.working, onclick: () => skipRow(view, s, false) }, 'Restore', kbd('s'))
-            : h('button', { class: 'btn ghost sm', disabled: view.working, onclick: () => actOn(view, s, () => skipRow(view, s, true)) }, 'Skip', kbd('s')),
+            ? h('button', { class: 'btn ghost sm', disabled: view.working, onclick: () => skipRow(view, s.id, false, `"${s.title}"`) }, 'Restore', kbd('s'))
+            : h('button', { class: 'btn ghost sm', disabled: view.working, onclick: () => actOn(view, s, () => skipRow(view, s.id, true, `"${s.title}"`)) }, 'Skip', kbd('s')),
           h('button', { class: 'btn ghost sm done-task', disabled: view.working, title: 'Mark the task done (Undo last tidy-up reopens it)', onclick: () => actOn(view, s, () => void acceptTriage(view, [{ s, done: true }])) }, 'Done', kbd('x')),
           h('button', { class: 'btn ghost sm delete-task', disabled: view.working, title: 'Delete the task (asks once; Undo last tidy-up puts it back)', onclick: () => askDelete(view, s.id) }, 'Delete', kbd('⌫'))
         )
@@ -3440,8 +3443,8 @@ function triageRow(view: TriageView, s: TriageSuggestion, first: boolean): HTMLE
  *  unchanged). */
 function confirmingRow(): boolean {
   const view = state.aiTriage
-  if (!view?.result || !view.confirmDelete) return false
-  return reviewIds(view).open.includes(view.confirmDelete)
+  const row = view ? rowAt(view, view.confirmDelete) : undefined
+  return Boolean(view && row && !isSettled(reviewIn(view).rows[row.key]) && rowApplies(row, taskStamps()))
 }
 
 /** Asks once, in the row, before deleting its task (`id`), or stops asking (null). */
@@ -3503,10 +3506,9 @@ function reviewStep(view: TriageView, step: ReviewStep): void {
     case 'confirm':
       if (view.asking) answerRun(view)
       else if (!view.working && confirmingRow()) {
-        const merge = result.merges?.find((m) => m.key === view.confirmDelete)
-        const asking = result.suggestions.find((x) => x.id === view.confirmDelete)
-        if (merge) confirmMergeDelete(view, merge)
-        else if (asking) confirmDelete(view, asking)
+        const asking = rowAt(view, view.confirmDelete)
+        if (asking?.kind === 'merge') confirmMergeDelete(view, asking.m)
+        else if (asking) confirmDelete(view, asking.s)
       }
       return
     case 'run':
@@ -3516,13 +3518,10 @@ function reviewStep(view: TriageView, step: ReviewStep): void {
   }
   // The rest act on the focused row while it can still be acted on; review-keys.ts sends the
   // editor's keys only while it is open, and the row's own keys only while it is not.
-  const merge = result.merges?.find((m) => m.key === view.focus)
-  if (merge) {
-    if (!view.working && ids.open.includes(merge.key)) mergeStep(view, merge, step)
-    return
-  }
-  const s = result.suggestions.find((x) => x.id === view.focus)
-  if (!s || view.working || !ids.open.includes(s.id)) return
+  const row = rowAt(view, view.focus)
+  if (!row || view.working || !ids.open.includes(row.key)) return
+  if (row.kind === 'merge') return mergeStep(view, row.m, step)
+  const s = row.s
   switch (step.kind) {
     case 'accept': {
       const changes = rowChanges(view, s)
@@ -3532,8 +3531,8 @@ function reviewStep(view: TriageView, step: ReviewStep): void {
     case 'edit':
       return editRow(view, s.id)
     case 'skip':
-      if (reviewIn(view).rows[s.id] === 'skipped') skipRow(view, s, false)
-      else actOn(view, s, () => skipRow(view, s, true))
+      if (reviewIn(view).rows[s.id] === 'skipped') skipRow(view, s.id, false, `"${s.title}"`)
+      else actOn(view, s, () => skipRow(view, s.id, true, `"${s.title}"`))
       return
     case 'done':
       return actOn(view, s, () => void acceptTriage(view, [{ s, done: true }]))
@@ -3551,10 +3550,9 @@ function reviewStep(view: TriageView, step: ReviewStep): void {
 function reviewScreen(): ReviewScreen | null {
   const view = state.aiTriage
   if (!view?.result || view.busy || state.settings || els.details.contains(document.activeElement)) return null
-  const s = view.result.suggestions.find((x) => x.id === view.focus)
-  const m = view.result.merges?.find((x) => x.key === view.focus)
-  const editing = (s !== undefined && reviewIn(view).rows[s.id] === 'editing' && stillApplies(s, taskStamps())) || (m !== undefined && reviewIn(view).rows[m.key] === 'editing' && mergeApplies(m, taskStamps()))
-  return { focused: s !== undefined || m !== undefined, editing, armed: editing && s ? (view.armed ?? null) : null, confirming: confirmingRow(), asking: view.asking ?? null }
+  const row = rowAt(view, view.focus)
+  const editing = row !== undefined && reviewIn(view).rows[row.key] === 'editing' && rowApplies(row, taskStamps())
+  return { focused: row !== undefined, editing, armed: editing && row.kind === 'change' ? (view.armed ?? null) : null, confirming: confirmingRow(), asking: view.asking ?? null }
 }
 
 /** The rows Accept all shown takes: waiting (not being edited), with something to change. */
@@ -3655,9 +3653,16 @@ function renderTriageReview(view: TriageView): HTMLElement {
 
 // ---- Duplicate rows (since 1.0.0) ----
 
+/** A task by id, from a map worked out once per task list. */
+function taskById(id: string): Task | undefined {
+  if (byIdCache?.tasks !== state.tasks) byIdCache = { tasks: state.tasks, byId: new Map(state.tasks.map((t) => [t.id, t])) }
+  return byIdCache.byId.get(id)
+}
+let byIdCache: { tasks: Task[]; byId: ReadonlyMap<string, Task> } | null = null
+
 /** A task's title, or its id once it is gone. */
 function titleOf(id: string): string {
-  return state.tasks.find((t) => t.id === id)?.title ?? id
+  return taskById(id)?.title ?? id
 }
 
 /** What a duplicate row is set up to do (its editor's draft while open). */
@@ -3683,32 +3688,24 @@ function mergeStep(view: TriageView, m: TidyMerge, step: ReviewStep): void {
     case 'accept':
       return applyMerge(view, m, 'merge')
     case 'edit':
-      return editMerge(view, m)
+      view.pickDrafts = { ...view.pickDrafts, [m.key]: { ...mergePick(m, reviewIn(view)) } }
+      return setRow(view, m.key, 'editing')
     case 'skip':
-      if (reviewIn(view).rows[m.key] === 'skipped') keepReview(view, skipPatch(reviewIn(view), m.key, false, `Restore on ${mergeLabel(view, m, 'merge')}`)), render()
-      else actOn(view, { id: m.key }, () => (keepReview(view, skipPatch(reviewIn(view), m.key, true, `Skip on ${mergeLabel(view, m, 'merge')}`)), render()))
+      if (reviewIn(view).rows[m.key] === 'skipped') skipRow(view, m.key, false, mergeLabel(view, m, 'merge'))
+      else actOn(view, { id: m.key }, () => skipRow(view, m.key, true, mergeLabel(view, m, 'merge')))
       return
     case 'done':
       return applyMerge(view, m, 'done')
     case 'delete':
       return askDelete(view, m.key)
-    case 'save':
-      return saveMergeEdit(view, m)
+    case 'save': {
+      // Merges as set up in the editor.
+      const pick = pickOf(view, m)
+      delete view.pickDrafts?.[m.key]
+      keepReview(view, { picks: { [m.key]: pick }, rows: { [m.key]: 'pending' } })
+      return applyMerge(view, m, 'merge')
+    }
   }
-}
-
-function editMerge(view: TriageView, m: TidyMerge): void {
-  view.pickDrafts ??= {}
-  view.pickDrafts[m.key] = { ...mergePick(m, reviewIn(view)) }
-  setRow(view, m.key, 'editing')
-}
-
-/** Merges a duplicate row as set up in its editor. */
-function saveMergeEdit(view: TriageView, m: TidyMerge): void {
-  const pick = pickOf(view, m)
-  delete view.pickDrafts?.[m.key]
-  keepReview(view, { picks: { [m.key]: pick }, rows: { [m.key]: 'pending' } })
-  applyMerge(view, m, 'merge')
 }
 
 /** Yes to a duplicate row asking "Delete the copies?". */
@@ -3717,28 +3714,23 @@ function confirmMergeDelete(view: TriageView, m: TidyMerge): void {
   applyMerge(view, m, 'delete')
 }
 
-/** What the kept task's due day and priority become, as before → after lines, as set up (its
- *  notes, sources and tags gain the others' too). */
-function mergeLines(m: TidyMerge, pick: MergePick): HTMLElement[] {
-  const keeper = state.tasks.find((t) => t.id === pick.keep)
-  const others = m.ids.filter((id) => id !== pick.keep).map((id) => state.tasks.find((t) => t.id === id)).filter((t): t is Task => t !== undefined)
-  if (!keeper) return []
+/** What a duplicate row would make of the kept task, as set up: the store's own merge, run on the
+ *  tasks shown (nothing is written). Null when its tasks are not all there to merge. */
+function mergePreview(m: TidyMerge, pick: MergePick): { keeper: Task; plan: MergePlan; earliest: string | null; highest: Priority } | null {
+  const keeper = taskById(pick.keep)
+  const others = m.ids.filter((id) => id !== pick.keep).map(taskById).filter((t): t is Task => t !== undefined)
+  if (!keeper || others.length === 0) return null
   const defaults = mergeDefaults(keeper, others)
-  const due = pick.due === 'none' ? null : pick.due === 'keep' ? keeper.due : (defaults.due?.due ?? null)
-  const priority = pick.priority === 'keep' ? keeper.priority : defaults.priority
-  const line = (label: string, before: string, after: string) => h('div', { class: 'change' }, h('span', { class: 'change-label' }, label), h('span', { class: 'before' }, before), h('span', { class: 'arrow', 'aria-label': 'to' }, '→'), h('strong', { class: 'after' }, after))
-  return [
-    due !== keeper.due ? line('Due', dayLabelOf(keeper.due), dayLabelOf(due)) : null,
-    priority !== keeper.priority ? line('Priority', priorityLabel(keeper.priority), priorityLabel(priority)) : null
-  ].filter((x) => x !== null) as HTMLElement[]
+  try {
+    const plan = mergeTasks(keeper, others, { due: pick.due, priority: pick.priority }, new Date(), state.statuses)
+    return { keeper, plan, earliest: defaults.due?.due ?? null, highest: defaults.priority }
+  } catch {
+    return null
+  }
 }
 
-function dayLabelOf(day: string | null): string {
-  return day ? dayWithWeekday(day) : '—'
-}
-
-/** A duplicate row: the task to keep, the ones folded in, what the kept task gains, the reason,
- *  and Merge / Edit / Skip / Done / Delete, each with its key. */
+/** A duplicate row: the task to keep, the ones folded in, what the kept task's due day and
+ *  priority become, the reason, and Merge / Edit / Skip / Done / Delete, each with its key. */
 function mergeRow(view: TriageView, m: TidyMerge, first: boolean): HTMLElement {
   const review = reviewIn(view)
   const rowState = review.rows[m.key] ?? 'pending'
@@ -3746,30 +3738,36 @@ function mergeRow(view: TriageView, m: TidyMerge, first: boolean): HTMLElement {
   const stale = !done && !mergeApplies(m, taskStamps())
   const editing = rowState === 'editing' && !stale
   const pick = pickOf(view, m)
+  const preview = mergePreview(m, pick)
   const confirming = view.confirmDelete === m.key && !done && !stale
   const failed = review.failed[m.key]
-  const [badgeClass, badgeText] =
-    ({ deleted: ['deleted', 'Copies deleted'], accepted: ['ok', '✓ Merged'], done: ['ok', '✓ Merged, done'], skipped: ['', 'Skipped'] } as Partial<Record<TriageRowState, [string, string]>>)[rowState] ??
-    (stale ? ['', 'Changed since'] : failed ? ['error', 'Not applied'] : ['', ''])
   const focused = view.focus ? view.focus === m.key : first
-  const source = (id: string) => state.tasks.find((t) => t.id === id)?.source
   const others = m.ids.filter((id) => id !== pick.keep)
+  const named = (id: string) => [`"${titleOf(id)}"`, taskById(id)?.source ? h('span', { class: 'hint' }, ` ${taskById(id)?.source}`) : null]
+  const setPick = (change: Partial<MergePick>) => {
+    view.pickDrafts = { ...view.pickDrafts, [m.key]: { ...pick, ...change } }
+    render()
+  }
   const choice = <T extends string>(label: string, value: T, options: [T, string][], set: (v: T) => void) =>
     h('label', null, label, h('select', { class: 'select', 'aria-label': label, onchange: (e: Event) => set((e.target as HTMLSelectElement).value as T) }, options.map(([v, text]) => h('option', { value: v, selected: v === value }, text))))
-  const keeper = state.tasks.find((t) => t.id === pick.keep)
-  const all = m.ids.map((id) => state.tasks.find((t) => t.id === id)).filter((t): t is Task => t !== undefined)
-  const defaults = keeper ? mergeDefaults(keeper, all.filter((t) => t.id !== keeper.id)) : null
+  const keeper = preview?.keeper
+  const lines = preview
+    ? [
+        preview.plan.keeper.due !== preview.keeper.due ? changeLine({ label: 'Due', before: shownDay(preview.keeper.due), after: shownDay(preview.plan.keeper.due) }) : null,
+        preview.plan.keeper.priority !== preview.keeper.priority ? changeLine({ label: 'Priority', before: priorityLabel(preview.keeper.priority), after: priorityLabel(preview.plan.keeper.priority) }) : null
+      ]
+    : []
   const editor = () =>
     h(
       'div',
       { class: 'triage-edit merge-edit' },
-      choice('Keep', pick.keep, m.ids.map((id) => [id, titleOf(id)]), (keep) => (view.pickDrafts![m.key] = { ...pick, keep }, render())),
-      choice('Due', pick.due, [['earliest', `Earliest: ${dayLabelOf(defaults?.due?.due ?? null)}`], ['keep', `The kept task's: ${dayLabelOf(keeper?.due ?? null)}`], ['none', 'None']], (due) => (view.pickDrafts![m.key] = { ...pick, due }, render())),
-      choice('Priority', pick.priority, [['highest', `Highest: ${priorityLabel(defaults?.priority ?? 'none')}`], ['keep', `The kept task's: ${priorityLabel(keeper?.priority ?? 'none')}`]], (priority) => (view.pickDrafts![m.key] = { ...pick, priority }, render())),
+      choice('Keep', pick.keep, m.ids.map((id) => [id, titleOf(id)]), (keep) => setPick({ keep })),
+      choice('Due', pick.due, [['earliest', `Earliest: ${shownDay(preview?.earliest)}`], ['keep', `The kept task's: ${shownDay(keeper?.due)}`], ['none', 'None']], (due) => setPick({ due })),
+      choice('Priority', pick.priority, [['highest', `Highest: ${priorityLabel(preview?.highest ?? 'none')}`], ['keep', `The kept task's: ${priorityLabel(keeper?.priority ?? 'none')}`]], (priority) => setPick({ priority })),
       h(
         'div',
         { class: 'triage-actions' },
-        h('button', { class: 'btn primary sm', disabled: view.working, onclick: () => saveMergeEdit(view, m) }, 'Merge as edited', kbd('Enter')),
+        h('button', { class: 'btn primary sm', disabled: view.working, onclick: () => mergeStep(view, m, { kind: 'save' }) }, 'Merge as edited', kbd('Enter')),
         h('button', { class: 'btn ghost sm', onclick: () => cancelEdit(view, m.key) }, 'Cancel', kbd('Esc'))
       )
     )
@@ -3782,15 +3780,14 @@ function mergeRow(view: TriageView, m: TidyMerge, first: boolean): HTMLElement {
       'aria-label': `Merge into ${titleOf(pick.keep)}`,
       onfocusin: () => setReviewFocus(view, m.key)
     },
-    h('div', { class: 'suggestion-title' }, h('strong', null, `Merge into "${titleOf(pick.keep)}"`), h('span', { class: 'row-meta' }, badgeText ? h('span', { class: cx('row-badge', badgeClass) }, badgeText) : null, h('span', { class: 'confidence', title: 'How sure Claude Code is' }, `${Math.round(m.confidence * 100)}%`))),
     h(
       'div',
-      { class: 'merge-tasks' },
-      h('span', { class: 'change-label' }, 'Keep'),
-      h('span', null, titleOf(pick.keep), source(pick.keep) ? h('span', { class: 'hint' }, ` ${source(pick.keep)}`) : null),
-      others.flatMap((id) => [h('span', { class: 'change-label' }, 'Fold in'), h('span', null, `"${titleOf(id)}"`, source(id) ? h('span', { class: 'hint' }, ` ${source(id)}`) : null)])
+      { class: 'suggestion-title' },
+      h('strong', null, `Merge into "${titleOf(pick.keep)}"`),
+      h('span', { class: 'row-meta' }, rowBadge(rowState, stale, failed, { deleted: ['deleted', 'Copies deleted'], accepted: ['ok', '✓ Merged'], done: ['ok', '✓ Merged, done'], skipped: ['', 'Skipped'] }), h('span', { class: 'confidence', title: 'How sure Claude Code is' }, `${Math.round(m.confidence * 100)}%`))
     ),
-    editing ? editor() : h('div', { class: 'changes' }, mergeLines(m, pick)),
+    h('div', { class: 'merge-tasks' }, h('span', { class: 'change-label' }, 'Keep'), h('span', null, ...named(pick.keep)), others.flatMap((id) => [h('span', { class: 'change-label' }, 'Fold in'), h('span', null, ...named(id))])),
+    editing ? editor() : h('div', { class: 'changes' }, lines),
     h('div', { class: 'suggestion-reason' }, m.reason),
     stale ? h('div', { class: 'hint' }, 'One of these tasks changed after the run, so nothing is merged. Run again to look afresh.') : failed && !done ? h('div', { class: 'hint error-text' }, failed) : null,
     confirming
@@ -3807,7 +3804,7 @@ function mergeRow(view: TriageView, m: TidyMerge, first: boolean): HTMLElement {
             'div',
             { class: 'triage-actions' },
             h('button', { class: 'btn sm', disabled: view.working, title: 'Fold the others into the task kept: notes, sources, tags and history; the others are cancelled and point to it', onclick: () => mergeStep(view, m, { kind: 'accept' }) }, 'Merge', kbd('a')),
-            h('button', { class: 'btn ghost sm', disabled: view.working, title: 'Choose the task to keep, its due day and priority', onclick: () => editMerge(view, m) }, 'Edit', kbd('e')),
+            h('button', { class: 'btn ghost sm', disabled: view.working, title: 'Choose the task to keep, its due day and priority', onclick: () => mergeStep(view, m, { kind: 'edit' }) }, 'Edit', kbd('e')),
             rowState === 'skipped'
               ? h('button', { class: 'btn ghost sm', disabled: view.working, onclick: () => mergeStep(view, m, { kind: 'skip' }) }, 'Restore', kbd('s'))
               : h('button', { class: 'btn ghost sm', disabled: view.working, title: 'Not duplicates: skip, and do not suggest these again', onclick: () => mergeStep(view, m, { kind: 'skip' }) }, 'Skip', kbd('s')),

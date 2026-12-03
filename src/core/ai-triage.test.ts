@@ -119,7 +119,7 @@ test('a good answer: priority, start, a due day quoted from the notes, Pending w
     assert.deepEqual(by.get(t.invoice.id)?.changes, { priority: 'medium', start: '2026-12-03' }, 'the project it already has is no change')
     assert.equal(by.get(t.invoice.id)?.confidence, 0.7)
     assert.deepEqual(by.get(t.review.id)?.changes, { state: 'pending', waiting_on: 'the draft from the design team' })
-    assert.deepEqual(by.get(t.review.id)?.duplicates, [], 'duplicates are the run\'s own groups since 1.0.0')
+    assert.equal(by.get(t.review.id)?.duplicates, undefined, 'duplicates are the run\'s own groups since 1.0.0')
     assert.deepEqual(by.get(t.cleanup.id)?.changes, {}, 'closing is never a change accepted with the rest')
     assert.deepEqual(by.get(t.cleanup.id)?.close, { state: 'done', name: 'Done', kind: 'done' })
     assert.deepEqual(by.get(t.report.id)?.before, { priority: 'none', start: null, due: null, state: 'todo', state_name: 'To Do', waiting_on: null, project: null })
@@ -541,7 +541,7 @@ test('suggestTriage with a home: the duplicates and the changes in one run; a gr
     assert.deepEqual(again.merges, [])
     // --no-duplicates: the duplicates prompt is not sent.
     await rm(`${t.seen}.dupes`, { recursive: true, force: true })
-    const without = await suggestTriage(tasks, statuses, { ...base, duplicates: false, env: t.env(changes, { STUB_DUPES: dupes }) })
+    const without = await suggestTriage(tasks, statuses, { ...base, home: undefined, env: t.env(changes, { STUB_DUPES: dupes }) })
     assert.deepEqual(without.merges, [])
     await assert.rejects(readFile(`${t.seen}.dupes`, 'utf8'))
     // The duplicates answer is not JSON: the changes stay, with a warning.

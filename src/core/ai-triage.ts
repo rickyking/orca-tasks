@@ -29,9 +29,9 @@ import { readJson, writeJson } from './json-file.ts'
 import { join } from 'node:path'
 import { addDays, dayTime, dayWithWeekday, isDay } from './dates.ts'
 import { findStatus, firstOfKind, resolveStatus } from './statuses.ts'
-import { agentNotes, AGENT_NAME, agentTasks, confidenceOf, dismissSuggestion, jsonIn, parseSuggestions, readDismissed, runAgent, SuggestError, suggestPrompt, withoutDismissed, type AgentOptions } from './suggest.ts'
+import { agentNotes, AGENT_NAME, confidenceOf, dismissSuggestion, jsonIn, runAgent, SuggestError, suggestMerges, type AgentOptions } from './suggest.ts'
 import { currentStatus, isClosed, sourcesOf } from './tasks.ts'
-import { BATCH_SIZE, mergeKey, patchReview, reviewOf, reviewOrder, type ReviewPatch, type TidyMerge, type TriageChanges, type TriageResult, type TriageReview, type TriageSuggestion } from './triage-view.ts'
+import { BATCH_SIZE, mergeKey, patchReview, reviewOf, reviewOrder, stampsOf, type ReviewPatch, type TidyMerge, type TriageChanges, type TriageResult, type TriageReview, type TriageSuggestion } from './triage-view.ts'
 
 export * from './triage-view.ts'
 import { PRIORITIES, type Priority, type StatusDef, type Task } from './types.ts'
@@ -296,7 +296,6 @@ export function parseTriage(output: string, batch: readonly TriageInput[], ctx: 
       due_from: changes.due ? line(s.due_from, 200) : null,
       close,
       delete_reason: deleteReason,
-      duplicates: [],
       reason: line(s.reason, 200) || 'No reason given.',
       confidence: confidenceOf(s.confidence),
       based_on: task.updated_at
@@ -318,10 +317,8 @@ export interface TriageOptions extends AgentOptions {
   /** Makes the run id; default from the time and a random part. */
   runId?: () => string
   /** Where the data lives: with it, the run also looks for duplicates among the open tasks
-   *  (without those skipped or dismissed before). */
+   *  (without those skipped or dismissed before); without it (`--no-duplicates`), it does not. */
   home?: string
-  /** False: no duplicates (`--no-duplicates`). */
-  duplicates?: boolean
 }
 
 /** The duplicate groups the person skipped in the kept run: remembered as dismissed, so the next
@@ -330,19 +327,16 @@ export async function rememberSkipped(home: string): Promise<void> {
   const last = await readTriage(home)
   if (!last) return
   const review = reviewOf(last)
-  for (const m of last.merges ?? []) if (review.rows[m.key] === 'skipped') await dismissSuggestion(home, m.ids)
+  await dismissSuggestion(home, ...(last.merges ?? []).filter((m) => review.rows[m.key] === 'skipped').map((m) => m.ids))
 }
 
 /** The open tasks that look like duplicates, as the review's groups, without those dismissed;
  *  `ran`: Claude Code was asked (there were two open tasks or more). */
 export async function findDuplicates(tasks: readonly Task[], home: string, options: AgentOptions): Promise<{ merges: TidyMerge[]; warnings: string[]; ran: boolean }> {
-  const { tasks: given, leftOut } = agentTasks(tasks)
-  const warnings = leftOut ? [`${leftOut} older open tasks were left out of the duplicates (at most ${given.length} at a time).`] : []
-  if (given.length < 2) return { merges: [], warnings, ran: false }
-  const output = await runAgent(suggestPrompt(given), options)
-  const { shown } = withoutDismissed(parseSuggestions(output, given), await readDismissed(home))
-  const stamps = new Map(tasks.map((t) => [t.id, t.updated_at]))
-  return { merges: shown.map((g) => ({ key: mergeKey(g.keep), ids: g.ids, keep: g.keep, reason: g.reason, confidence: g.confidence, based_on: Object.fromEntries(g.ids.map((id) => [id, stamps.get(id) ?? ''])) })), warnings, ran: true }
+  const found = await suggestMerges(tasks, home, options)
+  const warnings = found.leftOut ? [`${found.leftOut} older open tasks were left out of the duplicates (at most ${found.considered} at a time).`] : []
+  const stamps = stampsOf(tasks)
+  return { merges: found.suggestions.map((g) => ({ key: mergeKey(g.keep), ids: g.ids, keep: g.keep, reason: g.reason, confidence: g.confidence, based_on: Object.fromEntries(g.ids.map((id) => [id, stamps.get(id) ?? ''])) })), warnings, ran: found.considered >= 2 }
 }
 
 /** Asks the agent about the tasks of a status, in batches, and answers the checked suggestions;
@@ -351,7 +345,7 @@ export async function findDuplicates(tasks: readonly Task[], home: string, optio
  *  spread. When one of the two cannot answer, the other's answer is kept with a warning; throws
  *  SuggestError when neither can. */
 export async function suggestTriage(tasks: readonly Task[], statuses: readonly StatusDef[], options: TriageOptions): Promise<TriageResult> {
-  const home = options.duplicates === false ? undefined : options.home
+  const home = options.home
   const [changes, duplicates] = await Promise.allSettled([
     suggestChanges(tasks, statuses, options),
     home ? rememberSkipped(home).then(() => findDuplicates(tasks, home, options)) : Promise.resolve({ merges: [], warnings: [], ran: false })

@@ -45,8 +45,8 @@ export interface TriageSuggestion {
    *  shown for the person to press Delete, never done for them. Missing in runs kept by 0.9.1. */
   delete_reason?: string | null
   /** Open tasks it may duplicate: only in runs kept before 1.0.0, which found duplicates per
-   *  task; since then they are the run's `merges`. */
-  duplicates: string[]
+   *  task (1.0.0 reads them as nothing); since then they are the run's `merges`. */
+  duplicates?: string[]
   reason: string
   /** 0 to 1. */
   confidence: number
@@ -142,29 +142,12 @@ export type TriageItem =
     ))
   | { id: string; merge: MergeItem; based_on?: never; changes?: never; done?: never; delete?: never }
 
-/** One task's item: a suggestion's changes, Done, or Delete (not a duplicate group). */
-export type TaskItem = Exclude<TriageItem, { merge: MergeItem }>
+/** What applying a suggestion's row does: its changes, Done, or Delete. */
+export type ChangeAct = { changes: TriageChanges } | { done: true } | { delete: true }
 
-/** What ⌘Z puts back for `items` of a run, from its kept `entries`: each task's entries, and the
- *  items left as they are (by item id), with why. A duplicate group goes back whole or not at
- *  all: when one of its tasks changed or is back since, none of them is put back. */
-export function undoEntries<E extends { id: string; at: string; deleted?: true }>(tasks: readonly { id: string; updated_at: string }[], entries: readonly E[], items: readonly TriageItem[]): { picked: E[]; kept: { id: string; reason: string }[] } {
-  const kept: { id: string; reason: string }[] = []
-  const picked: E[] = []
-  for (const item of items) {
-    const ids = itemTasks(item)
-    const mine = entries.filter((e) => ids.includes(e.id))
-    // Nothing to put back (undone already, by Undo last tidy-up or another run): left as it is.
-    if (mine.length === 0) kept.push({ id: item.id, reason: 'its change was undone already' })
-    else if (item.merge) {
-      const stuck = mine.find((e) => !e.deleted && tasks.find((t) => t.id === e.id)?.updated_at !== e.at)
-      const back = mine.find((e) => e.deleted && tasks.some((t) => t.id === e.id))
-      if (stuck) kept.push({ id: item.id, reason: `${stuck.id} changed or was deleted since; merge or split them by hand` })
-      else if (back) kept.push({ id: item.id, reason: `a task with the id ${back.id} is in the list again` })
-      else picked.push(...mine)
-    } else picked.push(...mine)
-  }
-  return { picked, kept }
+/** The item applying a suggestion's row (the board and the CLI build them alike). */
+export function changeItem(s: TriageSuggestion, act: ChangeAct): TriageItem {
+  return { id: s.id, based_on: s.based_on, ...act }
 }
 
 /** A duplicate group to apply: the task to keep, the others, how, and each task's updated_at when
@@ -358,11 +341,28 @@ export function mergeItem(m: TidyMerge, review: TriageReview, mode: MergeMode): 
   return { id: m.key, merge: { keep: pick.keep, others: m.ids.filter((id) => id !== pick.keep), mode, due: pick.due, priority: pick.priority, based_on: m.based_on } }
 }
 
-/** The rows of a run still waiting for the person: its suggestions, and (since 1.0.0) its
- *  duplicate groups. */
-export function waitingRows(result: TriageResult, stamps: ReadonlyMap<string, string>): (TriageSuggestion | TidyMerge)[] {
+/** A row of the review, by its key: a duplicate group (since 1.0.0) or a task's suggestion. */
+export type ReviewRow = { key: string; kind: 'merge'; m: TidyMerge } | { key: string; kind: 'change'; s: TriageSuggestion }
+
+/** A run's rows in the review's order: the duplicates first, then the changes. */
+export function reviewRows(result: TriageResult): ReviewRow[] {
+  return [...(result.merges ?? []).map((m) => ({ key: m.key, kind: 'merge' as const, m })), ...result.suggestions.map((s) => ({ key: s.id, kind: 'change' as const, s }))]
+}
+
+/** Whether a row still fits its tasks (unchanged since the run). */
+export function rowApplies(row: ReviewRow, stamps: ReadonlyMap<string, string>): boolean {
+  return row.kind === 'merge' ? mergeApplies(row.m, stamps) : stillApplies(row.s, stamps)
+}
+
+/** Whether a row waits for the person (isWaiting, mergeWaiting). */
+export function rowWaiting(row: ReviewRow, review: TriageReview, stamps: ReadonlyMap<string, string>, editing = true): boolean {
+  return row.kind === 'merge' ? mergeWaiting(row.m, review, stamps, editing) : isWaiting(row.s, review, stamps, editing)
+}
+
+/** The rows of a run still waiting for the person. */
+export function waitingRows(result: TriageResult, stamps: ReadonlyMap<string, string>): ReviewRow[] {
   const review = reviewOf(result)
-  return [...(result.merges ?? []).filter((m) => mergeWaiting(m, review, stamps)), ...result.suggestions.filter((s) => isWaiting(s, review, stamps))]
+  return reviewRows(result).filter((row) => rowWaiting(row, review, stamps))
 }
 
 /** At most this many tasks go to the agent at once; more are triaged in batches. */

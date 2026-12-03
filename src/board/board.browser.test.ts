@@ -716,7 +716,7 @@ test('duplicates in the Tidy up with AI review: their rows first, Merge, Edit (t
     await sleep(500)
     assert.deepEqual(await browser.eval(`[...document.querySelectorAll('.triage-row')].map((r) => r.dataset.id)`), [KEY, 't-alice', 't-memo', 't-plan'])
     assert.match(await browser.eval<string>(`document.querySelector('.triage-bar').textContent`), /^1 duplicate group · 3 suggestions for 3 To Do tasks/)
-    assert.match(await row(), /Merge into "Send the board memo"88%KeepSend the board memoFold in"Review the Q4 plan"/)
+    assert.match(await row(), /Merge into "Send the board memo"88%Keep"Send the board memo"Fold in"Review the Q4 plan"/)
     assert.match(await row(), /Both are about sending the board the Q4 memo\./)
     await browser.shot('sidebar-duplicates')
     assert.deepEqual(await merges(), [], 'nothing merged yet')

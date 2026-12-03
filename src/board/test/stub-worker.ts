@@ -3,13 +3,14 @@
 // the worker uses (no files, no Orca). Every request is recorded in `window.__calls`.
 
 import { floatingMessage, type FloatingBoards } from '../../core/board-place.ts'
-import { applyMergeItem, mergeTasks } from '../../core/merge.ts'
+import { mergeTasks } from '../../core/merge.ts'
+import { applyTriageItems, undoTriageItemsIn, type ApplyResult } from '../../core/triage-apply.ts'
 import { dropOrder } from '../../core/sections.ts'
 import { jsonProblem } from '../../core/send-input.ts'
 import { applyStatusOp, DEFAULT_STATUSES, type StatusOp } from '../../core/statuses.ts'
 import { emptyHistory, nextStep, putBack, readHistory, recorded, stepped, type ListHistory } from '../../core/list-history.ts'
-import { currentStatus, keepTriageEntry, makeTask, patchTask, restateTask, restoreEntries } from '../../core/tasks.ts'
-import { appliedPatch, emptyReview, markApplied, markRestored, mergeKey, patchReview, redoPatch, reviewOf, triageNote, undoEntries, undoPatch, withTriageNote, type MergeOutcome, type ReviewPatch, type TidyMerge, type TriageItem, type TriageResult, type TriageReview } from '../../core/triage-view.ts'
+import { currentStatus, makeTask, patchTask, restateTask, restoreEntries } from '../../core/tasks.ts'
+import { appliedPatch, emptyReview, markApplied, markRestored, mergeKey, patchReview, redoPatch, reviewOf, undoPatch, type ReviewPatch, type TidyMerge, type TriageItem, type TriageResult, type TriageReview } from '../../core/triage-view.ts'
 import type { LastTriage, StatusDef, Task, TaskPatch } from '../../core/types.ts'
 import { DEMO_NOW, DEMO_PROJECTS, DEMO_TODAY, demoData } from './demo-data.ts'
 
@@ -135,50 +136,12 @@ async function finishRun(): Promise<TriageResult> {
 /** The tasks and statuses, as the store's file for its shared helpers. */
 const stubFile = () => ({ tasks, statuses }) as Parameters<typeof restoreEntries>[0]
 
-/** What TaskStore.applyTriage does to the tasks, without the file. */
-function applyItems(run: string, runDate: string, items: readonly TriageItem[]): { applied: Task[]; done: Task[]; deleted: Task[]; merges: (MergeOutcome & { keeper: Task })[]; skipped: { id: string; reason: string }[] } {
-  const applied: Task[] = []
-  const done: Task[] = []
-  const deleted: Task[] = []
-  const merges: (MergeOutcome & { keeper: Task })[] = []
-  const skipped: { id: string; reason: string }[] = []
-  const entries = lastTriage?.run === run ? [...lastTriage.entries] : []
-  for (const item of items) {
-    if (item.merge) {
-      // The store's own code, on the stand-in's tasks.
-      const outcome = applyMergeItem(stubFile(), item.id, item.merge, entries, stamp())
-      if ('reason' in outcome) skipped.push({ id: item.id, reason: outcome.reason })
-      else merges.push(outcome)
-      continue
-    }
-    const at = tasks.findIndex((t) => t.id === item.id)
-    const was = tasks[at]
-    try {
-      if (!was) throw new Error('it was deleted')
-      if (item.based_on && item.based_on !== was.updated_at) throw new Error('it changed after the suggestion was made; run triage again')
-      if (item.delete) {
-        tasks.splice(at, 1)
-        keepTriageEntry(entries, { id: was.id, at: '', before: was, deleted: true, index: at })
-        deleted.push(was)
-        continue
-      }
-      if (item.done) {
-        // As the store: a closed task is refused; no line in the notes.
-        if (currentStatus(was, statuses).kind !== 'open' && currentStatus(was, statuses).kind !== 'hold') throw new Error('it is closed already')
-        const when = stamp()
-        tasks[at] = patchTask(was, { done_at: when.toISOString() }, when, [], statuses)
-        done.push(tasks[at])
-      } else if (item.changes) {
-        tasks[at] = patchTask(was, { ...item.changes, notes: withTriageNote(was.notes, triageNote(item.changes, statuses, runDate)) }, stamp(), [], statuses)
-        applied.push(tasks[at])
-      }
-      keepTriageEntry(entries, { id: was.id, at: tasks[at].updated_at, before: was })
-    } catch (error) {
-      skipped.push({ id: item.id, reason: (error as Error).message })
-    }
-  }
-  if (applied.length || done.length || deleted.length || merges.length) lastTriage = { run, entries }
-  return { applied, done, deleted, merges, skipped }
+/** What TaskStore.applyTriage does, with the store's own code on the stand-in's tasks. */
+function applyItems(run: string, runDate: string, items: readonly TriageItem[]): ApplyResult {
+  const file = { ...stubFile(), last_triage: lastTriage }
+  const { changed, ...result } = applyTriageItems(file, run, items, runDate, stamp, [])
+  if (changed) lastTriage = file.last_triage ?? null
+  return result
 }
 
 function changeReview(run: string, patch: (review: TriageReview) => ReviewPatch): TriageReview | null {
@@ -233,7 +196,7 @@ function triageSuggestions(state: string) {
     .map((t) => {
       const p = plan[t.id]
       const def = currentStatus(t, statuses)
-      return { id: t.id, title: t.title, before: { priority: t.priority, start: t.start ?? null, due: t.due, state: def.id, state_name: def.name, waiting_on: t.waiting_on, project: t.project }, changes: p.changes, due_from: p.due_from ?? null, close: p.close ?? null, delete_reason: p.delete_reason ?? null, duplicates: p.duplicates ?? [], reason: p.reason, confidence: p.confidence, based_on: t.updated_at }
+      return { id: t.id, title: t.title, before: { priority: t.priority, start: t.start ?? null, due: t.due, state: def.id, state_name: def.name, waiting_on: t.waiting_on, project: t.project }, changes: p.changes, due_from: p.due_from ?? null, close: p.close ?? null, delete_reason: p.delete_reason ?? null, reason: p.reason, confidence: p.confidence, based_on: t.updated_at }
     })
 }
 const listeners = new Map<string, ((payload: unknown) => void)[]>()
@@ -397,13 +360,10 @@ const handlers: Record<string, (input: never) => unknown> = {
     let restored: Task[] = []
     let kept: { id: string; reason: string }[] = []
     if (action.items.length) {
-      // As TaskStore.undoTriageItems: a task with nothing to put back is kept as it is.
-      const entries = lastTriage?.run === input.run ? lastTriage.entries : []
-      const { picked, kept: left } = undoEntries(tasks, entries, action.items)
-      ;({ restored, kept } = restoreEntries(stubFile(), picked))
-      kept = [...kept, ...left]
-      const rest = entries.filter((e) => !picked.includes(e))
-      if (picked.length) lastTriage = rest.length ? { run: input.run, entries: rest } : null
+      // As TaskStore.undoTriageItems, with the store's own code.
+      const file = { ...stubFile(), last_triage: lastTriage }
+      ;({ restored, kept } = undoTriageItemsIn(file, input.run, action.items))
+      lastTriage = file.last_triage ?? null
     }
     const review = changeReview(input.run, (r) => undoPatch(r, action, kept.map((k) => k.id)))
     keep()

@@ -1235,7 +1235,7 @@ kbd.key {
   font-weight: 500;
 }
 
-/* ---- The board's layout for its width (layout.ts sets data-details, data-quick-inline and the
+/* ---- The board's layout for its width (layout.ts sets data-details, data-one-row, data-title and the
    variables); the sidebar keeps its own ---- */
 
 /* The board's toolbar (since 1.0.0): one row from ONE_ROW_MIN wide (data-one-row), else two:
@@ -1537,11 +1537,6 @@ html.adaptive .column {
 }
 .suggestion-reason {
   margin: 3px 0 5px;
-}
-.suggestion-actions {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
 }
 .notice.shortcuts dl {
   display: grid;
