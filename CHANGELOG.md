@@ -15,7 +15,9 @@ leaves alone.
 - **Redo.** ⇧⌘Z, Ctrl+Shift+Z or Ctrl+Y takes it again; any new change drops what Redo had.
 - **Never over another change.** ⌘Z puts the task back through the store, under its lock, only
   while it is as that change left it. A task changed since (by hand, an agent, another panel) is
-  left as it is, the step is dropped, and the notice says so.
+  left as it is, the step is dropped, and the notice says so. Only the fields the change touched
+  go back, so a drag's new place stays. A ⌘Z pressed while a change is still being saved waits
+  for it.
 - **A notice** after each undo or redo ("Undid: Priority high on "Pay the invoice"."), with Redo
   (or Undo). The keys are listed under ? and in the README and the reference.
 - **Shared and kept.** The worker keeps the history (the last 50 each way) in

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { emptyHistory, KEEP_STEPS, LIST_HISTORY_FILE, nextStep, putBack, readHistory, recorded, stepped, type ListStep } from './list-history.ts'
+import { changedFields, emptyHistory, KEEP_STEPS, LIST_HISTORY_FILE, nextStep, putBack, readHistory, recorded, stepped, type ListStep } from './list-history.ts'
 import { TaskStore } from './store.ts'
 import type { Task } from './types.ts'
 
@@ -34,23 +34,23 @@ test('undo puts back the task as it was before, redo as it was after; a step who
   const undo = nextStep(h, 'undo')
   assert.ok(undo)
   assert.deepEqual([undo.copy.priority, undo.expect], ['none', at(2)])
-  assert.equal(putBack(tasks, undo.copy, undo.expect), null)
+  assert.equal(putBack(tasks, undo.copy, undo.expect, undo.fields), null)
   assert.equal(tasks[0].priority, 'none')
   h = stepped(h, 'undo', h.undo.at(-1) as ListStep, true)
   const redo = nextStep(h, 'redo')
   assert.ok(redo)
-  assert.equal(putBack(tasks, redo.copy, redo.expect), null)
+  assert.equal(putBack(tasks, redo.copy, redo.expect, redo.fields), null)
   assert.equal(tasks[0].priority, 'high')
   h = stepped(h, 'redo', h.redo.at(-1) as ListStep, true)
   // Changed since (another surface, an agent): left as it is, and the step drops.
   tasks[0] = task('a', 3, { priority: 'low' })
   const stale = nextStep(h, 'undo')
   assert.ok(stale)
-  assert.equal(putBack(tasks, stale.copy, stale.expect), 'it changed since')
+  assert.equal(putBack(tasks, stale.copy, stale.expect, stale.fields), 'it changed since')
   assert.equal(tasks[0].priority, 'low')
   h = stepped(h, 'undo', h.undo.at(-1) as ListStep, false)
   assert.deepEqual(h, emptyHistory(), 'dropped, not moved to Redo')
-  assert.equal(putBack([], stale.copy, stale.expect), 'it was deleted since')
+  assert.equal(putBack([], stale.copy, stale.expect, stale.fields), 'it was deleted since')
   assert.equal(nextStep(h, 'undo'), null)
 })
 
@@ -68,8 +68,9 @@ test('the store: a copy goes back under its lock only while the task is as expec
     const store = new TaskStore({ home, now: () => (clock = new Date(clock.getTime() + 1000)) })
     const { task: before } = await store.add({ title: 'Pay the hosting invoice' })
     const after = await store.update(before.id, { priority: 'high' })
-    assert.deepEqual(await store.putBackTask(before, before.updated_at), { task: null, reason: 'it changed since' })
-    const back = await store.putBackTask(before, after.updated_at)
+    const fields = changedFields(before, after)
+    assert.deepEqual(await store.putBackTask(before, before.updated_at, fields), { task: null, reason: 'it changed since' })
+    const back = await store.putBackTask(before, after.updated_at, fields)
     assert.equal(back.reason, null)
     assert.deepEqual(await store.get(before.id), before, 'exactly as it was')
     assert.deepEqual(await store.readListHistory(), emptyHistory(), 'none before one is kept')
@@ -82,4 +83,23 @@ test('the store: a copy goes back under its lock only while the task is as expec
   } finally {
     await rm(home, { recursive: true, force: true })
   }
+})
+
+test('only the fields a step changed go back: what changes a task without its updated_at (a drag\'s rank) stays', () => {
+  const before = task('a', 1, { rank: 1 })
+  const after = task('a', 2, { priority: 'high', rank: 1 })
+  assert.deepEqual(changedFields(before, after).sort(), ['priority', 'updated_at'])
+  const h = recorded(emptyHistory(), { label: 'Priority high on "a"', before, after })
+  const tasks = [task('a', 2, { priority: 'high', rank: 5 })]
+  const undo = nextStep(h, 'undo')
+  assert.ok(undo)
+  assert.equal(putBack(tasks, undo.copy, undo.expect, undo.fields), null)
+  assert.deepEqual([tasks[0].priority, tasks[0].rank, tasks[0].updated_at], ['none', 5, at(1)])
+  // A field the earlier copy lacks (a start set by the step) is removed again.
+  const set = { label: 'Start on "b"', before: task('b', 1), after: task('b', 2, { start: '2026-12-07' }) }
+  const list = [set.after]
+  const back = nextStep(recorded(emptyHistory(), set), 'undo')
+  assert.ok(back)
+  putBack(list, back.copy, back.expect, back.fields)
+  assert.equal('start' in list[0], false)
 })

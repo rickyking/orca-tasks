@@ -93,10 +93,11 @@ function keepStep(undo: string | undefined, before: Task, after: Task): void {
 }
 
 /** As the worker's tasks.stepList. */
-function stepList(way: 'undo' | 'redo'): { label: string | null; reason: string | null } {
+function stepList(way: 'undo' | 'redo', expect?: string): { label: string | null; reason: string | null } {
   const next = nextStep(listHistory, way)
   if (!next) return { label: null, reason: null }
-  const reason = putBack(tasks, next.copy, next.expect)
+  if (expect !== undefined && expect !== next.step.label) return { label: expect, reason: 'other changes came after it' }
+  const reason = putBack(tasks, next.copy, next.expect, next.fields)
   listHistory = stepped(listHistory, way, next.step, reason === null)
   keep()
   if (!reason) changed()
@@ -252,6 +253,9 @@ const handlers: Record<string, (input: never) => unknown> = {
   'tasks.setDone': (input: { id: string; done: boolean; undo?: string }) => {
     const at = find(input.id)
     const before = tasks[at]
+    // As the store: nothing to do (done already, or open already) writes nothing and keeps no step.
+    const closed = currentStatus(before, statuses).kind === 'done' || currentStatus(before, statuses).kind === 'cancelled'
+    if (input.done ? before.done_at : !closed) return { task: before }
     const when = stamp()
     tasks[at] = patchTask(tasks[at], { done_at: input.done ? when.toISOString() : null }, when, [], statuses)
     keepStep(input.undo, before, tasks[at])
@@ -259,7 +263,7 @@ const handlers: Record<string, (input: never) => unknown> = {
     changed()
     return { task: tasks[at] }
   },
-  'tasks.stepList': (input: { way: 'undo' | 'redo' }) => stepList(input.way),
+  'tasks.stepList': (input: { way: 'undo' | 'redo'; expect?: string }) => stepList(input.way, input.expect),
   // What TaskStore.move does, without the file.
   'tasks.move': (input: { id: string; state: string | null; order: string[] }) => {
     const at = find(input.id)

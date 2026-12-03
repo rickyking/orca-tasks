@@ -110,7 +110,7 @@ declare module 'orca' {
     /** ⌘Z (`undo`) on the list: takes back the last change kept with `undo`; ⇧⌘Z (`redo`) takes
      *  again what ⌘Z took back. `label` is null when there is none, `reason` says why its task was
      *  left as it is (it changed since). */
-    'tasks.stepList': { input: { way: 'undo' | 'redo' }; output: { label: string | null; reason: string | null } }
+    'tasks.stepList': { input: { way: 'undo' | 'redo'; expect?: string }; output: { label: string | null; reason: string | null } }
     /** Dragging: moves a task to status `state` (null: the one it is in) and sets that section's
      *  order to `order` (task ids, first to last). */
     'tasks.move': { input: { id: string; state: string | null; order: string[] }; output: { task: Task } }

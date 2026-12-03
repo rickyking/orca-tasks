@@ -444,31 +444,58 @@ export function createWorker(options: WorkerOptions = {}) {
     const onListHistory = <T>(work: (history: ListHistory) => Promise<{ history: ListHistory; answer: T }>): Promise<T> => {
       const next = listChain.then(async () => {
         const { history, answer } = await work((listHistory ??= await store.readListHistory()))
-        if (history !== listHistory) await store.saveListHistory((listHistory = history))
+        if (history !== listHistory) {
+          // The worker's copy is the history; a file that cannot be written does not undo a step.
+          listHistory = history
+          await store.saveListHistory(history).catch((error: unknown) => orca.log(`list history: not saved: ${errorText(error)}`))
+        }
         return answer
       })
       listChain = next.catch(() => undefined)
       return next
     }
-    /** Keeps a change named `undo` as a step; the answer does not wait for the history's file. */
-    const keepStep = (label: unknown, before: Task, after: Task) => {
-      if (typeof label === 'string' && label) void onListHistory(async (history) => ({ history: recorded(history, { label, before, after }), answer: null })).catch(() => null)
+    /**
+     * Makes a change named `undo` (none: not a step) through `change`, which tells the task before
+     * and after once it is saved. Its place in the history is taken before the change starts, so a
+     * ⌘Z sent right after it waits for it; a change that fails keeps nothing. The answer does not
+     * wait for the history's file.
+     */
+    const withStep = async (label: unknown, change: (changed: (before: Task, after: Task) => void) => Promise<Task>): Promise<Task> => {
+      if (typeof label !== 'string' || !label) return change(() => undefined)
+      let saved: (step: [Task, Task] | null) => void = () => undefined
+      const step = new Promise<[Task, Task] | null>((resolve) => (saved = resolve))
+      void onListHistory(async (history) => {
+        const made = await step
+        return { history: made ? recorded(history, { label, before: made[0], after: made[1] }) : history, answer: null }
+      }).catch(() => null)
+      let made: [Task, Task] | null = null
+      try {
+        const task = await change((before, after) => (made = [before, after]))
+        saved(made)
+        return task
+      } catch (error) {
+        saved(null)
+        throw error
+      }
     }
 
     orca.panels.handle('tasks.update', async ({ id, patch, undo }) => {
-      const task = await store.update(id, patch, (before, after) => keepStep(undo, before, after))
+      const task = await withStep(undo, (changed) => store.update(id, patch, changed))
       await refresh()
       return { task }
     })
 
     // ⌘Z (`undo`) and ⇧⌘Z (`redo`) on the list: the step's task put back through the store, only
     // while it is as the step left it; else the step is dropped and the answer says why.
-    orca.panels.handle('tasks.stepList', async ({ way }) => {
+    // `expect`: the step the notice's button names; when another change came first, nothing is
+    // taken and the answer says so.
+    orca.panels.handle('tasks.stepList', async ({ way, expect }) => {
       if (way !== 'undo' && way !== 'redo') throw invalid('Step: undo or redo.')
       const answer = await onListHistory<{ label: string | null; reason: string | null }>(async (history) => {
         const next = nextStep(history, way)
         if (!next) return { history, answer: { label: null, reason: null } }
-        const { reason } = await store.putBackTask(next.copy, next.expect)
+        if (typeof expect === 'string' && expect !== next.step.label) return { history, answer: { label: expect, reason: 'other changes came after it' } }
+        const { reason } = await store.putBackTask(next.copy, next.expect, next.fields)
         return { history: stepped(history, way, next.step, reason === null), answer: { label: next.step.label, reason } }
       })
       if (answer.label && !answer.reason) await refresh()
@@ -522,7 +549,7 @@ export function createWorker(options: WorkerOptions = {}) {
     })
 
     orca.panels.handle('tasks.setDone', async ({ id, done, undo }) => {
-      const task = await store.setDone(id, done, undefined, (before, after) => keepStep(undo, before, after))
+      const task = await withStep(undo, (changed) => store.setDone(id, done, undefined, changed))
       await refresh()
       return { task }
     })

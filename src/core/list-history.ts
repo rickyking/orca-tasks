@@ -53,10 +53,19 @@ export function recorded(history: ListHistory, step: ListStep): ListHistory {
 
 /** What ⌘Z (`undo`) or ⇧⌘Z (`redo`) would take: the step, the copy of its task to put back, and
  *  the updated_at the task must still have (else it changed since and is left as it is). */
-export function nextStep(history: ListHistory, way: 'undo' | 'redo'): { step: ListStep; copy: Task; expect: string } | null {
+export function nextStep(history: ListHistory, way: 'undo' | 'redo'): { step: ListStep; copy: Task; expect: string; fields: string[] } | null {
   const step = history[way].at(-1)
   if (!step) return null
-  return way === 'undo' ? { step, copy: step.before, expect: step.after.updated_at } : { step, copy: step.after, expect: step.before.updated_at }
+  const fields = changedFields(step.before, step.after)
+  return way === 'undo' ? { step, copy: step.before, expect: step.after.updated_at, fields } : { step, copy: step.after, expect: step.before.updated_at, fields }
+}
+
+/** The fields a step changed (updated_at among them): only these are put back, so what changes
+ *  a task without its updated_at (a drag's rank) stays. */
+export function changedFields(before: Task, after: Task): string[] {
+  const a = before as unknown as Record<string, unknown>
+  const b = after as unknown as Record<string, unknown>
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]))
 }
 
 /** The history once `step`, the last of `way`, was taken (it moves to the other list) or, when
@@ -66,12 +75,18 @@ export function stepped(history: ListHistory, way: 'undo' | 'redo', step: ListSt
   return way === 'undo' ? { undo: history.undo.slice(0, -1), redo: onto(history.redo) } : { undo: onto(history.undo), redo: history.redo.slice(0, -1) }
 }
 
-/** Puts `copy` in place of its task in `tasks` when that task still has updated_at `expect`;
- *  answers why not otherwise (null when put back). */
-export function putBack(tasks: Task[], copy: Task, expect: string): string | null {
+/** Puts the `fields` of `copy` back on its task in `tasks` when that task still has updated_at
+ *  `expect` (a field `copy` lacks is removed); answers why not otherwise (null when put back). */
+export function putBack(tasks: Task[], copy: Task, expect: string, fields: readonly string[]): string | null {
   const at = tasks.findIndex((t) => t.id === copy.id)
   if (at === -1) return 'it was deleted since'
   if (tasks[at].updated_at !== expect) return 'it changed since'
-  tasks[at] = copy
+  const next = { ...tasks[at] } as unknown as Record<string, unknown>
+  const from = copy as unknown as Record<string, unknown>
+  for (const k of fields) {
+    if (k in from) next[k] = from[k]
+    else delete next[k]
+  }
+  tasks[at] = next as unknown as Task
   return null
 }

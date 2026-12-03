@@ -880,9 +880,21 @@ test('⌘Z on the list: a change from the status menu is kept with its task befo
   assert.equal((await get(a.id))?.priority, 'high')
   assert.deepEqual(await t.worker.request('tasks.stepList', { way: 'redo' }), { label: 'Done on "Pay the hosting invoice"', reason: null })
   assert.equal((await get(a.id))?.state, 'done')
+  // The notice's button names its step: when another change came first, nothing is taken.
+  await t.worker.request('tasks.update', { id: b.id, patch: { priority: 'low' }, undo: 'Priority low on "Send the slides to Ana"' })
+  assert.deepEqual(await t.worker.request('tasks.stepList', { way: 'undo', expect: 'Done on "Pay the hosting invoice"' }), { label: 'Done on "Pay the hosting invoice"', reason: 'other changes came after it' })
+  assert.equal((await get(b.id))?.priority, 'low')
+  // A ⌘Z sent with the change still going waits for it, and takes it back.
+  const going = t.worker.request('tasks.update', { id: b.id, patch: { priority: 'urgent' }, undo: 'Priority urgent on "Send the slides to Ana"' })
+  const back = t.worker.request('tasks.stepList', { way: 'undo' })
+  await going
+  assert.deepEqual(await back, { label: 'Priority urgent on "Send the slides to Ana"', reason: null })
+  assert.equal((await get(b.id))?.priority, 'low')
+  await t.worker.request('tasks.stepList', { way: 'undo' })
+  await t.worker.request('tasks.stepList', { way: 'redo' })
   // Kept in the tasks folder: another surface, or the worker started again, reads the same.
   const kept = JSON.parse(await readFile(join(t.home, 'list-history.json'), 'utf8'))
-  assert.deepEqual(kept.undo.map((s: { label: string }) => s.label), ['Priority high on "Pay the hosting invoice"', 'Done on "Pay the hosting invoice"'])
+  assert.deepEqual(kept.undo.map((s: { label: string }) => s.label), ['Priority high on "Pay the hosting invoice"', 'Done on "Pay the hosting invoice"', 'Priority low on "Send the slides to Ana"'])
   await t.stop()
 })
 

@@ -499,11 +499,11 @@ export class TaskStore {
 
   /** Puts `copy` back in place of its task (⌘Z and ⇧⌘Z on the list), when the task still has
    *  updated_at `expect`; else leaves it as it is and says why. */
-  async putBackTask(copy: Task, expect: string): Promise<{ task: Task | null; reason: string | null }> {
+  async putBackTask(copy: Task, expect: string, fields: readonly string[]): Promise<{ task: Task | null; reason: string | null }> {
     type Answer = { task: Task | null; reason: string | null }
     return this.mutate((file): Answer | { result: Answer; write: false } => {
       const task = normalizeTask(copy, file.statuses ?? normalizeStatuses(undefined))
-      const reason = task ? putBack(file.tasks, task, expect) : 'its earlier copy could not be read'
+      const reason = task ? putBack(file.tasks, task, expect, fields) : 'its earlier copy could not be read'
       return reason ? { result: { task: null, reason }, write: false } : { task, reason: null }
     })
   }

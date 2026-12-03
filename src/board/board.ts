@@ -192,7 +192,7 @@ const state = {
   lastTriage: null as TriageResult | null,
   /** `step`: the notice offers Undo or Redo of the review action `stepOf` names, while it is still
    *  the one that would be taken. */
-  notice: null as { text: string; error: boolean; undoMerge?: boolean; draft?: boolean; step?: 'undo' | 'redo'; stepOf?: string; listStep?: 'undo' | 'redo' } | null,
+  notice: null as { text: string; error: boolean; undoMerge?: boolean; draft?: boolean; step?: 'undo' | 'redo'; stepOf?: string; listStep?: 'undo' | 'redo'; listStepOf?: string } | null,
   /** What the details pane shows now, so typing there is not redrawn under the cursor. */
   detailsKey: '',
   byProject: saved.byProject,
@@ -341,11 +341,18 @@ function stepLabel(what: string, task: Task): string {
 /** Saves a change to the task. `undo`: what it is called, when it comes from the status menu or
  *  quick triage, so ⌘Z on the list can take it back (the worker keeps it, list-history.ts). */
 function patch(task: Task, fields: TaskPatch, undo?: string): Promise<void> {
+  if (undo) forgetStepButton()
   return act(() => request('tasks.update', { id: task.id, patch: fields, undo }))
+}
+
+/** A new change: the notice's Undo or Redo of the list's step would not take that step any more. */
+function forgetStepButton(): void {
+  if (state.notice?.listStep) state.notice = null
 }
 
 /** Done, or reopened; `undoable` when it comes from the status menu, a key or the row's tick. */
 function setDone(task: Task, done: boolean, undoable = false): Promise<void> {
+  if (undoable) forgetStepButton()
   return act(() => request('tasks.setDone', { id: task.id, done, undo: undoable ? stepLabel(done ? 'Done' : 'Reopen', task) : undefined }))
 }
 
@@ -1036,7 +1043,7 @@ function render(forceDetails = false): void {
             ? h('button', { class: 'btn sm', onclick: () => void stepReview(state.aiTriage as TriageView, state.notice?.step === 'redo' ? 'redo' : 'undo') }, state.notice.step === 'redo' ? 'Redo' : 'Undo', kbd(state.notice.step === 'redo' ? REDO_KEY : UNDO_KEY))
             : null,
           state.notice.listStep && !state.aiTriage
-            ? h('button', { class: 'btn sm', onclick: () => void stepList(state.notice?.listStep === 'redo' ? 'redo' : 'undo') }, state.notice.listStep === 'redo' ? 'Redo' : 'Undo', kbd(state.notice.listStep === 'redo' ? REDO_KEY : UNDO_KEY))
+            ? h('button', { class: 'btn sm', onclick: () => void stepList(state.notice?.listStep === 'redo' ? 'redo' : 'undo', state.notice?.listStepOf) }, state.notice.listStep === 'redo' ? 'Redo' : 'Undo', kbd(state.notice.listStep === 'redo' ? REDO_KEY : UNDO_KEY))
             : null,
           h('button', { class: 'btn ghost sm icon-only', 'aria-label': 'Dismiss', onclick: () => ((state.notice = null), render()) }, icon('close'))
         )
@@ -3166,14 +3173,14 @@ type ApplyRow = { s: TriageSuggestion } & (TriageItem extends infer T ? (T exten
 /** ⌘Z (`undo`) or ⇧⌘Z (`redo`) on the list: the worker takes back the last change made from the
  *  status menu or quick triage, or takes it again, while its task is as that change left it; the
  *  notice says what, with the other. */
-async function stepList(way: 'undo' | 'redo'): Promise<void> {
+async function stepList(way: 'undo' | 'redo', expect?: string): Promise<void> {
   try {
-    const { label, reason } = await request('tasks.stepList', { way })
+    const { label, reason } = await request('tasks.stepList', { way, expect })
     state.notice = !label
       ? { text: `Nothing to ${way} on the list.`, error: false }
       : reason
         ? { text: `Could not ${way} ${label}: ${reason}, so it is left as it is.`, error: true }
-        : { text: `${way === 'undo' ? 'Undid' : 'Redid'}: ${label}.`, error: false, listStep: way === 'undo' ? 'redo' : 'undo' }
+        : { text: `${way === 'undo' ? 'Undid' : 'Redid'}: ${label}.`, error: false, listStep: way === 'undo' ? 'redo' : 'undo', listStepOf: label }
   } catch (error) {
     state.notice = { text: message(error), error: true }
   }
