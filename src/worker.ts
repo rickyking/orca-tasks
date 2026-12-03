@@ -35,7 +35,7 @@ import { agentFromEnv, SuggestError } from './core/suggest.ts'
 import { nextStep, recorded, stepped, type ListHistory } from './core/list-history.ts'
 import { appliedPatch, changeReview, emptyReview, markApplied, markRestored, readTriage, redoPatch, reviewOf, undoPatch, saveTriage, suggestTriage, TRIAGE_FILE, triageStatus, type TriageResult } from './core/ai-triage.ts'
 import { normalizeStatuses } from './core/statuses.ts'
-import { botChatStatus, botChoices, defaultBot, defaultRunOrca, findHandoffChat, listBotChats, listBots, type BotChat, type BotStatus, type RunOrca } from './core/bots.ts'
+import { botChatStatus, botChoices, defaultBot, defaultRunOrca, parseAnswer, findHandoffChat, listBotChats, listBots, type BotChat, type BotStatus, type RunOrca } from './core/bots.ts'
 import { fromHostApi, matchOrcaProject, summarizeProjects, type OrcaProject } from './core/projects.ts'
 import { writeProjectsCache } from './core/orca-projects.ts'
 import { checkNavLog, NAV_LOG_PER_MINUTE, NAV_LOG_SETTING, navLine, navStartLine } from './core/nav-log.ts'
@@ -46,7 +46,8 @@ import { branchUnavailable, chooseBase, defaultRunGit, planInPlace, readBases, t
 export const VERSION = '1.1.1'
 const TICK_MS = 2_000
 const STATUS_ITEM = 'today'
-/** The panel the status bar item shows, from the manifest's `contributes.panels`. */
+/** The manifest's `id`, and the panel the status bar item shows (`contributes.panels`). */
+const PLUGIN_ID = 'agent-tasks'
 const PANEL_ID = 'tasks'
 /** The status bar tooltip's last line, as in the manifest: what a click on the item does. */
 export const STATUS_HINT = 'Click to show Agent Tasks in the sidebar'
@@ -104,8 +105,12 @@ export interface WorkerOptions {
  *  as `local.agent-tasks`. */
 export function ownPluginKey(workerFile: string): string {
   const key = basename(dirname(dirname(dirname(workerFile))))
-  return /^[a-z0-9-]+\.agent-tasks$/.test(key) ? key : 'local.agent-tasks'
+  return key.endsWith(`.${PLUGIN_ID}`) ? key : `local.${PLUGIN_ID}`
 }
+
+/** This file, where Orca runs the worker from; the CLI is copied from beside it. */
+const WORKER_FILE = fileURLToPath(import.meta.url)
+const PLUGIN_KEY = ownPluginKey(WORKER_FILE)
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -1108,11 +1113,13 @@ export function createWorker(options: WorkerOptions = {}) {
     // Orca has no host call that shows a plugin's panel, so this asks its CLI, as a person running
     // `orca plugin open` does: the sidebar opens if it is closed and switches to Agent Tasks.
     orca.commands.register('agent-tasks.showPanel', async () => {
-      const run = await runOrca(['plugin', 'open', ownPluginKey(fileURLToPath(import.meta.url)), '--panel', PANEL_ID])
-      if (run.code === 0) return 'Showing Agent Tasks.'
-      const reason = (run.stderr || run.stdout).trim() || 'Could not show the Agent Tasks panel.'
-      orca.log(`orca plugin open: ${reason}`)
-      return reason
+      try {
+        parseAnswer(await runOrca(['plugin', 'open', PLUGIN_KEY, '--panel', PANEL_ID, '--json']), 'orca plugin open')
+        return 'Showing Agent Tasks.'
+      } catch (error) {
+        orca.log(errorText(error))
+        return errorText(error)
+      }
     })
 
     orca.commands.register('agent-tasks.openBoard', async () => {
@@ -1132,7 +1139,7 @@ export function createWorker(options: WorkerOptions = {}) {
 
     if (options.installCli ?? true) {
       try {
-        cliPath = await installCli(home, dirname(fileURLToPath(import.meta.url)))
+        cliPath = await installCli(home, dirname(WORKER_FILE))
       } catch (error) {
         orca.log(`could not install the CLI: ${error instanceof Error ? error.message : String(error)}`)
       }

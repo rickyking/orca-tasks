@@ -12,8 +12,7 @@ runs. The capabilities are the same, and the task file keeps its format.
   click only showed or hid the sidebar on the tab it showed last. A click while Agent Tasks is
   showing leaves it open; **Show or Hide Sidebar** (Cmd+Shift+U) still hides it.
 - Orca gives plugins no host call that shows their own panel, so the worker runs
-  `orca plugin open <key> --panel tasks`, as you could in a terminal. The key is the one Orca
-  installed it under (`rickyking.agent-tasks`), or `local.agent-tasks` for a development folder.
+  `orca plugin open <key> --panel tasks`, as you could in a terminal.
 - Its tooltip now ends with "Click to show Agent Tasks in the sidebar".
 
 ## 1.1.0

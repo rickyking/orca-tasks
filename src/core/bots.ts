@@ -79,7 +79,7 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 /** The JSON `orca ... --json` printed, or a BotError with Orca's own message. */
-function parseAnswer(run: OrcaRun, what: string): Record<string, unknown> {
+export function parseAnswer(run: OrcaRun, what: string): Record<string, unknown> {
   let answer: Record<string, unknown> = {}
   try {
     answer = record(JSON.parse(run.stdout))

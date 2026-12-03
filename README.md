@@ -356,8 +356,7 @@ Besides the capabilities, the worker runs two programs on your machine:
 
 - **Orca's CLI (`orca`)**, for bots: `orca bot list`, `orca bot chats`, `orca agent read`, and
   `orca orchestration send --to bot:<name>` (only when you send). And `orca plugin open
-  <key> --panel tasks` when you click the status bar item, since Orca gives plugins no other way
-  to show their own panel.
+  <key> --panel tasks` when you click the status bar item.
 - **Claude Code (`claude`)**, for **Triage with AI**, only when you press it (see Privacy).
 
 ## Privacy

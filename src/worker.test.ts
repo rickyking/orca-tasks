@@ -135,7 +135,7 @@ test('the status bar counts open tasks due today or overdue; the command lists t
 test('a click on the status bar item asks Orca to show the Agent Tasks panel', async () => {
   const t = await start()
   assert.equal(await t.worker.command('agent-tasks.showPanel'), 'Showing Agent Tasks.')
-  assert.deepEqual(t.orcaCli.calls.at(-1), ['plugin', 'open', 'local.agent-tasks', '--panel', 'tasks'], 'this checkout runs as a development folder')
+  assert.deepEqual(t.orcaCli.calls.at(-1), ['plugin', 'open', 'local.agent-tasks', '--panel', 'tasks', '--json'], 'this checkout runs as a development folder')
   await t.stop()
 })
 
