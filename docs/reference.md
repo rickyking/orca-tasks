@@ -1044,7 +1044,9 @@ from before). Its review row is `done` in `triage-suggestions.json`, which 0.9.2
 
 **1.0.0** adds no schema to `tasks.json`: a merge from the review is kept in `last_triage` as any
 other change of the run (each task as it was, so Undo last tidy-up puts it back), and merged tasks
-carry the fields merges have had since 0.5.0. `triage-suggestions.json` gains `merges` (the run's
+carry the fields merges have had since 0.5.0. An entry of a task changed twice in the run (merged,
+then its own change accepted, or the other way) has `steps`, the task as it was before each later
+change, so ⌘Z takes back one change at a time; 0.9.x keeps them as an unknown field. `triage-suggestions.json` gains `merges` (the run's
 duplicate groups: `key`, `ids`, `keep`, `reason`, `confidence`, `based_on`), review rows keyed by
 a group's `key` (`merge:<id>`), `review.picks` (a group as edited), `review.bases` (each task's
 stamp after the review's own changes) and history steps whose item is

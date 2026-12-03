@@ -584,3 +584,39 @@ test('a task changed by the review itself still fits its other rows: a change ac
     await t.stop()
   }
 })
+
+test('a task changed twice in one run (merged, then its own change accepted): ⌘Z takes back the change alone, then the merge; Undo last tidy-up takes back both', async () => {
+  const t = await setup()
+  try {
+    const before = (await t.store.read()).tasks
+    const stamp = (id: string) => before.find((x) => x.id === id)?.updated_at ?? ''
+    const m = { key: mergeKey(t.report.id), ids: [t.report.id, t.invoice.id], keep: t.report.id, reason: '', confidence: 1, based_on: { [t.report.id]: stamp(t.report.id), [t.invoice.id]: stamp(t.invoice.id) } }
+    const s = { id: t.report.id, title: t.report.title, before: { priority: 'none', start: null, due: null, state: 'todo', state_name: 'To Do', waiting_on: null, project: null }, changes: { start: '2026-12-03' }, due_from: null, close: null, delete_reason: null, duplicates: [], reason: '', confidence: 1, based_on: stamp(t.report.id) } as TriageSuggestion
+    let review = emptyReview(true)
+    t.tick()
+    const merge = mergeItem(m, review, 'merge')
+    review = patchReview(review, markApplied(review, await t.store.applyTriage('run-1', [merge], '2026-12-01')))
+    const merged = await t.store.get(t.report.id)
+    t.tick()
+    const change = changeItem(s, { changes: s.changes }, review)
+    const accepted = await t.store.applyTriage('run-1', [change], '2026-12-01')
+    assert.deepEqual([accepted.applied.length, accepted.skipped], [1, []])
+    // ⌘Z on the change: the kept task as the merge left it, the other still merged into it.
+    await t.store.undoTriageItems('run-1', [change])
+    assert.deepEqual(await t.store.get(t.report.id), merged)
+    assert.equal((await t.store.get(t.invoice.id)).merged_into, t.report.id)
+    // ⌘Z on the merge: both as they were.
+    await t.store.undoTriageItems('run-1', [merge])
+    assert.deepEqual((await t.store.read()).tasks, before)
+    // Again, with Undo last tidy-up for the whole run.
+    review = emptyReview(true)
+    t.tick()
+    review = patchReview(review, markApplied(review, await t.store.applyTriage('run-2', [mergeItem(m, review, 'merge')], '2026-12-01')))
+    t.tick()
+    await t.store.applyTriage('run-2', [changeItem(s, { changes: s.changes }, review)], '2026-12-01')
+    await t.store.undoTriage()
+    assert.deepEqual((await t.store.read()).tasks, before)
+  } finally {
+    await t.stop()
+  }
+})

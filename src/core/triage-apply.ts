@@ -9,6 +9,8 @@ import { isClosed, keepTriageEntry, patchTask, restoreEntries, TaskInputError } 
 import { changesProblem, itemTasks, triageNote, withTriageNote, type MergeItem, type MergeOutcome, type TriageItem } from './triage-view.ts'
 import type { LastTriage, Task, TaskFile } from './types.ts'
 
+type Entry = LastTriage['entries'][number]
+
 export interface ApplyResult {
   applied: Task[]
   done: Task[]
@@ -99,8 +101,17 @@ export function undoTriageItemsIn(file: TaskFile, run: string, items: readonly T
   const entries = last?.run === run && Array.isArray(last.entries) ? last.entries : []
   const { picked, kept } = undoEntries(file.tasks, entries, items)
   if (picked.length === 0) return { restored: [], kept, changed: false }
-  const rest = entries.filter((e) => !picked.includes(e))
-  const out = restoreEntries(file, picked)
+  // A task changed more than once in the run goes back only to before its last change; its entry
+  // then holds the changes before that one.
+  const lastStep = (e: Entry) => (e.steps?.length ? (e.steps.at(-1) as Task) : null)
+  const out = restoreEntries(file, picked.map((e) => (lastStep(e) ? { ...e, before: lastStep(e) as Task, steps: undefined } : e)))
+  const rest = entries.flatMap((e): Entry[] => {
+    const prev = picked.includes(e) ? lastStep(e) : null
+    if (!picked.includes(e)) return [e]
+    if (!prev) return []
+    const steps = (e.steps as Task[]).slice(0, -1)
+    return [{ id: e.id, at: prev.updated_at, before: e.before, ...(steps.length ? { steps } : {}) }]
+  })
   file.last_triage = rest.length ? { run, entries: rest } : null
   return { restored: out.restored, kept: [...out.kept, ...kept], changed: true }
 }

@@ -594,7 +594,11 @@ export function restoreEntries(file: TaskFile, entries: LastTriage['entries']): 
  *  deletions were made in. */
 export function keepTriageEntry(entries: LastTriage['entries'], entry: LastTriage['entries'][number]): void {
   const earlier = entries.findIndex((e) => e.id === entry.id)
-  if (earlier === -1) entries.push(entry)
-  else if (entry.deleted) entries.push({ ...entry, before: entries.splice(earlier, 1)[0].before })
-  else entries[earlier] = { ...entry, before: entries[earlier].before }
+  if (earlier === -1) return void entries.push(entry)
+  // Changed again: the run's first copy stays (Undo last tidy-up), and the copy from just before
+  // this change is kept too (⌘Z takes back this change alone).
+  const prev = entries[earlier]
+  const next = { ...entry, before: prev.before, steps: [...(prev.steps ?? []), entry.before] }
+  if (entry.deleted) entries.push((entries.splice(earlier, 1), next))
+  else entries[earlier] = next
 }
