@@ -338,7 +338,7 @@ Nothing changes until you accept. It replaces Suggest merges (since 0.6.0) and T
 - **While it runs**, the review shows how long it has taken (and, for more than 40 To Do tasks,
   the batch: Claude Code gets 40 tasks at a time, each batch told the start days the earlier ones
   suggested). The duplicates are asked at the same time, in a run of their own. **Cancel** (or
-  Esc, or **Close**, or the button again) stops Claude Code.
+  Esc, or **Close**) stops Claude Code; the Tidy up with AI button leaves a run going alone.
 - **The review** replaces the list or the board: the **Duplicates** first, then the **Changes**.
   Rows keep their order when acted on, so nothing moves under the pointer.
 - **A duplicate row** shows the task to keep and each task folded into it (with its source), what
@@ -358,7 +358,10 @@ Nothing changes until you accept. It replaces Suggest merges (since 0.6.0) and T
     back."), then deletes the other tasks as `orca-tasks rm` does, without merging; the kept task
     stays as it is. The row shows Copies deleted.
   - A group with a task changed after the run (by hand, an agent, another panel), closed or merged
-    since shows "Changed since", with nothing to act on; a group refused when applied says why.
+    since shows "Changed since", with nothing to act on; a group refused when applied says why. A
+    change made from the review itself does not count: accept a task's change row, then merge its
+    group (or the other way round), and both apply. The review keeps each task's stamp after its
+    own changes (`review.bases`) for that.
 - **A change row** shows its task's changes as before → after, every day with its weekday (`Due
   Tue 2026-12-01 → Thu 2026-12-03 from "before the Thursday call"`), a one-line reason and a
   confidence, and:
@@ -1043,7 +1046,8 @@ from before). Its review row is `done` in `triage-suggestions.json`, which 0.9.2
 other change of the run (each task as it was, so Undo last tidy-up puts it back), and merged tasks
 carry the fields merges have had since 0.5.0. `triage-suggestions.json` gains `merges` (the run's
 duplicate groups: `key`, `ids`, `keep`, `reason`, `confidence`, `based_on`), review rows keyed by
-a group's `key` (`merge:<id>`), `review.picks` (a group as edited) and history steps whose item is
+a group's `key` (`merge:<id>`), `review.picks` (a group as edited), `review.bases` (each task's
+stamp after the review's own changes) and history steps whose item is
 a `merge` (`keep`, `others`, `mode`, `due`, `priority`, `based_on`). A run kept by 0.9.x reads as a
 run with no duplicates. 0.9.x reads a 1.0.0 run: it lists and applies its change rows and keeps
 the rest of the file as it is; its ⌘Z and Redo leave a merge step as it is (the notice says it was

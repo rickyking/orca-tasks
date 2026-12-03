@@ -10,7 +10,7 @@ import { TaskStore } from './store.ts'
 import { DEFAULT_STATUSES } from './statuses.ts'
 import { stubAgent } from './test/stub-agent.ts'
 import { AGENT_ARGS, runAgent, SuggestError } from './suggest.ts'
-import { dayLoad, emptyReview, mergeKey, quotedFrom, NOTE_PREFIX, parseTriage, readDay, readTriage, reviewOrder, saveTriage, suggestTriage, triageInputs, triageNote, triagePrompt, withTriageNote, workloadTasks, type MergeMode, type TriageItem, type TriageSuggestion } from './ai-triage.ts'
+import { changeItem, dayLoad, emptyReview, markApplied, markRestored, mergeApplies, mergeItem, mergeKey, patchReview, stampsOf, quotedFrom, NOTE_PREFIX, parseTriage, readDay, readTriage, reviewOrder, saveTriage, suggestTriage, triageInputs, triageNote, triagePrompt, withTriageNote, workloadTasks, type MergeMode, type TriageItem, type TriageSuggestion } from './ai-triage.ts'
 import type { Task } from './types.ts'
 
 const statuses = DEFAULT_STATUSES.map((s) => ({ ...s }))
@@ -119,7 +119,7 @@ test('a good answer: priority, start, a due day quoted from the notes, Pending w
     assert.deepEqual(by.get(t.invoice.id)?.changes, { priority: 'medium', start: '2026-12-03' }, 'the project it already has is no change')
     assert.equal(by.get(t.invoice.id)?.confidence, 0.7)
     assert.deepEqual(by.get(t.review.id)?.changes, { state: 'pending', waiting_on: 'the draft from the design team' })
-    assert.equal(by.get(t.review.id)?.duplicates, undefined, 'duplicates are the run\'s own groups since 1.0.0')
+    assert.deepEqual(by.get(t.review.id)?.duplicates, [], 'duplicates are the run\'s own groups since 1.0.0')
     assert.deepEqual(by.get(t.cleanup.id)?.changes, {}, 'closing is never a change accepted with the rest')
     assert.deepEqual(by.get(t.cleanup.id)?.close, { state: 'done', name: 'Done', kind: 'done' })
     assert.deepEqual(by.get(t.report.id)?.before, { priority: 'none', start: null, due: null, state: 'todo', state_name: 'To Do', waiting_on: null, project: null })
@@ -547,6 +547,39 @@ test('suggestTriage with a home: the duplicates and the changes in one run; a gr
     // The duplicates answer is not JSON: the changes stay, with a warning.
     const half = await suggestTriage(tasks, statuses, { ...base, env: t.env(changes, { STUB_DUPES: 'not json' }) })
     assert.deepEqual([half.suggestions.length, half.merges, half.warnings.some((w) => /^No duplicates: /.test(w))], [1, [], true])
+  } finally {
+    await t.stop()
+  }
+})
+
+test('a task changed by the review itself still fits its other rows: a change accepted, then its duplicate group merged; Undo last tidy-up sets the group\'s row waiting again; an unknown status fails before Claude Code is asked', async () => {
+  const t = await setup()
+  try {
+    const tasks = (await t.store.read()).tasks
+    const stamp = (id: string) => tasks.find((x) => x.id === id)?.updated_at ?? ''
+    const s = { id: t.report.id, title: t.report.title, before: { priority: 'none', start: null, due: null, state: 'todo', state_name: 'To Do', waiting_on: null, project: null }, changes: { priority: 'high' }, due_from: null, close: null, delete_reason: null, duplicates: [], reason: '', confidence: 1, based_on: stamp(t.report.id) } as TriageSuggestion
+    const m = { key: mergeKey(t.report.id), ids: [t.report.id, t.invoice.id], keep: t.report.id, reason: '', confidence: 1, based_on: { [t.report.id]: stamp(t.report.id), [t.invoice.id]: stamp(t.invoice.id) } }
+    let review = emptyReview(true)
+    t.tick()
+    const change = await t.store.applyTriage('run-1', [changeItem(s, { changes: s.changes }, review)], '2026-12-01')
+    review = patchReview(review, markApplied(review, change))
+    const stamps = stampsOf((await t.store.read()).tasks)
+    assert.equal(mergeApplies(m, stamps), false, 'against the run\'s stamps the group looks changed')
+    assert.equal(mergeApplies(m, stamps, review), true, 'against the review\'s own change it still fits')
+    t.tick()
+    const merged = await t.store.applyTriage('run-1', [mergeItem(m, review, 'merge')], '2026-12-01')
+    assert.deepEqual([merged.merges.map((x) => x.row), merged.skipped], [['accepted'], []])
+    review = patchReview(review, markApplied(review, merged))
+    assert.equal(review.rows[m.key], 'accepted')
+    // Undo last tidy-up: both tasks back, and the group's row waits again.
+    const undone = await t.store.undoTriage()
+    review = patchReview(review, markRestored(review, undone.restored.map((x) => x.id), [m]))
+    assert.deepEqual([review.rows[m.key], review.rows[s.id], review.bases], ['pending', 'pending', {}])
+    assert.equal(mergeApplies(m, stampsOf((await t.store.read()).tasks), review), true)
+    // A status that does not exist: said at once, before any agent runs (a slow one would hold it).
+    const started = Date.now()
+    await assert.rejects(suggestTriage(tasks, statuses, { runDate: '2026-12-01', projects: [], state: 'Nope', home: t.home, command: t.agent, env: { ...process.env, STUB_MODE: 'slow' } }), /Nope/)
+    assert.ok(Date.now() - started < 2000)
   } finally {
     await t.stop()
   }

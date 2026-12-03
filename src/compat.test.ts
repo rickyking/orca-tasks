@@ -10,7 +10,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { TaskStore } from './core/store.ts'
-import { appliedPatch, changeReview, emptyReview, mergeItem, mergeKey, readTriage, saveTriage, type TriageResult } from './core/ai-triage.ts'
+import { appliedPatch, changeReview, emptyReview, mergeItem, mergeKey, parseTriage, readTriage, saveTriage, triageInputs, type TriageResult } from './core/ai-triage.ts'
+import { DEFAULT_STATUSES } from './core/statuses.ts'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 
@@ -38,11 +39,13 @@ test('0.9.x reads what a 1.0.0 tidy-up wrote: its CLI lists, applies and undoes 
     const memo = (await store.add({ title: 'Send the board the Q4 memo', source: 'mail:memo' })).task
     const copy = (await store.add({ title: 'Q4 memo for the board', source: 'chat:memo' })).task
     const other = (await store.add({ title: 'Pay the hosting invoice' })).task
+    const { tasks } = await store.read()
     const run: TriageResult = {
       run: 'run-1',
       run_date: '2026-12-01',
       status: { id: 'todo', name: 'To Do' },
-      suggestions: [{ id: other.id, title: other.title, before: { priority: 'none', start: null, due: null, state: 'todo', state_name: 'To Do', waiting_on: null, project: null }, changes: { priority: 'low' }, due_from: null, close: null, delete_reason: null, duplicates: [], reason: 'Small', confidence: 0.6, based_on: other.updated_at }],
+      // As 1.0.0's own check of Claude Code's answer writes a suggestion.
+      suggestions: parseTriage(JSON.stringify({ suggestions: [{ id: other.id, priority: 'low', reason: 'Small', confidence: 0.6 }] }), triageInputs(tasks, 'todo'), { runDate: '2026-12-01', statuses: DEFAULT_STATUSES, projects: [], tasks }).suggestions,
       merges: [{ key: mergeKey(memo.id), ids: [memo.id, copy.id], keep: memo.id, reason: 'Same memo', confidence: 0.9, based_on: { [memo.id]: memo.updated_at, [copy.id]: copy.updated_at } }],
       warnings: [],
       considered: 3,
@@ -51,6 +54,8 @@ test('0.9.x reads what a 1.0.0 tidy-up wrote: its CLI lists, applies and undoes 
       review: emptyReview(true)
     }
     await saveTriage(home, run)
+    // 0.9.x's review reads every suggestion's `duplicates` list (as `s.duplicates.length`).
+    assert.ok((await readTriage(home))?.suggestions.every((x) => Array.isArray(x.duplicates)))
     const item = mergeItem(run.merges![0], run.review!, 'merge')
     const applied = await store.applyTriage('run-1', [item], '2026-12-01')
     assert.equal(applied.merges.length, 1)

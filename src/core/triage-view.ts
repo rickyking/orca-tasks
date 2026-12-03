@@ -45,8 +45,8 @@ export interface TriageSuggestion {
    *  shown for the person to press Delete, never done for them. Missing in runs kept by 0.9.1. */
   delete_reason?: string | null
   /** Open tasks it may duplicate: only in runs kept before 1.0.0, which found duplicates per
-   *  task (1.0.0 reads them as nothing); since then they are the run's `merges`. */
-  duplicates?: string[]
+   *  task; since then always empty (0.9.x reads it), the duplicates being the run's `merges`. */
+  duplicates: string[]
   reason: string
   /** 0 to 1. */
   confidence: number
@@ -123,6 +123,10 @@ export interface TriageReview {
   edits: Record<string, TriageChanges>
   /** A duplicate row as the person set it up, by its key (else as suggested). Since 1.0.0. */
   picks?: Record<string, MergePick>
+  /** Each task's updated_at after this review last changed it (accepted, done, merged into), by
+   *  task id: the run's other rows for that task still apply, against this stamp rather than the
+   *  run's. Since 1.0.0. */
+  bases?: Record<string, string>
   /** Why applying a row was refused, by task id (the row waits again). */
   failed: Record<string, string>
   /** The actions taken in the review, the last one at the end, for ⌘Z to step back through. Missing in
@@ -146,8 +150,8 @@ export type TriageItem =
 export type ChangeAct = { changes: TriageChanges } | { done: true } | { delete: true }
 
 /** The item applying a suggestion's row (the board and the CLI build them alike). */
-export function changeItem(s: TriageSuggestion, act: ChangeAct): TriageItem {
-  return { id: s.id, based_on: s.based_on, ...act }
+export function changeItem(s: TriageSuggestion, act: ChangeAct, review?: TriageReview): TriageItem {
+  return { id: s.id, based_on: baseOf(review, s.id, s.based_on), ...act }
 }
 
 /** A duplicate group to apply: the task to keep, the others, how, and each task's updated_at when
@@ -185,6 +189,7 @@ export interface ReviewPatch {
   rows?: Record<string, TriageRowState>
   edits?: Record<string, TriageChanges | null>
   picks?: Record<string, MergePick | null>
+  bases?: Record<string, string | null>
   failed?: Record<string, string | null>
   action?: ReviewAction
   history?: ReviewAction[]
@@ -193,7 +198,7 @@ export interface ReviewPatch {
 
 /** A review with nothing decided. */
 export function emptyReview(open: boolean): TriageReview {
-  return { open, rows: {}, edits: {}, picks: {}, failed: {}, history: [], redo: [] }
+  return { open, rows: {}, edits: {}, picks: {}, bases: {}, failed: {}, history: [], redo: [] }
 }
 
 /** A run's review, also for a run kept by 0.9.0 (none). */
@@ -217,6 +222,7 @@ export function patchReview(review: TriageReview, patch: ReviewPatch): TriageRev
     rows: merge(review.rows, patch.rows),
     edits: merge(review.edits, patch.edits),
     picks: merge(review.picks ?? {}, patch.picks),
+    bases: merge(review.bases ?? {}, patch.bases),
     failed: merge(review.failed, patch.failed),
     history: patch.action ? [...history, patch.action] : history,
     redo: patch.action ? [] : (patch.redo ?? review.redo ?? [])
@@ -259,7 +265,9 @@ export function undoPatch(review: TriageReview, action: ReviewAction, kept: read
   // Redo takes again only what was put back.
   const back: ReviewAction = { ...action, items: action.items.filter((item) => !kept.includes(item.id)), rows: Object.fromEntries(Object.entries(action.rows).filter(([id]) => !kept.includes(id))) }
   const none = action.items.length > 0 && back.items.length === 0
-  return { rows, history: (review.history ?? []).slice(0, -1), redo: none ? (review.redo ?? []) : [...(review.redo ?? []), back] }
+  // The tasks put back have their stamps from before the action again.
+  const bases = Object.fromEntries(back.items.flatMap(itemTasks).map((id) => [id, null]))
+  return { rows, bases, history: (review.history ?? []).slice(0, -1), redo: none ? (review.redo ?? []) : [...(review.redo ?? []), back] }
 }
 
 /** The patch taking `action` again (⇧⌘Z) once its tasks are applied again (`marks`, from
@@ -268,7 +276,7 @@ export function redoPatch(review: TriageReview, action: ReviewAction, marks: Rev
   const rows = action.items.length ? (marks.rows ?? {}) : Object.fromEntries(Object.entries(action.rows).map(([id, r]) => [id, r.after]))
   // Taken again only when something of it applied (its tasks unchanged since): else it is dropped.
   const taken = action.items.length === 0 || action.items.some((item) => isSettled(marks.rows?.[item.id]))
-  return { rows, failed: marks.failed, history: taken ? [...(review.history ?? []), action] : (review.history ?? []), redo: (review.redo ?? []).slice(0, -1) }
+  return { rows, failed: marks.failed, bases: marks.bases, history: taken ? [...(review.history ?? []), action] : (review.history ?? []), redo: (review.redo ?? []).slice(0, -1) }
 }
 
 /** Whether a row is settled: its task was changed (accepted), marked done or deleted from the
@@ -283,21 +291,26 @@ export type MergeOutcome = { id: string; row: 'accepted' | 'done' | 'deleted' }
 
 /** The patch for an apply: applied rows accepted, done ones done, deleted ones deleted (each
  *  loses its failure), refused ones waiting with why, unless already settled (a second press). */
-export function markApplied(review: TriageReview, result: { applied: readonly { id: string }[]; done: readonly { id: string }[]; deleted: readonly { id: string }[]; merges?: readonly MergeOutcome[]; skipped?: readonly { id: string; reason: string }[] }): ReviewPatch {
+export function markApplied(review: TriageReview, result: { applied: readonly { id: string; updated_at?: string }[]; done: readonly { id: string; updated_at?: string }[]; deleted: readonly { id: string }[]; merges?: readonly (MergeOutcome & { keeper?: { id: string; updated_at: string } })[]; skipped?: readonly { id: string; reason: string }[] }): ReviewPatch {
   const rows: Record<string, TriageRowState> = {}
   const failed: Record<string, string | null> = {}
   for (const t of result.applied) [rows[t.id], failed[t.id]] = ['accepted', null]
   for (const t of result.done) [rows[t.id], failed[t.id]] = ['done', null]
   for (const t of result.deleted) [rows[t.id], failed[t.id]] = ['deleted', null]
   for (const m of result.merges ?? []) [rows[m.id], failed[m.id]] = [m.row, null]
+  // The tasks it changed: the run's other rows for them apply against their stamps now.
+  const bases: Record<string, string> = {}
+  for (const t of [...result.applied, ...result.done, ...(result.merges ?? []).flatMap((m) => (m.keeper ? [m.keeper] : []))]) if (t.updated_at) bases[t.id] = t.updated_at
   for (const k of result.skipped ?? []) if (!isSettled(review.rows[k.id])) [rows[k.id], failed[k.id]] = ['pending', k.reason]
-  return { rows, failed }
+  return { rows, failed, bases }
 }
 
-/** The patch for tasks put back by Undo last triage: a settled row waits again (a skipped one
+/** The patch for tasks put back by Undo last tidy-up (with the run's `merges`): a settled row waits again (a skipped one
  *  stays skipped), and nothing is left to step back or forward through. */
-export function markRestored(review: TriageReview, ids: readonly string[]): ReviewPatch {
-  return { rows: Object.fromEntries(ids.filter((id) => isSettled(review.rows[id])).map((id) => [id, 'pending'])), history: [], redo: [] }
+export function markRestored(review: TriageReview, ids: readonly string[], merges: readonly TidyMerge[] = []): ReviewPatch {
+  // A duplicate row waits again when its tasks were put back (its key is not a task id).
+  const keys = [...ids, ...merges.filter((m) => m.ids.some((id) => ids.includes(id))).map((m) => m.key)]
+  return { rows: Object.fromEntries(keys.filter((key) => isSettled(review.rows[key])).map((key) => [key, 'pending'])), bases: Object.fromEntries(ids.map((id) => [id, null])), history: [], redo: [] }
 }
 
 /** Each task's updated_at by id, to tell whether a suggestion still fits. */
@@ -306,8 +319,13 @@ export function stampsOf(tasks: readonly { id: string; updated_at: string }[]): 
 }
 
 /** Whether a suggestion still fits its task: the task is there and unchanged since it was read. */
-export function stillApplies(s: TriageSuggestion, stamps: ReadonlyMap<string, string>): boolean {
-  return stamps.get(s.id) === s.based_on
+export function stillApplies(s: TriageSuggestion, stamps: ReadonlyMap<string, string>, review?: TriageReview): boolean {
+  return stamps.get(s.id) === baseOf(review, s.id, s.based_on)
+}
+
+/** A task's stamp a row applies against: as this review last changed it, else as the run read it. */
+function baseOf(review: TriageReview | undefined, id: string, read: string): string {
+  return review?.bases?.[id] ?? read
 }
 
 /** Whether a row waits for the person: not accepted or skipped (nor, without `editing`, being
@@ -315,18 +333,18 @@ export function stillApplies(s: TriageSuggestion, stamps: ReadonlyMap<string, st
 export function isWaiting(s: TriageSuggestion, review: TriageReview, stamps: ReadonlyMap<string, string>, editing = true): boolean {
   const row = review.rows[s.id] ?? 'pending'
   const changes = review.edits[s.id] ?? s.changes
-  return (row === 'pending' || (editing && row === 'editing')) && (Object.keys(changes).length > 0 || s.close !== null || Boolean(s.delete_reason)) && stillApplies(s, stamps)
+  return (row === 'pending' || (editing && row === 'editing')) && (Object.keys(changes).length > 0 || s.close !== null || Boolean(s.delete_reason)) && stillApplies(s, stamps, review)
 }
 
 /** Whether a duplicate group still fits: each of its tasks is there and unchanged since the run. */
-export function mergeApplies(m: TidyMerge, stamps: ReadonlyMap<string, string>): boolean {
-  return m.ids.every((id) => stamps.get(id) === m.based_on[id])
+export function mergeApplies(m: TidyMerge, stamps: ReadonlyMap<string, string>, review?: TriageReview): boolean {
+  return m.ids.every((id) => stamps.get(id) === baseOf(review, id, m.based_on[id]))
 }
 
 /** Whether a duplicate row waits for the person (as isWaiting). */
 export function mergeWaiting(m: TidyMerge, review: TriageReview, stamps: ReadonlyMap<string, string>, editing = true): boolean {
   const row = review.rows[m.key] ?? 'pending'
-  return (row === 'pending' || (editing && row === 'editing')) && mergeApplies(m, stamps)
+  return (row === 'pending' || (editing && row === 'editing')) && mergeApplies(m, stamps, review)
 }
 
 /** How a duplicate row merges: as the person set it up, else as suggested (the earliest due day
@@ -338,7 +356,8 @@ export function mergePick(m: TidyMerge, review: TriageReview): MergePick {
 /** The item applying a duplicate row in `mode`, as set up. */
 export function mergeItem(m: TidyMerge, review: TriageReview, mode: MergeMode): TriageItem {
   const pick = mergePick(m, review)
-  return { id: m.key, merge: { keep: pick.keep, others: m.ids.filter((id) => id !== pick.keep), mode, due: pick.due, priority: pick.priority, based_on: m.based_on } }
+  const based_on = Object.fromEntries(m.ids.map((id) => [id, baseOf(review, id, m.based_on[id])]))
+  return { id: m.key, merge: { keep: pick.keep, others: m.ids.filter((id) => id !== pick.keep), mode, due: pick.due, priority: pick.priority, based_on } }
 }
 
 /** A row of the review, by its key: a duplicate group (since 1.0.0) or a task's suggestion. */
@@ -350,8 +369,8 @@ export function reviewRows(result: TriageResult): ReviewRow[] {
 }
 
 /** Whether a row still fits its tasks (unchanged since the run). */
-export function rowApplies(row: ReviewRow, stamps: ReadonlyMap<string, string>): boolean {
-  return row.kind === 'merge' ? mergeApplies(row.m, stamps) : stillApplies(row.s, stamps)
+export function rowApplies(row: ReviewRow, stamps: ReadonlyMap<string, string>, review?: TriageReview): boolean {
+  return row.kind === 'merge' ? mergeApplies(row.m, stamps, review) : stillApplies(row.s, stamps, review)
 }
 
 /** Whether a row waits for the person (isWaiting, mergeWaiting). */

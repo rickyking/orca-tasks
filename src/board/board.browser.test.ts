@@ -757,13 +757,36 @@ test('duplicates in the Tidy up with AI review: their rows first, Merge, Edit (t
     assert.match(await row(), /✓ Merged, done/)
     await key('z', 4)
 
+    // A change accepted on the kept task leaves its group mergeable (the review's own change).
+    await browser.eval(`[...document.querySelectorAll('.triage-row[data-id="t-memo"] button')].find((b) => b.textContent.startsWith('Accept')).click()`)
+    await sleep(300)
+    assert.doesNotMatch(await row(), /Changed since/)
+    await inRow('Merge')
+    await sleep(300)
+    assert.match(await row(), /✓ Merged/)
+    assert.equal((await task('t-memo'))?.merged_into, 't-plan', 'as set up in its editor before')
+    // Undo last tidy-up: the group's row waits again.
+    await press('Undo last tidy-up')
+    await sleep(300)
+    assert.doesNotMatch(await row(), /✓ Merged/)
+    assert.equal((await task('t-memo'))?.merged_into ?? null, null)
+
     // Accept all shown takes the change rows only, never a merge.
     const before = (await merges()).length
     await press('Accept all shown')
     await sleep(300)
     assert.equal((await merges()).length, before)
     assert.deepEqual((await browser.eval<{ items: { id: string }[] }[]>(CALLS('tasks.applyTriage'))).at(-1)?.items.map((i) => i.id).sort(), ['t-alice', 't-memo', 't-plan'])
-    assert.match(await row(), /Changed since/, 'its tasks changed: the group is left as it is')
+
+    // The button while a run goes: the run goes on (only Cancel or Esc stops it).
+    await browser.eval(`window.__triageMode = 'slow'`)
+    await press('Run again')
+    await sleep(100)
+    await browser.eval(`document.querySelector('.tidy-ai').click()`)
+    await sleep(100)
+    assert.deepEqual(await browser.eval(CALLS('tasks.cancelTriage')), [])
+    assert.match(await browser.eval<string>(`document.querySelector('.ai-triage').textContent`), /Asking Claude Code/)
+    await press('Cancel')
   } finally {
     await browser.close()
     server.close()

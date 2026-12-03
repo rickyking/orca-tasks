@@ -7,7 +7,7 @@ import { BotError, botChoices, defaultBot, handoffBody, handoffSubject, listBots
 import { checklist } from './core/checklist.ts'
 import { keeperOf, type MergeChoices } from './core/merge.ts'
 import { agentFromEnv, SuggestError, suggestMerges } from './core/suggest.ts'
-import { BATCH_SIZE, changeItem, changeRows, changeReview, emptyReview, markApplied, markRestored, mergeItem, readTriage, reviewOf, shownDay, saveTriage, suggestTriage, type MergeMode, type TidyMerge, type TriageChanges, type TriageResult } from './core/ai-triage.ts'
+import { BATCH_SIZE, changeItem, changeRows, changeReview, emptyReview, markApplied, markRestored, mergeItem, readTriage, rememberSkipped, reviewOf, shownDay, saveTriage, suggestTriage, type MergeMode, type TidyMerge, type TriageChanges, type TriageResult } from './core/ai-triage.ts'
 import { projectPrompt, projectTarget, workspaceName } from './core/project-send.ts'
 import { createWorkspaceWithCli } from './core/workspace-cli.ts'
 import { formatLine, parseLine } from './core/line.ts'
@@ -824,6 +824,8 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
         if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) throw new UsageError('--limit must be a whole number from 1')
         const file = await store.read()
         const projects = summarizeProjects(file.tasks, await orcaList()).filter((p) => !p.hidden).map((p) => p.name)
+        // The groups skipped in the run this one replaces are remembered, duplicates asked or not.
+        if (options['no-duplicates']) await rememberSkipped(store.home)
         const result = await suggestTriage(file.tasks, known, {
           state: str(options, 'state'),
           limit,
@@ -848,7 +850,7 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
           if (positional.length > 0 || options.all) throw new UsageError('apply-tidy --undo takes no ids')
           if (options.done || options.delete || options.merge || options['confirm-close']) throw new UsageError('apply-tidy --undo takes no --done, --delete, --merge or --confirm-close')
           const { run: undone, restored, kept } = await store.undoTriage()
-          await changeReview(store.home, undone, (review) => markRestored(review, restored.map((t) => t.id))).catch(warnReview)
+          await changeReview(store.home, undone, (review, last) => markRestored(review, restored.map((t) => t.id), last.merges)).catch(warnReview)
           out({ restored, kept }, [`Put back ${restored.length} task${restored.length === 1 ? '' : 's'} as they were before Tidy up with AI:`, ...restored.map(describe), ...kept.map((k) => `Kept ${k.id}: ${k.reason}`)].join('\n'))
           return 0
         }
@@ -864,8 +866,8 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
         if (!last) throw new TaskInputError('there is no Tidy up with AI run to apply; run orca-tasks tidy first')
         const { tasks } = await store.read()
         const fullIds = positional.map((id) => findTask(tasks, id).id)
+        const review = reviewOf(last)
         if (options.merge) {
-          const review = reviewOf(last)
           const groups: TidyMerge[] = []
           for (const id of fullIds) {
             const group = (last.merges ?? []).find((m) => m.ids.includes(id))
@@ -886,13 +888,13 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
           return found
         })
         const items: TriageItem[] = options.delete
-          ? wanted.map((s) => changeItem(s, { delete: true }))
+          ? wanted.map((s) => changeItem(s, { delete: true }, review))
           : options.done
-          ? wanted.map((s) => changeItem(s, { done: true }))
+          ? wanted.map((s) => changeItem(s, { done: true }, review))
           : wanted
               .map((s) => ({ s, changes: { ...s.changes, ...(options['confirm-close'] && s.close ? { state: s.close.state } : {}) } as TriageChanges }))
               .filter(({ changes }) => Object.keys(changes).length > 0)
-              .map(({ s, changes }) => changeItem(s, { changes }))
+              .map(({ s, changes }) => changeItem(s, { changes }, review))
         if (items.length === 0) throw new TaskInputError('those suggestions change nothing on their own (a close flag needs --confirm-close; a task is deleted only with --delete; duplicates are merged with --merge)')
         const { applied, done, deleted, skipped } = await store.applyTriage(last.run, items, last.run_date)
         await changeReview(store.home, last.run, (review) => markApplied(review, { applied, done, deleted })).catch(warnReview)

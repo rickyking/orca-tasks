@@ -240,7 +240,8 @@ export function keyAction(press: KeyPress, screen: KeyScreen): KeyResult {
     case 'v':
       return press.shift || screen.sidebar ? NOTHING : { leave: false, action: 'toggle-view' }
     case 'o':
-      return press.shift ? NOTHING : { leave: false, action: 'toggle-order' }
+      // Not over the review: the order is the list's, hidden behind it.
+      return press.shift || screen.triage ? NOTHING : { leave: false, action: 'toggle-order' }
     default:
       return NOTHING
   }

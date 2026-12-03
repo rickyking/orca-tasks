@@ -782,9 +782,14 @@ test('tidy finds duplicates with the changes; apply-tidy --merge merges a group,
     const undo = await t.cli('apply-tidy', '--undo', '--json')
     assert.equal(undo.code, 0)
     assert.equal((await t.cli('get', copy.id, '--json')).json.task.merged_into ?? null, null, 'the merge is undone with the run')
+    // Skipped in the panel, then a run without duplicates: the group is still remembered.
+    const kept = JSON.parse(await readFile(join(t.home, 'triage-suggestions.json'), 'utf8'))
+    kept.review.rows[`merge:${memo.id}`] = 'skipped'
+    await writeFile(join(t.home, 'triage-suggestions.json'), JSON.stringify(kept), 'utf8')
     // The names before 1.0.0 run the same commands.
     const old = await t.cli('suggest-triage', '--no-duplicates', '--json')
     assert.deepEqual([old.code, old.json.merges], [0, []])
+    assert.equal(JSON.parse(await readFile(join(t.home, 'merge-dismissed.json'), 'utf8')).pairs.length, 1, 'the skipped group is not suggested again')
     assert.equal((await t.cli('apply-triage', other.id, '--json')).code, 0)
     assert.equal((await t.cli('suggest-merges', '--json')).code, 0)
     assert.match((await t.cli('help')).stdout, /tidy {2,}Tidy up with AI/)

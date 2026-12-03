@@ -990,7 +990,7 @@ export function createWorker(options: WorkerOptions = {}) {
 
     orca.panels.handle('tasks.undoTriage', async () => {
       const result = await store.undoTriage()
-      await onTriageFile(() => changeReview(home, result.run, (review) => markRestored(review, result.restored.map((t) => t.id)))).catch(() => null)
+      await onTriageFile(() => changeReview(home, result.run, (review, last) => markRestored(review, result.restored.map((t) => t.id), last.merges))).catch(() => null)
       orca.log(`tidy up: undid ${result.restored.length}`)
       await refresh(true)
       return result

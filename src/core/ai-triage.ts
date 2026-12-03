@@ -296,6 +296,8 @@ export function parseTriage(output: string, batch: readonly TriageInput[], ctx: 
       due_from: changes.due ? line(s.due_from, 200) : null,
       close,
       delete_reason: deleteReason,
+      // Always empty since 1.0.0 (the run's `merges` hold the duplicates); 0.9.x reads it.
+      duplicates: [],
       reason: line(s.reason, 200) || 'No reason given.',
       confidence: confidenceOf(s.confidence),
       based_on: task.updated_at
@@ -346,8 +348,10 @@ export async function findDuplicates(tasks: readonly Task[], home: string, optio
  *  SuggestError when neither can. */
 export async function suggestTriage(tasks: readonly Task[], statuses: readonly StatusDef[], options: TriageOptions): Promise<TriageResult> {
   const home = options.home
+  // An unknown status says so before Claude Code is asked anything.
+  const status = triageStatus(statuses, options.state)
   const [changes, duplicates] = await Promise.allSettled([
-    suggestChanges(tasks, statuses, options),
+    suggestChanges(tasks, statuses, status, options),
     home ? rememberSkipped(home).then(() => findDuplicates(tasks, home, options)) : Promise.resolve({ merges: [], warnings: [], ran: false })
   ])
   // Claude Code missing or stopped says so for the whole run, as does a failure of one part when
@@ -359,7 +363,6 @@ export async function suggestTriage(tasks: readonly Task[], statuses: readonly S
   if (changes.status === 'rejected' && (fatal(changes.reason) || !duplicatesRan)) throw changes.reason
   if (duplicates.status === 'rejected' && (fatal(duplicates.reason) || !changesRan)) throw duplicates.reason
   const failed = (part: string, error: unknown) => `${part}: ${error instanceof Error ? error.message : String(error)}`
-  const status = triageStatus(statuses, options.state)
   const base = changes.status === 'fulfilled' ? changes.value : { suggestions: [], warnings: [failed('No changes', changes.reason)], considered: triageInputs(tasks, status.id).length, batches: 0 }
   const found = duplicates.status === 'fulfilled' ? duplicates.value : { merges: [], warnings: [failed('No duplicates', duplicates.reason)] }
   const run = options.runId?.() ?? `${options.runDate}-${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`
@@ -367,8 +370,7 @@ export async function suggestTriage(tasks: readonly Task[], statuses: readonly S
 }
 
 /** The changes part of a run: the status's tasks, in batches. */
-async function suggestChanges(tasks: readonly Task[], statuses: readonly StatusDef[], options: TriageOptions): Promise<{ suggestions: TriageSuggestion[]; warnings: string[]; considered: number; batches: number }> {
-  const status = triageStatus(statuses, options.state)
+async function suggestChanges(tasks: readonly Task[], statuses: readonly StatusDef[], status: StatusDef, options: TriageOptions): Promise<{ suggestions: TriageSuggestion[]; warnings: string[]; considered: number; batches: number }> {
   const inputs = triageInputs(tasks, status.id)
   const limit = Math.max(1, Math.floor(options.limit ?? BATCH_SIZE))
   const batches: TriageInput[][] = []
@@ -396,11 +398,11 @@ export async function saveTriage(home: string, result: TriageResult): Promise<vo
 
 /** Changes the review of the kept run, when it is `run`; answers the run as kept, else null.
  *  Callers that may overlap (the worker) run these one at a time. */
-export async function changeReview(home: string, run: string, patch: (review: TriageReview) => ReviewPatch): Promise<TriageResult | null> {
+export async function changeReview(home: string, run: string, patch: (review: TriageReview, last: TriageResult) => ReviewPatch): Promise<TriageResult | null> {
   const last = await readTriage(home)
   if (!last || last.run !== run) return null
   const review = reviewOf(last)
-  const kept = { ...last, review: patchReview(review, patch(review)) }
+  const kept = { ...last, review: patchReview(review, patch(review, last)) }
   await saveTriage(home, kept)
   return kept
 }

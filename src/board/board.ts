@@ -2860,9 +2860,11 @@ function renderTidyButton(): void {
   mountInto(els.tidy, icon('sparkles', 13), SIDEBAR ? (waiting ? h('span', { class: 'tidy-count' }, String(waiting)) : null) : label)
 }
 
-/** The Tidy up with AI button: the review shown closes (as Close); the last run's review comes
- *  back while rows of it wait; else a run starts. */
+/** The Tidy up with AI button: the review shown closes (as Close), a run going goes on; the last
+ *  run's review comes back while rows of it wait; else a run starts. */
 function tidyPressed(): void {
+  // A run going is stopped only by Cancel (or Esc): the button leaves it alone.
+  if (state.aiTriage?.busy) return
   if (state.aiTriage) {
     closeTriage()
     render()
@@ -3142,7 +3144,7 @@ function applyLabel(view: TriageView, row: ApplyRow): string {
  *  named `label` (by default after its one row). */
 async function acceptTriage(view: TriageView, rows: readonly ApplyRow[], label = rows.length === 1 ? applyLabel(view, rows[0]) : acceptAllLabel(rows.length)): Promise<void> {
   if (rows.length === 0) return
-  await applyItems(view, rows.map(({ s, ...act }) => changeItem(s, act)), label)
+  await applyItems(view, rows.map(({ s, ...act }) => changeItem(s, act, reviewIn(view))), label)
 }
 
 /** Sends items of the review (rows' changes, Done, Delete, or a duplicate group) to the worker in
@@ -3173,7 +3175,7 @@ async function undoTriage(view: TriageView | null): Promise<void> {
   try {
     const { restored, kept } = await request('tasks.undoTriage')
     // As the worker marks the run's review (one rule for both).
-    if (view?.result) view.result.review = patchReview(reviewIn(view), markRestored(reviewIn(view), restored.map((t) => t.id)))
+    if (view?.result) view.result.review = patchReview(reviewIn(view), markRestored(reviewIn(view), restored.map((t) => t.id), view.result.merges))
     state.notice = { text: `Put back ${restored.length} task${restored.length === 1 ? '' : 's'} as they were before Tidy up with AI.${kept.length ? ` ${kept.length} changed since and stayed as they are.` : ''}`, error: false }
   } catch (error) {
     state.notice = { text: message(error), error: true }
@@ -3359,7 +3361,7 @@ function reviewIds(view: TriageView): { order: string[]; open: string[]; waiting
   const review = reviewIn(view)
   const stamps = taskStamps()
   const keys = (keep: (row: ReviewRow) => boolean) => rows.filter(keep).map((row) => row.key)
-  return { order: keys(() => true), open: keys((row) => !isSettled(review.rows[row.key]) && rowApplies(row, stamps)), waiting: keys((row) => rowWaiting(row, review, stamps)) }
+  return { order: keys(() => true), open: keys((row) => !isSettled(review.rows[row.key]) && rowApplies(row, stamps, review)), waiting: keys((row) => rowWaiting(row, review, stamps)) }
 }
 
 /** The review's row of `key` (a task id, or a duplicate group's key), if any. */
@@ -3386,9 +3388,9 @@ function triageRow(view: TriageView, s: TriageSuggestion, first: boolean): HTMLE
   const rowState = review.rows[s.id] ?? 'pending'
   const changes = rowChanges(view, s)
   const done = isSettled(rowState)
-  const confirming = view.confirmDelete === s.id && !done && stillApplies(s, taskStamps())
+  const confirming = view.confirmDelete === s.id && !done && stillApplies(s, taskStamps(), review)
   // Its task changed after the run (by hand, an agent, another panel): the suggestion is stale.
-  const stale = !done && !stillApplies(s, taskStamps())
+  const stale = !done && !stillApplies(s, taskStamps(), review)
   const editing = rowState === 'editing' && !stale
   const closeDef = s.close ? state.statuses.find((d) => d.id === s.close?.state) : null
   const failed = review.failed[s.id]
@@ -3444,7 +3446,7 @@ function triageRow(view: TriageView, s: TriageSuggestion, first: boolean): HTMLE
 function confirmingRow(): boolean {
   const view = state.aiTriage
   const row = view ? rowAt(view, view.confirmDelete) : undefined
-  return Boolean(view && row && !isSettled(reviewIn(view).rows[row.key]) && rowApplies(row, taskStamps()))
+  return Boolean(view && row && !isSettled(reviewIn(view).rows[row.key]) && rowApplies(row, taskStamps(), reviewIn(view)))
 }
 
 /** Asks once, in the row, before deleting its task (`id`), or stops asking (null). */
@@ -3551,7 +3553,7 @@ function reviewScreen(): ReviewScreen | null {
   const view = state.aiTriage
   if (!view?.result || view.busy || state.settings || els.details.contains(document.activeElement)) return null
   const row = rowAt(view, view.focus)
-  const editing = row !== undefined && reviewIn(view).rows[row.key] === 'editing' && rowApplies(row, taskStamps())
+  const editing = row !== undefined && reviewIn(view).rows[row.key] === 'editing' && rowApplies(row, taskStamps(), reviewIn(view))
   return { focused: row !== undefined, editing, armed: editing && row.kind === 'change' ? (view.armed ?? null) : null, confirming: confirmingRow(), asking: view.asking ?? null }
 }
 
@@ -3735,7 +3737,7 @@ function mergeRow(view: TriageView, m: TidyMerge, first: boolean): HTMLElement {
   const review = reviewIn(view)
   const rowState = review.rows[m.key] ?? 'pending'
   const done = isSettled(rowState)
-  const stale = !done && !mergeApplies(m, taskStamps())
+  const stale = !done && !mergeApplies(m, taskStamps(), review)
   const editing = rowState === 'editing' && !stale
   const pick = pickOf(view, m)
   const preview = mergePreview(m, pick)

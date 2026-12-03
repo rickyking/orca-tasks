@@ -196,7 +196,7 @@ function triageSuggestions(state: string) {
     .map((t) => {
       const p = plan[t.id]
       const def = currentStatus(t, statuses)
-      return { id: t.id, title: t.title, before: { priority: t.priority, start: t.start ?? null, due: t.due, state: def.id, state_name: def.name, waiting_on: t.waiting_on, project: t.project }, changes: p.changes, due_from: p.due_from ?? null, close: p.close ?? null, delete_reason: p.delete_reason ?? null, reason: p.reason, confidence: p.confidence, based_on: t.updated_at }
+      return { id: t.id, title: t.title, before: { priority: t.priority, start: t.start ?? null, due: t.due, state: def.id, state_name: def.name, waiting_on: t.waiting_on, project: t.project }, changes: p.changes, due_from: p.due_from ?? null, close: p.close ?? null, delete_reason: p.delete_reason ?? null, duplicates: [], reason: p.reason, confidence: p.confidence, based_on: t.updated_at }
     })
 }
 const listeners = new Map<string, ((payload: unknown) => void)[]>()
@@ -348,7 +348,7 @@ const handlers: Record<string, (input: never) => unknown> = {
     const file = stubFile()
     const { restored, kept } = restoreEntries(file, lastTriage.entries)
     lastTriage = null
-    changeReview(run, (review) => markRestored(review, restored.map((t) => t.id)))
+    changeReview(run, (review) => markRestored(review, restored.map((t) => t.id), triageFile?.merges))
     keep()
     changed()
     return { run, restored, kept }
