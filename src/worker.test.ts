@@ -866,19 +866,19 @@ test('⌘Z on the list: a change from the status menu is kept with its task befo
   // An edit in the details (no `undo`) is not a step.
   await t.worker.request('tasks.update', { id: b.id, patch: { tags: ['slides'] } })
   // The last first.
-  assert.deepEqual(await t.worker.request('tasks.undoList'), { label: 'Done on "Pay the hosting invoice"', reason: null })
+  assert.deepEqual(await t.worker.request('tasks.stepList', { way: 'undo' }), { label: 'Done on "Pay the hosting invoice"', reason: null })
   assert.equal((await get(a.id))?.state, 'todo')
   assert.equal((await get(a.id))?.priority, 'high', 'only that step')
   // b changed after its step (the tags): left as it is, and the step is dropped.
-  assert.deepEqual(await t.worker.request('tasks.undoList'), { label: 'Start Mon 2026-12-07 on "Send the slides to Ana"', reason: 'it changed since' })
+  assert.deepEqual(await t.worker.request('tasks.stepList', { way: 'undo' }), { label: 'Start Mon 2026-12-07 on "Send the slides to Ana"', reason: 'it changed since' })
   assert.equal((await get(b.id))?.start, '2026-12-07')
-  assert.deepEqual(await t.worker.request('tasks.undoList'), { label: 'Priority high on "Pay the hosting invoice"', reason: null })
+  assert.deepEqual(await t.worker.request('tasks.stepList', { way: 'undo' }), { label: 'Priority high on "Pay the hosting invoice"', reason: null })
   assert.deepEqual(await get(a.id), a, 'exactly as it was added')
-  assert.deepEqual(await t.worker.request('tasks.undoList'), { label: null, reason: null }, 'nothing left')
+  assert.deepEqual(await t.worker.request('tasks.stepList', { way: 'undo' }), { label: null, reason: null }, 'nothing left')
   // ⇧⌘Z: the last taken back first.
-  assert.deepEqual(await t.worker.request('tasks.redoList'), { label: 'Priority high on "Pay the hosting invoice"', reason: null })
+  assert.deepEqual(await t.worker.request('tasks.stepList', { way: 'redo' }), { label: 'Priority high on "Pay the hosting invoice"', reason: null })
   assert.equal((await get(a.id))?.priority, 'high')
-  assert.deepEqual(await t.worker.request('tasks.redoList'), { label: 'Done on "Pay the hosting invoice"', reason: null })
+  assert.deepEqual(await t.worker.request('tasks.stepList', { way: 'redo' }), { label: 'Done on "Pay the hosting invoice"', reason: null })
   assert.equal((await get(a.id))?.state, 'done')
   // Kept in the tasks folder: another surface, or the worker started again, reads the same.
   const kept = JSON.parse(await readFile(join(t.home, 'list-history.json'), 'utf8'))

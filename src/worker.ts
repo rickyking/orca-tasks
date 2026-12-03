@@ -437,42 +437,43 @@ export function createWorker(options: WorkerOptions = {}) {
 
     // ⌘Z on the list: a change from a task's status menu or quick triage comes with `undo` (what it
     // is called), and is kept with the task as it was before and after (list-history.ts), one step
-    // at a time, in list-history.json for every surface. Steps are taken in turn.
+    // at a time, in list-history.json for every surface. The worker holds it (read from the file
+    // once) and writes it behind each change; steps are taken in turn.
     let listChain: Promise<unknown> = Promise.resolve()
+    let listHistory: ListHistory | null = null
     const onListHistory = <T>(work: (history: ListHistory) => Promise<{ history: ListHistory; answer: T }>): Promise<T> => {
       const next = listChain.then(async () => {
-        const { history, answer } = await work(await store.readListHistory())
-        await store.saveListHistory(history)
+        const { history, answer } = await work((listHistory ??= await store.readListHistory()))
+        if (history !== listHistory) await store.saveListHistory((listHistory = history))
         return answer
       })
       listChain = next.catch(() => undefined)
       return next
     }
-    const keepStep = (label: unknown, before: Task, after: Task) =>
-      typeof label === 'string' && label ? onListHistory(async (history) => ({ history: recorded(history, { label, before, after }), answer: null })).catch(() => null) : null
+    /** Keeps a change named `undo` as a step; the answer does not wait for the history's file. */
+    const keepStep = (label: unknown, before: Task, after: Task) => {
+      if (typeof label === 'string' && label) void onListHistory(async (history) => ({ history: recorded(history, { label, before, after }), answer: null })).catch(() => null)
+    }
 
     orca.panels.handle('tasks.update', async ({ id, patch, undo }) => {
-      let before: Task | null = null
-      const task = await store.update(id, (t) => ((before = t), patch))
-      if (before) await keepStep(undo, before, task)
+      const task = await store.update(id, patch, (before, after) => keepStep(undo, before, after))
       await refresh()
       return { task }
     })
 
     // ⌘Z (`undo`) and ⇧⌘Z (`redo`) on the list: the step's task put back through the store, only
     // while it is as the step left it; else the step is dropped and the answer says why.
-    for (const way of ['undo', 'redo'] as const) {
-      orca.panels.handle(way === 'undo' ? 'tasks.undoList' : 'tasks.redoList', async () => {
-        const answer = await onListHistory<{ label: string | null; reason: string | null }>(async (history) => {
-          const next = nextStep(history, way)
-          if (!next) return { history, answer: { label: null, reason: null } }
-          const { reason } = await store.putBackTask(next.copy, next.expect)
-          return { history: stepped(history, way, reason === null), answer: { label: next.step.label, reason } }
-        })
-        if (answer.label && !answer.reason) await refresh(true)
-        return answer
+    orca.panels.handle('tasks.stepList', async ({ way }) => {
+      if (way !== 'undo' && way !== 'redo') throw invalid('Step: undo or redo.')
+      const answer = await onListHistory<{ label: string | null; reason: string | null }>(async (history) => {
+        const next = nextStep(history, way)
+        if (!next) return { history, answer: { label: null, reason: null } }
+        const { reason } = await store.putBackTask(next.copy, next.expect)
+        return { history: stepped(history, way, next.step, reason === null), answer: { label: next.step.label, reason } }
       })
-    }
+      if (answer.label && !answer.reason) await refresh()
+      return answer
+    })
 
     orca.panels.handle('tasks.move', async ({ id, state, order }) => {
       const task = await store.move(id, state, order)
@@ -521,9 +522,7 @@ export function createWorker(options: WorkerOptions = {}) {
     })
 
     orca.panels.handle('tasks.setDone', async ({ id, done, undo }) => {
-      const before = undo ? await store.get(id) : null
-      const task = await store.setDone(id, done)
-      if (before) await keepStep(undo, before, task)
+      const task = await store.setDone(id, done, undefined, (before, after) => keepStep(undo, before, after))
       await refresh()
       return { task }
     })

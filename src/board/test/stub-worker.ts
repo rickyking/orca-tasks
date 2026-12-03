@@ -92,12 +92,12 @@ function keepStep(undo: string | undefined, before: Task, after: Task): void {
   if (undo) listHistory = recorded(listHistory, { label: undo, before, after })
 }
 
-/** As the worker's tasks.undoList and tasks.redoList. */
+/** As the worker's tasks.stepList. */
 function stepList(way: 'undo' | 'redo'): { label: string | null; reason: string | null } {
   const next = nextStep(listHistory, way)
   if (!next) return { label: null, reason: null }
   const reason = putBack(tasks, next.copy, next.expect)
-  listHistory = stepped(listHistory, way, reason === null)
+  listHistory = stepped(listHistory, way, next.step, reason === null)
   keep()
   if (!reason) changed()
   return { label: next.step.label, reason }
@@ -259,8 +259,7 @@ const handlers: Record<string, (input: never) => unknown> = {
     changed()
     return { task: tasks[at] }
   },
-  'tasks.undoList': () => stepList('undo'),
-  'tasks.redoList': () => stepList('redo'),
+  'tasks.stepList': (input: { way: 'undo' | 'redo' }) => stepList(input.way),
   // What TaskStore.move does, without the file.
   'tasks.move': (input: { id: string; state: string | null; order: string[] }) => {
     const at = find(input.id)

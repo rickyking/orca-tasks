@@ -2033,7 +2033,7 @@ test('⌘Z on the list: the status menu\'s changes taken back and again one at a
   const redo = () => key('z', 4 | 8)
   const task = (id: string) => browser.eval<Record<string, unknown> | null>(`window.__tasks.find((t) => t.id === '${id}') ?? null`)
   const notice = () => browser.eval<string>(`document.querySelector('.notice')?.textContent ?? ''`)
-  const steps = async () => (await browser.eval<unknown[]>(CALLS('tasks.undoList'))).length
+  const steps = async () => (await browser.eval<unknown[]>(CALLS('tasks.stepList'))).length
   try {
     await browser.load(`${base}/sidebar?keep`, 380, 1000)
     const before = await task('t-alice')

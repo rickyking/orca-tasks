@@ -59,13 +59,11 @@ export function nextStep(history: ListHistory, way: 'undo' | 'redo'): { step: Li
   return way === 'undo' ? { step, copy: step.before, expect: step.after.updated_at } : { step, copy: step.after, expect: step.before.updated_at }
 }
 
-/** The history once the last step of `way` was taken (it moves to the other list) or, when its
- *  task had changed since, dropped. */
-export function stepped(history: ListHistory, way: 'undo' | 'redo', taken: boolean): ListHistory {
-  const step = history[way].at(-1)
-  if (!step) return history
-  const other = way === 'undo' ? 'redo' : 'undo'
-  return { [way]: history[way].slice(0, -1), [other]: taken ? [...history[other], step].slice(-KEEP_STEPS) : history[other] } as unknown as ListHistory
+/** The history once `step`, the last of `way`, was taken (it moves to the other list) or, when
+ *  its task had changed since, dropped. */
+export function stepped(history: ListHistory, way: 'undo' | 'redo', step: ListStep, taken: boolean): ListHistory {
+  const onto = (list: ListStep[]) => (taken ? [...list, step].slice(-KEEP_STEPS) : list)
+  return way === 'undo' ? { undo: history.undo.slice(0, -1), redo: onto(history.redo) } : { undo: onto(history.undo), redo: history.redo.slice(0, -1) }
 }
 
 /** Puts `copy` in place of its task in `tasks` when that task still has updated_at `expect`;

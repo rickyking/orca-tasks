@@ -20,7 +20,7 @@
 // the task's own text are dropped with a warning; a reply that is not the JSON asked for is an
 // error. The last run is kept in `<home>/triage-suggestions.json` for `apply-triage`.
 
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { readJson, writeJson } from './json-file.ts'
 import { join } from 'node:path'
 import { addDays, dayTime, dayWithWeekday, isDay } from './dates.ts'
 import { findStatus, firstOfKind, resolveStatus } from './statuses.ts'
@@ -352,15 +352,7 @@ export async function suggestTriage(tasks: readonly Task[], statuses: readonly S
 
 /** Keeps the last run, for `apply-triage`. */
 export async function saveTriage(home: string, result: TriageResult): Promise<void> {
-  await mkdir(home, { recursive: true })
-  // Written beside it and renamed over it, so a reader never sees half of it.
-  const path = join(home, TRIAGE_FILE)
-  const temp = `${path}.${process.pid}.${Math.floor(Math.random() * 1e9).toString(36)}.tmp`
-  await writeFile(temp, `${JSON.stringify(result, null, 2)}\n`, 'utf8')
-  await rename(temp, path).catch(async (error: unknown) => {
-    await unlink(temp).catch(() => undefined)
-    throw error
-  })
+  await writeJson(join(home, TRIAGE_FILE), result, 2)
 }
 
 /** Changes the review of the kept run, when it is `run`; answers the run as kept, else null.
@@ -376,10 +368,6 @@ export async function changeReview(home: string, run: string, patch: (review: Tr
 
 /** The last run, or null. */
 export async function readTriage(home: string): Promise<TriageResult | null> {
-  try {
-    const raw = JSON.parse(await readFile(join(home, TRIAGE_FILE), 'utf8')) as TriageResult
-    return raw && typeof raw.run === 'string' && Array.isArray(raw.suggestions) ? raw : null
-  } catch {
-    return null
-  }
+  const raw = (await readJson(join(home, TRIAGE_FILE))) as TriageResult | null
+  return raw && typeof raw.run === 'string' && Array.isArray(raw.suggestions) ? raw : null
 }

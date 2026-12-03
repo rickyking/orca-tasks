@@ -17,7 +17,8 @@ import { parseLines } from './line.ts'
 import { canonicalProject, type OrcaProject } from './projects.ts'
 import { applyStatusOp, normalizeStatuses, type StatusOp } from './statuses.ts'
 import { keeperOf, mergeTasks, type MergeChoices } from './merge.ts'
-import { emptyHistory, LIST_HISTORY_FILE, putBack, readHistory, type ListHistory } from './list-history.ts'
+import { readJson, writeJson } from './json-file.ts'
+import { LIST_HISTORY_FILE, putBack, readHistory, type ListHistory } from './list-history.ts'
 import { changesProblem, triageNote, withTriageNote, type TriageItem } from './triage-view.ts'
 import { emptyFile, filterTasks, findTask, isClosed, makeTask, newId, normalizeTask, patchTask, restateTask, keepTriageEntry, restoreEntries, sourcesOf, fitStart, storedTask, TaskInputError } from './tasks.ts'
 import { SCHEMA, type LastTriage, type Handoff, type NewTask, type ProjectSend, type StatusDef, type Task, type TaskFile, type TaskFilter, type TaskPatch } from './types.ts'
@@ -318,12 +319,14 @@ export class TaskStore {
   }
 
   /** Changes a task; `patch` may be worked out from the task as it is under the lock. */
-  async update(id: string, patch: TaskPatch | ((task: Task) => TaskPatch)): Promise<Task> {
+  /** Changes a task. `changed`, when given, is told the task before and after, under the lock. */
+  async update(id: string, patch: TaskPatch | ((task: Task) => TaskPatch), changed?: (before: Task, after: Task) => void): Promise<Task> {
     const orca = await Promise.resolve(this.orcaProjects()).catch(() => [] as readonly OrcaProject[])
     return this.mutate((file) => {
       const task = findTask(file.tasks, id)
       const next = patchTask(task, typeof patch === 'function' ? patch(task) : patch, this.now(), orca, file.statuses)
       file.tasks[file.tasks.indexOf(task)] = next
+      changed?.(task, next)
       return next
     })
   }
@@ -352,13 +355,14 @@ export class TaskStore {
   }
 
   /** Completes a task (at `at`, default now) or reopens it. Completing a done task keeps its done_at. */
-  async setDone(id: string, done: boolean, at?: string): Promise<Task> {
+  async setDone(id: string, done: boolean, at?: string, changed?: (before: Task, after: Task) => void): Promise<Task> {
     return this.mutate((file): Task | { result: Task; write: false } => {
       const task = findTask(file.tasks, id)
       if (done && task.done_at && !at) return { result: task, write: false }
       if (!done && !isClosed(task)) return { result: task, write: false }
       const next = patchTask(task, { done_at: done ? (at ?? this.now().toISOString()) : null }, this.now(), [], file.statuses)
       file.tasks[file.tasks.indexOf(task)] = next
+      changed?.(task, next)
       return next
     })
   }
@@ -506,23 +510,12 @@ export class TaskStore {
 
   /** The list's ⌘Z history (list-history.ts), or none. */
   async readListHistory(): Promise<ListHistory> {
-    try {
-      return readHistory(JSON.parse(await readFile(join(this.home, LIST_HISTORY_FILE), 'utf8')))
-    } catch {
-      return emptyHistory()
-    }
+    return readHistory(await readJson(join(this.home, LIST_HISTORY_FILE)))
   }
 
-  /** Keeps the list's ⌘Z history, written beside it and renamed over it. */
+  /** Keeps the list's ⌘Z history. */
   async saveListHistory(history: ListHistory): Promise<void> {
-    await mkdir(this.home, { recursive: true })
-    const path = join(this.home, LIST_HISTORY_FILE)
-    const temp = `${path}.${process.pid}.${Math.floor(Math.random() * 1e9).toString(36)}.tmp`
-    await writeFile(temp, `${JSON.stringify(history)}\n`, 'utf8')
-    await rename(temp, path).catch(async (error: unknown) => {
-      await unlink(temp).catch(() => undefined)
-      throw error
-    })
+    await writeJson(join(this.home, LIST_HISTORY_FILE), history)
   }
 
   /** Undoes the latest accepted AI triage: puts each task it changed back as it was, and each task

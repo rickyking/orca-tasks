@@ -332,6 +332,12 @@ async function act(work: () => Promise<unknown>, done?: string): Promise<void> {
   await load()
 }
 
+/** What a change from the status menu or quick triage is called for ⌘Z: `Priority high on "Pay
+ *  the invoice"`. */
+function stepLabel(what: string, task: Task): string {
+  return `${what} on "${task.title}"`
+}
+
 /** Saves a change to the task. `undo`: what it is called, when it comes from the status menu or
  *  quick triage, so ⌘Z on the list can take it back (the worker keeps it, list-history.ts). */
 function patch(task: Task, fields: TaskPatch, undo?: string): Promise<void> {
@@ -340,7 +346,7 @@ function patch(task: Task, fields: TaskPatch, undo?: string): Promise<void> {
 
 /** Done, or reopened; `undoable` when it comes from the status menu, a key or the row's tick. */
 function setDone(task: Task, done: boolean, undoable = false): Promise<void> {
-  return act(() => request('tasks.setDone', { id: task.id, done, undo: undoable ? `${done ? 'Done' : 'Reopen'} on "${task.title}"` : undefined }))
+  return act(() => request('tasks.setDone', { id: task.id, done, undo: undoable ? stepLabel(done ? 'Done' : 'Reopen', task) : undefined }))
 }
 
 /** A change from the triage menu or its keys: shown at once, then saved through `tasks.update`
@@ -353,7 +359,7 @@ function quickPatch(task: Task, fields: TaskPatch, undo: string): Promise<void> 
 }
 
 function setPriority(task: Task, priority: Priority): Promise<void> {
-  return task.priority === priority ? Promise.resolve() : quickPatch(task, { priority }, `Priority ${priority} on "${task.title}"`)
+  return task.priority === priority ? Promise.resolve() : quickPatch(task, { priority }, stepLabel(`Priority ${priority}`, task))
 }
 
 /** Sets or clears (null) the task's start or due day; a start after the due is refused here with
@@ -366,8 +372,8 @@ function setDay(task: Task, field: DateField, day: string | null): Promise<void>
     render()
     return Promise.resolve()
   }
-  const name = field === 'start' ? 'Start' : 'Due'
-  return quickPatch(task, datePatch(field, day, task), `${day ? `${name} ${dayWithWeekday(day)}` : `No ${field === 'start' ? 'start' : 'due day'}`} on "${task.title}"`)
+  const what = day ? `${field === 'start' ? 'Start' : 'Due'} ${dayWithWeekday(day)}` : field === 'start' ? 'No start' : 'No due day'
+  return quickPatch(task, datePatch(field, day, task), stepLabel(what, task))
 }
 
 /** X, P and C on a task: Done or reopened; Pending or Cancelled, or back to the first open status. */
@@ -397,7 +403,7 @@ async function moveTo(task: Task, target: string, undoable = false): Promise<voi
     return next
   })
   render(true)
-  await patch(task, { state: target }, undoable ? `${def.name} on "${task.title}"` : undefined)
+  await patch(task, { state: target }, undoable ? stepLabel(def.name, task) : undefined)
 }
 
 /** A dragged task dropped into status `target`, before the task `before` (null: at the end). */
@@ -3162,7 +3168,7 @@ type ApplyRow = { s: TriageSuggestion } & (TriageItem extends infer T ? (T exten
  *  notice says what, with the other. */
 async function stepList(way: 'undo' | 'redo'): Promise<void> {
   try {
-    const { label, reason } = await request(way === 'undo' ? 'tasks.undoList' : 'tasks.redoList')
+    const { label, reason } = await request('tasks.stepList', { way })
     state.notice = !label
       ? { text: `Nothing to ${way} on the list.`, error: false }
       : reason

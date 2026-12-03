@@ -107,11 +107,10 @@ declare module 'orca' {
     /** `undo`: what the change is called, for ⌘Z on the list (a change from the status menu or quick
      *  triage); the worker keeps it with the task as it was before. */
     'tasks.update': { input: { id: string; patch: TaskPatch; undo?: string }; output: { task: Task } }
-    /** ⌘Z on the list: takes back the last change kept with `undo`; `label` is null when there is
-     *  none, `reason` says why its task was left as it is (it changed since). */
-    'tasks.undoList': { output: { label: string | null; reason: string | null } }
-    /** ⇧⌘Z on the list: takes again what ⌘Z took back. */
-    'tasks.redoList': { output: { label: string | null; reason: string | null } }
+    /** ⌘Z (`undo`) on the list: takes back the last change kept with `undo`; ⇧⌘Z (`redo`) takes
+     *  again what ⌘Z took back. `label` is null when there is none, `reason` says why its task was
+     *  left as it is (it changed since). */
+    'tasks.stepList': { input: { way: 'undo' | 'redo' }; output: { label: string | null; reason: string | null } }
     /** Dragging: moves a task to status `state` (null: the one it is in) and sets that section's
      *  order to `order` (task ids, first to last). */
     'tasks.move': { input: { id: string; state: string | null; order: string[] }; output: { task: Task } }

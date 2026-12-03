@@ -193,7 +193,7 @@ export function keyAction(press: KeyPress, screen: KeyScreen): KeyResult {
   // In the Triage with AI review they step through its actions; on the list or the board, through
   // the changes made from the status menu and quick triage (not over Statuses, and not in a
   // review that does not take the keys, its focus in the details beside it).
-  const steps = screen.review ? screen.review : !screen.triage && !screen.settings ? {} : null
+  const steps = Boolean(screen.review) || (!screen.triage && !screen.settings)
   if (steps && mod && !press.alt && !(press.meta && press.ctrl) && (isZ || isY)) {
     // Ctrl+Y redoes (as on Windows); Cmd+Y and Ctrl+Shift+Y mean nothing here. Nothing either
     // while a question, a menu, the shortcuts, a form or the merge suggestions are on top.
