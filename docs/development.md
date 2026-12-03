@@ -51,7 +51,7 @@ typings) out of commits; it is in `.gitignore`.
 ## Layout
 
 ```
-assets/icon.png         the plugin icon, rendered from icon.svg by render-icon.sh
+assets/icon.png         the plugin icon, rendered from icon.svg by docs/flyer/render.sh
 assets/sidebar-icon.svg the sidebar icon, the path in the manifest's panel icon
 bin/orca-tasks          the CLI, run from a checkout
 docs/                   this file, the reference, the screenshots, and the flyer (flyer/)
@@ -86,8 +86,8 @@ AGENT_TASKS_README_SHOTS=docs/screenshots npm run test:browser
 ```
 
 The cover (`docs/screenshots/cover.png`) is the flyer, `docs/flyer/flyer.html`: one self-contained
-page with made-up tasks, drawn at 1600 × 1000. After changing it, render the cover again in
-headless Chrome:
+page with made-up tasks, drawn at 1600 × 1000, with the plugin icon. After changing either, render
+the cover and `assets/icon.png` again in headless Chrome:
 
 ```sh
 docs/flyer/render.sh
