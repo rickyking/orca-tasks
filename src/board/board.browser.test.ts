@@ -2302,11 +2302,7 @@ test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome foun
       await sleep(300)
       await save(`rename-hint-${theme}`)
     }
-    // The plugin page's cover: the board, 16:10 at 1600×1000.
-    await browser.load(`${base}/board?demo&theme=light`, 1600, 1000)
-    await clickButton('', 'Board')
-    await sleep(300)
-    await save('cover')
+    // The plugin page's cover is the flyer (docs/flyer/render.sh), not a screenshot.
   } finally {
     await browser.close()
     server.close()
