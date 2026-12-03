@@ -1316,6 +1316,12 @@ window.addEventListener('pointerup', () => setTimeout(() => (pressing = false), 
 
 /** A key shown beside a menu entry or a button, to learn it there: a letter in capitals, a named
  *  key (Esc, Enter) as written. */
+/** A button's tooltip with its key, as its chip shows it: in a narrow review the chips show on the
+ *  focused row only, so the tooltip names the key. */
+function withKey(title: string, key: string): string {
+  return `${title} (${key.length === 1 ? key.toUpperCase() : key})`
+}
+
 function kbd(key: string): HTMLElement {
   return h('kbd', { class: 'key', 'aria-hidden': 'true' }, key.length === 1 ? key.toUpperCase() : key)
 }
@@ -3430,13 +3436,13 @@ function triageRow(view: TriageView, s: TriageSuggestion, first: boolean): HTMLE
       : h(
           'div',
           { class: 'triage-actions' },
-          Object.keys(changes).length ? h('button', { title: 'Accept (A)', class: 'btn sm', disabled: view.working, onclick: () => actOn(view, s, () => void acceptTriage(view, [{ s, changes }])) }, 'Accept', kbd('a')) : null,
-          h('button', { title: 'Edit (E)', class: 'btn ghost sm', disabled: view.working, onclick: () => editRow(view, s.id) }, 'Edit', kbd('e')),
+          Object.keys(changes).length ? h('button', { title: withKey('Accept', 'a'), class: 'btn sm', disabled: view.working, onclick: () => actOn(view, s, () => void acceptTriage(view, [{ s, changes }])) }, 'Accept', kbd('a')) : null,
+          h('button', { title: withKey('Edit', 'e'), class: 'btn ghost sm', disabled: view.working, onclick: () => editRow(view, s.id) }, 'Edit', kbd('e')),
           rowState === 'skipped'
-            ? h('button', { title: 'Restore (S)', class: 'btn ghost sm', disabled: view.working, onclick: () => skipRow(view, s.id, false, `"${s.title}"`) }, 'Restore', kbd('s'))
-            : h('button', { title: 'Skip (S)', class: 'btn ghost sm', disabled: view.working, onclick: () => actOn(view, s, () => skipRow(view, s.id, true, `"${s.title}"`)) }, 'Skip', kbd('s')),
-          h('button', { class: 'btn ghost sm done-task', disabled: view.working, title: 'Mark the task done (Undo last triage reopens it) (X)', onclick: () => actOn(view, s, () => void acceptTriage(view, [{ s, done: true }])) }, 'Done', kbd('x')),
-          h('button', { class: 'btn ghost sm delete-task', disabled: view.working, title: 'Delete the task (asks once; Undo last triage puts it back) (⌫)', onclick: () => askDelete(view, s.id) }, 'Delete', kbd('⌫'))
+            ? h('button', { title: withKey('Restore', 's'), class: 'btn ghost sm', disabled: view.working, onclick: () => skipRow(view, s.id, false, `"${s.title}"`) }, 'Restore', kbd('s'))
+            : h('button', { title: withKey('Skip', 's'), class: 'btn ghost sm', disabled: view.working, onclick: () => actOn(view, s, () => skipRow(view, s.id, true, `"${s.title}"`)) }, 'Skip', kbd('s')),
+          h('button', { class: 'btn ghost sm done-task', disabled: view.working, title: withKey('Mark the task done; Undo last triage reopens it', 'x'), onclick: () => actOn(view, s, () => void acceptTriage(view, [{ s, done: true }])) }, 'Done', kbd('x')),
+          h('button', { class: 'btn ghost sm delete-task', disabled: view.working, title: withKey('Delete the task: asks once; Undo last triage puts it back', '⌫'), onclick: () => askDelete(view, s.id) }, 'Delete', kbd('⌫'))
         )
   )
 }
@@ -3602,8 +3608,8 @@ function renderTriageReview(view: TriageView): HTMLElement {
     'div',
     { class: 'triage-head' },
     h('div', { class: 'triage-title' }, h('h2', null, icon('sparkles', 14), 'Triage with AI'), h('span', { class: 'hint triage-scope', title: scope }, scope)),
-    tools.length ? h('div', { class: 'triage-tools' }, tools) : null,
-    h('button', { class: 'btn ghost sm', onclick: () => (closeTriage(), render()) }, view.busy ? 'Cancel' : 'Close', kbd('Esc'))
+    h('button', { class: 'btn ghost sm', onclick: () => (closeTriage(), render()) }, view.busy ? 'Cancel' : 'Close', kbd('Esc')),
+    tools.length ? h('div', { class: 'triage-tools' }, tools) : null
   )
   let body: HTMLElement
   if (view.busy) {
@@ -3749,7 +3755,10 @@ function mergeRow(view: TriageView, m: MergeGroup, first: boolean): HTMLElement 
   const failed = review.failed[m.key]
   const focused = view.focus ? view.focus === m.key : first
   const others = m.ids.filter((id) => id !== pick.keep)
-  const named = (id: string) => [`"${titleOf(id)}"`, taskById(id)?.source ? h('span', { class: 'hint' }, ` ${taskById(id)?.source}`) : null]
+  const named = (id: string) => {
+    const source = taskById(id)?.source
+    return [`"${titleOf(id)}"`, source ? [' ', h('span', { class: 'hint', title: source }, source)] : null]
+  }
   const setPick = (change: Partial<MergePick>) => {
     view.pickDrafts = { ...view.pickDrafts, [m.key]: { ...pick, ...change } }
     render()
@@ -3809,13 +3818,13 @@ function mergeRow(view: TriageView, m: MergeGroup, first: boolean): HTMLElement 
         : h(
             'div',
             { class: 'triage-actions' },
-            h('button', { class: 'btn sm', disabled: view.working, title: 'Fold the others into the task kept: notes, sources, tags and history; the others are cancelled and point to it (A)', onclick: () => mergeStep(view, m, { kind: 'accept' }) }, 'Merge', kbd('a')),
-            h('button', { class: 'btn ghost sm', disabled: view.working, title: 'Choose the task to keep, its due day and priority (E)', onclick: () => mergeStep(view, m, { kind: 'edit' }) }, 'Edit', kbd('e')),
+            h('button', { class: 'btn sm', disabled: view.working, title: withKey('Fold the others into the task kept: notes, sources, tags and history; the others are cancelled and point to it', 'a'), onclick: () => mergeStep(view, m, { kind: 'accept' }) }, 'Merge', kbd('a')),
+            h('button', { class: 'btn ghost sm', disabled: view.working, title: withKey('Choose the task to keep, its due day and priority', 'e'), onclick: () => mergeStep(view, m, { kind: 'edit' }) }, 'Edit', kbd('e')),
             rowState === 'skipped'
-              ? h('button', { title: 'Restore (S)', class: 'btn ghost sm', disabled: view.working, onclick: () => mergeStep(view, m, { kind: 'skip' }) }, 'Restore', kbd('s'))
-              : h('button', { class: 'btn ghost sm', disabled: view.working, title: 'Not duplicates: skip, and do not suggest these again (S)', onclick: () => mergeStep(view, m, { kind: 'skip' }) }, 'Skip', kbd('s')),
-            h('button', { class: 'btn ghost sm done-task', disabled: view.working, title: 'Merge them, then mark the task kept done (X)', onclick: () => mergeStep(view, m, { kind: 'done' }) }, 'Done', kbd('x')),
-            h('button', { class: 'btn ghost sm delete-task', disabled: view.working, title: 'Delete the other copies without merging (asks once; Undo last triage puts them back) (⌫)', onclick: () => askDelete(view, m.key) }, 'Delete', kbd('⌫'))
+              ? h('button', { title: withKey('Restore', 's'), class: 'btn ghost sm', disabled: view.working, onclick: () => mergeStep(view, m, { kind: 'skip' }) }, 'Restore', kbd('s'))
+              : h('button', { class: 'btn ghost sm', disabled: view.working, title: withKey('Not duplicates: skip, and do not suggest these again', 's'), onclick: () => mergeStep(view, m, { kind: 'skip' }) }, 'Skip', kbd('s')),
+            h('button', { class: 'btn ghost sm done-task', disabled: view.working, title: withKey('Merge them, then mark the task kept done', 'x'), onclick: () => mergeStep(view, m, { kind: 'done' }) }, 'Done', kbd('x')),
+            h('button', { class: 'btn ghost sm delete-task', disabled: view.working, title: withKey('Delete the other copies without merging: asks once; Undo last triage puts them back', '⌫'), onclick: () => askDelete(view, m.key) }, 'Delete', kbd('⌫'))
           )
   )
 }

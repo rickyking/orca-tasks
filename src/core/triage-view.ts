@@ -1,4 +1,4 @@
-// What Triage with AI (called Triage with AI in 1.0.0) shares between the worker, the CLI and the panel,
+// What Triage with AI (called Tidy up with AI in 1.0.0) shares between the worker, the CLI and the panel,
 // with no Node imports so the panel's page can load it: the shape of a run, its suggestions and its
 // duplicates, the review order, the rows a suggestion shows (before → after), the line accepting
 // one adds to a task's notes, and the check of changes sent to apply. Running the agent and checking

@@ -66,12 +66,11 @@ Commands
                            and, per To Do task, a priority, start day, due day (only one its own
                            text gives), a move to Pending, a project, or a flag to close or delete
                            it, each with a reason and a confidence. Changes nothing (see Triage
-                           with AI below). tidy is the same command
+                           with AI below)
   apply-triage <id...>     Apply the last suggest-triage run's suggestions for these tasks (--all:
                            every one; --done, --delete: mark done or delete these tasks instead;
                            --merge: merge the duplicate groups they are in); apply-triage --undo
-                           undoes the last applied, merged and deleted tasks included. apply-tidy
-                           is the same command
+                           undoes the last applied, merged and deleted tasks included
   suggest-merges           The duplicates part of suggest-triage alone: prints each group with
                            the task to keep, a reason, a confidence and its merge command
   bot-status <id>          The bot a task was sent to: its chat's state and latest reply

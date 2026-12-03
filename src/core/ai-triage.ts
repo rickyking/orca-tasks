@@ -1,4 +1,4 @@
-// Triage with AI (called Triage with AI in 1.0.0): one run asks Claude Code two things at once.
+// Triage with AI (called Tidy up with AI in 1.0.0): one run asks Claude Code two things at once.
 // - Duplicates: which open tasks (every status) look like one task (suggest.ts, the prompt Suggest
 //   merges used before 1.0.0), as groups with the task to keep. Groups the person skipped in the
 //   run before, or dismissed before 1.0.0, are not suggested again (merge-dismissed.json).

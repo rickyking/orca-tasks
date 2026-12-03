@@ -1,4 +1,4 @@
-// Applying Triage with AI (called Triage with AI in 1.0.0) to the task list, and taking one action of it
+// Applying Triage with AI (called Tidy up with AI in 1.0.0) to the task list, and taking one action of it
 // back (⌘Z): pure functions on the file, run by the store under its lock and by the browser
 // tests' stand-in worker on its own tasks, so both apply exactly the same way.
 

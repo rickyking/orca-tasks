@@ -252,6 +252,15 @@ class Browser {
 
 /** The task ids in each status section as shown. */
 const SECTIONS = `Object.fromEntries([...document.querySelectorAll('[data-drop-status]')].map((g) => [g.dataset.dropStatus, [...g.querySelectorAll('[data-id]')].map((r) => r.dataset.id)]))`
+/** Where the first element matching `selector` is on the page. */
+const rectOf = (browser: Browser, selector: string) =>
+  browser.eval<{ top: number; bottom: number; left: number; right: number; height: number }>(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height } })()`)
+/** The page never scrolls sideways. */
+const noSidewaysScroll = (browser: Browser) => browser.eval<boolean>(`document.documentElement.scrollWidth <= window.innerWidth && document.body.scrollWidth <= window.innerWidth`)
+/** Waits (up to 5 s) until `expression` is true in the page. */
+async function until(browser: Browser, expression: string): Promise<void> {
+  for (let i = 0; i < 100 && !(await browser.eval<boolean>(expression)); i += 1) await sleep(50)
+}
 const CALLS = (name: string) => `window.__calls.filter((c) => c.name === ${JSON.stringify(name)}).map((c) => c.input)`
 
 test('dragging in the sidebar and on the board, with a real mouse', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
@@ -808,29 +817,33 @@ test('the Triage with AI review at every width: no sideways scroll, the title on
   const { server, port } = await serve()
   const browser = await Browser.open()
   const base = `http://127.0.0.1:${port}`
-  const box = (selector: string) => `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height } })()`
   try {
-    for (const [page, width] of [['sidebar', 300], ['sidebar', 380], ['sidebar', 420], ['board', 760], ['board', 1280]] as const) {
-      await browser.load(`${base}/${page}?demo`, width, 900)
+    // One run per surface, looked at in each width (the review lays itself out by its own width).
+    for (const [page, widths] of [['sidebar', [300, 380, 420]], ['board', [760, 1280]]] as const) {
+      await browser.load(`${base}/${page}?demo`, widths[0], 900)
       await browser.eval(`document.querySelector('.triage-ai').click()`)
-      await sleep(700)
+      await until(browser, `!!document.querySelector('.triage-row[data-id="t-audit001"] .triage-actions')`)
       await browser.eval(`[...document.querySelectorAll('.triage-row[data-id="t-audit001"] button')].find((b) => b.firstChild.textContent.trim() === 'Accept').click()`)
-      await sleep(300)
-      const at = `${page} ${width} px`
-      assert.equal(await browser.eval(`document.documentElement.scrollWidth`), width, `${at}: no sideways scroll`)
-      const title = await browser.eval<{ top: number; bottom: number; height: number }>(box('.triage-head h2'))
-      const scope = await browser.eval<{ top: number; height: number }>(box('.triage-scope'))
-      const tools = await browser.eval<{ top: number }>(box('.triage-tools'))
-      const close = await browser.eval<{ top: number; right: number }>(`(() => { const b = [...document.querySelectorAll('.triage-head > .btn')].find((x) => x.textContent.startsWith('Close')); const r = b.getBoundingClientRect(); return { top: r.top, right: r.right } })()`)
-      assert.ok(title.height < 24, `${at}: the title on one line (${title.height} px)`)
-      assert.ok(scope.height < 20 && scope.top >= title.bottom - 1, `${at}: the scope on one line under the title`)
-      assert.ok(Math.abs(close.top - title.top) < 8 && close.right <= width, `${at}: Close beside the title`)
-      assert.ok(tools.top > scope.top, `${at}: the actions on a row of their own`)
-      const buttons = await browser.eval<number[]>(`[...document.querySelectorAll('.triage-head .btn, .triage-bar .btn, .triage-row .triage-actions .btn')].map((b) => b.getBoundingClientRect().height)`)
-      assert.ok(buttons.every((h) => h < 30), `${at}: no button wraps inside itself`)
-      const summary = await browser.eval<{ bottom: number; right: number }>(box('.triage-summary'))
-      const all = await browser.eval<{ top: number; left: number; right: number }>(box('.triage-bar .btn'))
-      assert.ok(all.right <= width && (all.left >= summary.right - 1 || all.top >= summary.bottom - 2), `${at}: Accept all shown beside the summary or under it`)
+      await until(browser, `!!document.querySelector('.triage-tools')`)
+      for (const width of widths) {
+        await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false })
+        await sleep(50)
+        const at = `${page} ${width} px`
+        assert.equal(await noSidewaysScroll(browser), true, `${at}: no sideways scroll`)
+        const title = await rectOf(browser, '.triage-head h2')
+        const scope = await rectOf(browser, '.triage-scope')
+        const tools = await rectOf(browser, '.triage-tools')
+        const close = await rectOf(browser, '.triage-head > .btn')
+        assert.ok(title.height < 24, `${at}: the title on one line (${title.height} px)`)
+        assert.ok(scope.height < 20 && scope.top >= title.bottom - 1, `${at}: the scope on one line under the title`)
+        assert.ok(Math.abs(close.top - title.top) < 8 && close.right <= width, `${at}: Close beside the title`)
+        assert.ok(tools.top > scope.top, `${at}: the actions on a row of their own`)
+        const buttons = await browser.eval<number[]>(`[...document.querySelectorAll('.triage-head .btn, .triage-bar .btn, .triage-row .triage-actions .btn')].map((b) => b.getBoundingClientRect().height)`)
+        assert.ok(buttons.every((h) => h < 30), `${at}: no button wraps inside itself`)
+        const summary = await rectOf(browser, '.triage-summary')
+        const all = await rectOf(browser, '.triage-bar .btn')
+        assert.ok(all.right <= width && (all.left >= summary.right - 1 || all.top >= summary.bottom - 2), `${at}: Accept all shown beside the summary or under it`)
+      }
     }
   } finally {
     await browser.close()
@@ -1260,8 +1273,7 @@ test('the board layout follows its width: stacked details at 700 px, docked at 1
     await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, modifiers })
     await sleep(150)
   }
-  const rect = (selector: string) => browser.eval<{ top: number; bottom: number; left: number; right: number; height: number }>(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height } })()`)
-  const noSidewaysScroll = () => browser.eval<boolean>(`document.documentElement.scrollWidth <= window.innerWidth && document.body.scrollWidth <= window.innerWidth`)
+  const rect = (selector: string) => rectOf(browser, selector)
   try {
     await browser.load(`${base}/board`, 700, 900)
     assert.deepEqual(await browser.eval(`[document.documentElement.classList.contains('adaptive'), document.documentElement.dataset.details, document.documentElement.hasAttribute('data-quick-inline')]`), [true, 'stacked', false])
@@ -1273,11 +1285,11 @@ test('the board layout follows its width: stacked details at 700 px, docked at 1
     const pane = await rect('.details')
     assert.ok(main.height > 150 && pane.height > 150, `${main.height} ${pane.height}`)
     assert.ok(pane.top >= main.bottom - 1, 'the details are below the list, not over it')
-    assert.equal(await noSidewaysScroll(), true)
+    assert.equal(await noSidewaysScroll(browser), true)
     // The board's five columns scroll inside the board, not the page.
     await browser.eval(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'Board').click()`)
     await sleep(100)
-    assert.equal(await noSidewaysScroll(), true)
+    assert.equal(await noSidewaysScroll(browser), true)
     assert.ok(await browser.eval<boolean>(`document.querySelector('.board').scrollWidth > document.querySelector('.board').clientWidth`), 'the columns scroll sideways inside the board')
     assert.equal(await browser.eval(`getComputedStyle(document.querySelector('.column')).minWidth`), '220px')
 
@@ -1298,7 +1310,7 @@ test('the board layout follows its width: stacked details at 700 px, docked at 1
     const wideMain = await rect('.main')
     const widePane = await rect('.details')
     assert.ok(widePane.left >= wideMain.right - 1 && Math.abs(widePane.right - widePane.left - 467) <= 2, `${widePane.left} ${widePane.right} ${wideMain.right}`)
-    assert.equal(await noSidewaysScroll(), true)
+    assert.equal(await noSidewaysScroll(browser), true)
 
     // The sidebar keeps its own narrow layout.
     await browser.load(`${base}/sidebar`, 380, 900)
@@ -1975,7 +1987,7 @@ test('the Triage with AI review by keys: move past decided rows, accept, edit wi
     assert.match(await row('t-plan'), /Deleted/)
 
     // U: Undo last triage, asked first; Esc says no, U again says yes.
-    assert.deepEqual((await keysOn('.triage-head kbd')).slice(-2), ['U', 'Esc'])
+    assert.deepEqual([...(await keysOn('.triage-head > .btn kbd')), ...(await keysOn('.triage-tools kbd')).slice(-1)], ['Esc', 'U'])
     await key('u')
     assert.match(await browser.eval<string>(`document.querySelector('.run-question')?.textContent ?? ''`), /Undo last triage\?/)
     await key('Escape')

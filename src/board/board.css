@@ -1630,24 +1630,16 @@ html.adaptive .column {
   color: var(--st-purple);
 }
 .triage-scope {
-  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .triage-tools {
-  order: 3;
   flex: 1 0 100%;
   display: flex;
   flex-wrap: wrap;
   gap: 2px 4px;
   margin-left: -8px;
-}
-.triage-head .btn,
-.triage-bar .btn,
-.triage-actions .btn {
-  white-space: nowrap;
-  flex: none;
 }
 .triage-summary {
   flex: 1 1 220px;
@@ -1927,8 +1919,14 @@ html.adaptive .column {
 .merge-row .changes:empty {
   display: none;
 }
+/* A task's source: cut short (in full in its tooltip) rather than broken or run past the row. */
 .merge-tasks .hint {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  vertical-align: bottom;
 }
 .merge-tasks {
   display: grid;
