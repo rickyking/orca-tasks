@@ -1,8 +1,8 @@
 #!/bin/sh
 # Renders the flyer (docs/flyer/flyer.html) to the plugin page's cover, docs/screenshots/cover.png,
 # at 1600 × 1000 in its light theme, and the plugin icon (assets/icon.svg) to assets/icon.png,
-# 256 × 256 on a transparent background. The flyer draws the icon too, so a new icon needs both. Needs Google Chrome or Chromium; set CHROME to its binary
-# when it is somewhere else.
+# 256 × 256 on a transparent background. The flyer draws the icon too, so a new icon needs both.
+# Needs Google Chrome or Chromium; set CHROME to its binary when it is somewhere else.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 chrome=${CHROME:-}
