@@ -7,7 +7,13 @@ import { DEFAULT_STATUSES, firstOfKind, isClosedKind, resolveStatus } from './st
 import { PRIORITIES, PROJECT_AGENTS, SCHEMA, SEND_TYPES, type Handoff, type ProjectAgent, type ProjectSend, type NewTask, type TaskStatus, type Priority, type SendType, type StatusDef, type Task, type LastTriage, type TaskFile, type TaskFilter, type TaskPatch, type View } from './types.ts'
 
 export class TaskInputError extends Error {
-  readonly code = 'invalid_params'
+  readonly code: string = 'invalid_params'
+}
+
+/** What the task cannot have now, though nothing in the request is wrong (a checkout with
+ *  uncommitted changes, or an agent at work in it): `conflict`, as the panel says it. */
+export class TaskConflictError extends TaskInputError {
+  override readonly code = 'conflict'
 }
 
 export function emptyFile(now: Date): TaskFile {

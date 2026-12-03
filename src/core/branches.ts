@@ -6,6 +6,7 @@
 // The worker and the CLI read; the pure parts are tested in branches.test.ts.
 
 import { execFile } from 'node:child_process'
+import { OR_NEW_WORKTREE } from './project-send.ts'
 
 export interface GitRun {
   code: number
@@ -119,26 +120,28 @@ export function branchUnavailable(project: string, bases: Bases, checkout: strin
 }
 
 /** A branch in place, planned and checked as far as `git` can from here: the base (`asked`, else
- *  the one remembered while it exists, else dev, else the default branch), and a free branch
- *  name; or why not: the base does not exist, or the checkout has uncommitted changes (tracked
- *  files; untracked ones do not count). The worker and the CLI phrase nothing of their own. */
+ *  the one remembered while it exists, else dev, else the default branch) and a free branch
+ *  name, with `problem` when it cannot start: the base does not exist, or the checkout has
+ *  uncommitted changes (tracked files; untracked ones do not count). The worker and the CLI
+ *  phrase nothing of their own; a dry run shows the problem with the rest. */
 export async function planInPlace(
   run: RunGit,
   project: { name: string; path: string | null; hostId: string | null },
   name: string,
   asked: string | undefined,
   remembered: string | null | undefined
-): Promise<{ base: string; branch: string } | { problem: 'base' | 'dirty'; text: string }> {
+): Promise<{ base: string; branch: string; problem: { kind: 'base' | 'dirty'; text: string } | null }> {
   const local = isLocalProject(project)
   const [{ bases, taken }, changes] = await Promise.all([readBases(run, project), local ? uncommittedChanges(run, project.path) : null])
   const base = asked ?? chooseBase(bases, remembered)
+  const plan = { base, branch: freeBranch(name, taken) }
   if (bases.read && !bases.branches.includes(base)) {
     const offered = bases.branches.length > 0 ? `; it has ${bases.branches.join(' and ')}` : ''
-    return { problem: 'base', text: `${project.name} has no ${base || 'main or dev'} branch${offered}` }
+    return { ...plan, problem: { kind: 'base', text: `${project.name} has no ${base || 'main or dev'} branch${offered}.` } }
   }
   if (changes && changes.length > 0) {
     const more = changes.length > 3 ? ` and ${changes.length - 3} more` : ''
-    return { problem: 'dirty', text: `${project.name}'s checkout has uncommitted changes (${changes.slice(0, 3).join(', ')}${more}). Commit or stash them yourself first, or send the task in a new worktree.` }
+    return { ...plan, problem: { kind: 'dirty', text: `${project.name}'s checkout has uncommitted changes (${changes.slice(0, 3).join(', ')}${more}). Commit or stash them yourself first, ${OR_NEW_WORKTREE}` } }
   }
-  return { base, branch: freeBranch(name, taken) }
+  return { ...plan, problem: null }
 }

@@ -57,14 +57,17 @@ test('the CLI starts the agent in the checkout with orca agent launch and record
   const calls: string[][] = []
   const run = async (a: readonly string[]): Promise<OrcaRun> => {
     calls.push([...a])
-    const result = a[0] === 'worktree' ? { worktree: { id: 'repo-web::/p/web', displayName: 'online-store' } } : { outcome: { kind: 'terminal', handle: 'term_4' } }
+    const result = a[0] === 'worktree' ? { worktree: { id: 'repo-web::/p/web', displayName: 'online-store' } } : a[1] === 'list' ? { agents: [{ state: 'done' }] } : { outcome: { kind: 'terminal', handle: 'term_4' } }
     return { code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' }
   }
   const send = await launchInCheckoutWithCli(run, { task, project: { name: 'online-store', id: 'p-web', path: '/p/web' }, agent: 'codex', base: 'main', branch: 'fix-the-login-bug-2ec2', by: 'cli', now: () => NOW })
   assert.deepEqual(calls[0], ['worktree', 'show', '--worktree', 'path:/p/web', '--json'])
-  assert.deepEqual([calls[1].slice(0, 6), calls[1].at(-1)], [['agent', 'launch', '--agent', 'codex', '--worktree', 'path:/p/web'], '--json'])
+  assert.deepEqual(calls[1], ['agent', 'list', '--worktree', 'path:/p/web', '--json'], 'is an agent at work there?')
+  assert.deepEqual([calls[2].slice(0, 6), calls[2].at(-1)], [['agent', 'launch', '--agent', 'codex', '--worktree', 'path:/p/web'], '--json'])
   assert.deepEqual(send, { project: 'online-store', project_id: 'p-web', workspace_id: 'repo-web::/p/web', workspace_name: 'online-store', terminal_id: 'term_4', agent: 'codex', sent_at: NOW.toISOString(), by: 'cli', mode: 'branch', branch: 'fix-the-login-bug-2ec2', base: 'main' })
   const noCheckout = async (): Promise<OrcaRun> => ({ code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'not_found', message: 'no worktree at /p/web' } }), stderr: '' })
+  const busy = async (a: readonly string[]): Promise<OrcaRun> => ({ code: 0, stdout: JSON.stringify({ ok: true, result: a[0] === 'worktree' ? { worktree: { id: 'repo-web::/p/web', displayName: 'online-store' } } : { agents: [{ state: 'done' }, { state: 'waiting' }] } }), stderr: '' })
+  await assert.rejects(launchInCheckoutWithCli(busy, { task, project: { name: 'online-store', id: 'p-web', path: '/p/web' }, agent: 'codex', base: 'main', branch: 'b', by: 'cli' }), /^Error: An agent is at work in online-store's checkout \(online-store\); let it finish, or send the task in a new worktree\.$/)
   await assert.rejects(launchInCheckoutWithCli(noCheckout, { task, project: { name: 'online-store', id: 'p-web', path: '/p/web' }, agent: 'codex', base: 'main', branch: 'b', by: 'cli' }), /orca worktree show path:\/p\/web failed: no worktree at \/p\/web/)
 })
 

@@ -2,6 +2,7 @@
 // what `git` says about a checkout.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { busyCheckout } from './project-send.ts'
 import { basesOf, branchUnavailable, chooseBase, freeBranch, isLocalProject, planInPlace, readBases, readRefs, uncommittedChanges, UNREAD, type RunGit } from './branches.ts'
 
 test('the bases: the default branch first, then dev; only those that exist; dev is where it starts', () => {
@@ -59,12 +60,19 @@ test('git runs only for a project on this computer; why a project cannot take a 
   assert.equal(branchUnavailable('web', UNREAD, 'web'), null)
 })
 
+test('a checkout with an agent at work in it (working, or waiting for a person) takes no branch in place', () => {
+  const text = "An agent is at work in web's checkout (web - main); let it finish, or send the task in a new worktree."
+  for (const state of ['working', 'permission', 'blocked', 'waiting']) assert.equal(busyCheckout('web', 'web - main', ['done', state]), text, state)
+  assert.equal(busyCheckout('web', 'web - main', ['done', 'active', 'inactive', null, undefined]), null)
+  assert.equal(busyCheckout('web', 'web - main', []), null, 'no agent there')
+})
+
 test('a branch in place, planned: the base, a free name; or no such base, or uncommitted changes (at most three named)', async () => {
   const git = (dirty: string[]): RunGit => async (_cwd, args) =>
     args[0] === 'for-each-ref' ? { code: 0, stdout: 'refs/heads/main \nrefs/heads/dev \nrefs/heads/fix-2ec2 \n', stderr: '' } : { code: 0, stdout: dirty.map((f) => ` M ${f}`).join('\n'), stderr: '' }
   const web = { name: 'web', path: '/p/web', hostId: 'local' }
-  assert.deepEqual(await planInPlace(git([]), web, 'fix-2ec2', undefined, 'main'), { base: 'main', branch: 'fix-2ec2-2' })
-  assert.deepEqual(await planInPlace(git([]), web, 'fix-2ec2', 'release', null), { problem: 'base', text: 'web has no release branch; it has main and dev' })
-  assert.deepEqual(await planInPlace(git(['a', 'b', 'c', 'd', 'e']), web, 'x', undefined, null), { problem: 'dirty', text: "web's checkout has uncommitted changes (a, b, c and 2 more). Commit or stash them yourself first, or send the task in a new worktree." })
-  assert.deepEqual(await planInPlace(git(['a']), { ...web, hostId: 'ssh:box' }, 'x', 'release', null), { base: 'release', branch: 'x' }, 'another host: nothing checked here, the agent checks')
+  assert.deepEqual(await planInPlace(git([]), web, 'fix-2ec2', undefined, 'main'), { base: 'main', branch: 'fix-2ec2-2', problem: null })
+  assert.deepEqual(await planInPlace(git([]), web, 'fix-2ec2', 'release', null), { base: 'release', branch: 'fix-2ec2-2', problem: { kind: 'base', text: 'web has no release branch; it has main and dev.' } }, 'the plan comes too, for a dry run')
+  assert.deepEqual(await planInPlace(git(['a', 'b', 'c', 'd', 'e']), web, 'x', undefined, null), { base: 'dev', branch: 'x', problem: { kind: 'dirty', text: "web's checkout has uncommitted changes (a, b, c and 2 more). Commit or stash them yourself first, or send the task in a new worktree." } })
+  assert.deepEqual(await planInPlace(git(['a']), { ...web, hostId: 'ssh:box' }, 'x', 'release', null), { base: 'release', branch: 'x', problem: null }, 'another host: nothing checked here, the agent checks')
 })

@@ -285,8 +285,9 @@ first prompt is the task. **Work in** says where:
   prints anything, stop and report the changed files. Then `git switch <base>`, `git pull
   --ff-only` (if that fails, say so and go on from the local base) and `git switch -c <branch>`.
   When a branch of that name exists (locally or on origin), the plugin picks `<name>-2` (and so
-  on). While an agent is at work in the checkout (working, or waiting for your permission), the
-  panel refuses a send in place there, so that agent's branch is not switched away under it. For a project on
+  on). While an agent is at work in the checkout (working, or waiting for your permission), a
+  send in place there is refused, from the panel and the CLI alike, so that agent's branch is not
+  switched away under it. For a project on
   another host (SSH, a paired server) the plugin cannot run `git` there: it offers main and dev,
   checks nothing, and the agent stops if the base is missing or the checkout is not clean. It
   needs a workspace for the checkout in Orca: when Orca has none (only worktrees are open),
@@ -338,11 +339,14 @@ them for one send.
   `orca worktree create --project <project> --name <name> --agent <agent> --prompt <the task>
   --no-parent` (`--open` adds `--activate`) and records the workspace the same way. With `--mode
   branch` it checks the checkout with `git` as the worker does, finds its workspace with `orca
-  worktree show --worktree path:<folder>` and runs `orca agent launch --agent <agent> --worktree
-  path:<folder> --prompt <the task>` (`--open` adds `--focus`). Without `--mode` and `--base`, it
+  worktree show --worktree path:<folder>`, asks `orca agent list --worktree path:<folder>` whether
+  an agent is at work there (working, blocked or waiting), and runs `orca agent launch --agent
+  <agent> --worktree path:<folder> --prompt <the task>` (`--open` adds `--focus`). Without `--mode` and `--base`, it
   takes what the panel last chose for the task's project (`send-prefs.json`), else a new worktree
   and dev; the CLI does not change what is remembered. A refused send (no such base, uncommitted
-  changes) exits 2.
+  changes, an agent at work in the checkout) exits 2. `--dry-run` shows what would refuse it now
+  (`refused` in JSON, null when nothing would) beside the branch and the prompt, and exits 0; it
+  asks Orca nothing, so an agent at work there shows only when you send.
 
 ### Merging
 

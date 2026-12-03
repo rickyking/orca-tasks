@@ -111,6 +111,20 @@ export function sendPlaceWords(send: Pick<ProjectSend, 'workspace_name' | 'mode'
   return send.mode === 'branch' ? `branch ${send.branch} off ${send.base} in ${send.workspace_name}` : `workspace ${send.workspace_name}`
 }
 
+/** How a refused branch in place ends: what to do instead. */
+export const OR_NEW_WORKTREE = 'or send the task in a new worktree.'
+
+/** Agent states that mean an agent is at work in a workspace: working, or waiting for a person
+ *  (`permission` as `workspace.list` says it, `blocked` or `waiting` as `orca agent list` does). */
+const AT_WORK = new Set(['working', 'permission', 'blocked', 'waiting'])
+
+/** Why a branch in place cannot start in the checkout now, or null: an agent at work there, whose
+ *  branch would be switched away under it. `states` are what Orca says of the workspace or of
+ *  each agent in it. The worker and the CLI both ask this. */
+export function busyCheckout(project: string, checkout: string, states: readonly unknown[]): string | null {
+  return states.some((s) => typeof s === 'string' && AT_WORK.has(s)) ? `An agent is at work in ${project}'s checkout (${checkout}); let it finish, ${OR_NEW_WORKTREE}` : null
+}
+
 /** What an agent in a workspace is doing, as `workspace.list` with `includeStatus` says. */
 export interface WorkspaceStatus {
   /** `working`, `permission` (waiting for the person to allow something), `done`, `active` (open,

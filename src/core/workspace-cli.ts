@@ -5,7 +5,8 @@
 // Orca's host API instead.
 
 import { BotError, type RunOrca } from './bots.ts'
-import { projectPrompt, workspaceName } from './project-send.ts'
+import { TaskConflictError } from './tasks.ts'
+import { busyCheckout, projectPrompt, workspaceName } from './project-send.ts'
 import type { ProjectAgent, ProjectSend, Task } from './types.ts'
 
 function record(value: unknown): Record<string, unknown> {
@@ -81,13 +82,20 @@ export async function launchInCheckoutWithCli(run: RunOrca, options: CliInPlaceO
   const shown = await orcaJson(run, ['worktree', 'show', '--worktree', where, '--json'], `orca worktree show ${where}`)
   const checkout = record(shown.worktree ?? shown)
   if (typeof checkout.id !== 'string') throw new BotError('orca_failed', `Orca has no workspace for ${options.project.name}'s own checkout (${options.project.path})`)
+  const name = typeof checkout.displayName === 'string' && checkout.displayName !== '' ? checkout.displayName : options.project.name
+  // No second agent where one is at work: its branch would be switched away under it. When Orca
+  // cannot say, the send fails with what it said, rather than start one anyway.
+  const listed = await orcaJson(run, ['agent', 'list', '--worktree', where, '--json'], `orca agent list --worktree ${where}`)
+  const agents = (Array.isArray(listed.agents) ? listed.agents : []).map(record).filter((a) => a.worktreeId === undefined || a.worktreeId === checkout.id)
+  const busy = busyCheckout(options.project.name, name, agents.map((a) => a.state))
+  if (busy) throw new TaskConflictError(busy)
   const sentAt = now()
   const launched = await orcaJson(run, agentLaunchArgs(options), 'orca agent launch')
   return {
     project: options.project.name,
     project_id: options.project.id,
     workspace_id: checkout.id,
-    workspace_name: typeof checkout.displayName === 'string' && checkout.displayName !== '' ? checkout.displayName : options.project.name,
+    workspace_name: name,
     terminal_id: terminalOf(launched),
     agent: options.agent,
     sent_at: sentAt.toISOString(),

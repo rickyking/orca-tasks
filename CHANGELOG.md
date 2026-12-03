@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.2
+
+**The CLI refuses a branch in place where an agent is at work, as the panel does**
+
+Updating does not ask you to approve the plugin again: the manifest changes only its version.
+The task file keeps its format.
+
+- **`orca-tasks send <id> --to-project --mode branch`** asks Orca which agents are in the
+  project's checkout (`orca agent list --worktree path:<folder>`) and refuses, with the panel's
+  words, when one is working or waiting for you, instead of starting a second agent that would
+  switch the first one's branch away. It exits 2, as for the other refusals, and JSON names it
+  `conflict`, as the panel does (also for uncommitted changes). The panel and the CLI share the
+  check. When Orca cannot list the agents there, the send fails with what Orca said rather than
+  start one anyway.
+- **The panel** says why when it cannot read Orca's workspaces, instead of telling you to open a
+  project that is already open.
+- **`--dry-run` previews a refusal** (no such base, uncommitted changes) beside the branch and
+  the prompt, and exits 0, instead of failing with no preview; JSON has `refused` (null when
+  nothing would refuse it). A dry run still asks Orca nothing.
+- Tests: the check on each agent state; the CLI refusing a busy checkout before any launch; a dry
+  run on a checkout with changes.
 ## 1.1.1
 
 **A click on the status bar item shows Agent Tasks itself**
