@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { keyAction, moveCursor, shortcutList, type KeyPress, type KeyScreen } from './keys.ts'
 
-const SCREEN: KeyScreen = { sidebar: false, menu: false, help: false, form: null, suggestions: false, triage: false, draft: false, armed: false, details: false, settings: false, picked: false }
+const SCREEN: KeyScreen = { sidebar: false, menu: false, help: false, form: null, triage: false, draft: false, armed: false, details: false, settings: false, picked: false }
 const press = (key: string, more: Partial<KeyPress> = {}): KeyPress => ({ key, meta: false, ctrl: false, alt: false, shift: false, target: 'page', ...more })
 const act = (key: string, more: Partial<KeyPress> = {}, screen: Partial<KeyScreen> = {}) => keyAction(press(key, more), { ...SCREEN, ...screen })
 
@@ -28,6 +28,9 @@ test('keys on the page: move, open, tick, add, search, view, help', () => {
   assert.equal(act('/', {}, { sidebar: true }).action, 'quick-add', 'the sidebar has none: / adds')
   assert.equal(act('v').action, 'toggle-view')
   assert.equal(act('v', {}, { sidebar: true }).action, 'none', 'the sidebar is always a list')
+  assert.equal(act('o').action, 'toggle-order', 'O: manual or smart order')
+  assert.equal(act('o', {}, { sidebar: true }).action, 'toggle-order', 'in the sidebar too')
+  assert.equal(act('O', { shift: true }).action, 'none')
   assert.equal(act('?', { shift: true }).action, 'help')
   assert.equal(act('q').action, 'none')
   assert.equal(act('ArrowLeft').action, 'none')
@@ -58,8 +61,6 @@ test('Esc closes from the top down: menu, shortcuts, form, details, Statuses, pi
   assert.equal(act('Escape', {}, { ...all, menu: false }).action, 'close-help')
   assert.equal(act('Escape', {}, { ...all, menu: false, help: false }).action, 'close-form')
   assert.equal(act('Escape', {}, { form: 'merge', details: false }).action, 'close-form', 'the merge confirm step')
-  assert.equal(act('Escape', {}, { form: 'merge', suggestions: true }).action, 'close-form', 'a suggestion opened in the merge step: the step first')
-  assert.equal(act('Escape', {}, { suggestions: true, details: true }).action, 'close-suggestions', 'then the suggestions')
   assert.equal(act('Escape', {}, { details: true, settings: true, picked: true }).action, 'close-details')
   assert.equal(act('Escape', {}, { settings: true, picked: true }).action, 'close-settings')
   assert.equal(act('Escape', {}, { triage: true, confirming: true }).action, 'keep-task', 'a review row asking "Delete …?": No first')

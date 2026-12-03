@@ -51,9 +51,11 @@ declare module 'node:path' {
 
 declare module 'node:url' {
   export function fileURLToPath(url: string): string
+  export function pathToFileURL(path: string): { href: string }
 }
 
 declare module 'node:child_process' {
+  export function execFileSync(file: string, args: readonly string[], options: { cwd?: string; encoding?: 'utf8' }): string
   export function execFile(
     file: string,
     args: readonly string[],

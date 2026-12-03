@@ -3,13 +3,13 @@
 // the worker uses (no files, no Orca). Every request is recorded in `window.__calls`.
 
 import { floatingMessage, type FloatingBoards } from '../../core/board-place.ts'
-import { mergeTasks } from '../../core/merge.ts'
+import { applyMergeItem, mergeTasks } from '../../core/merge.ts'
 import { dropOrder } from '../../core/sections.ts'
 import { jsonProblem } from '../../core/send-input.ts'
 import { applyStatusOp, DEFAULT_STATUSES, type StatusOp } from '../../core/statuses.ts'
 import { emptyHistory, nextStep, putBack, readHistory, recorded, stepped, type ListHistory } from '../../core/list-history.ts'
 import { currentStatus, keepTriageEntry, makeTask, patchTask, restateTask, restoreEntries } from '../../core/tasks.ts'
-import { appliedPatch, emptyReview, markApplied, markRestored, patchReview, redoPatch, reviewOf, triageNote, undoPatch, withTriageNote, type ReviewPatch, type TriageItem, type TriageResult, type TriageReview } from '../../core/triage-view.ts'
+import { appliedPatch, emptyReview, markApplied, markRestored, mergeKey, patchReview, redoPatch, reviewOf, triageNote, undoEntries, undoPatch, withTriageNote, type MergeOutcome, type ReviewPatch, type TidyMerge, type TriageItem, type TriageResult, type TriageReview } from '../../core/triage-view.ts'
 import type { LastTriage, StatusDef, Task, TaskPatch } from '../../core/types.ts'
 import { DEMO_NOW, DEMO_PROJECTS, DEMO_TODAY, demoData } from './demo-data.ts'
 
@@ -125,7 +125,7 @@ async function finishRun(): Promise<TriageResult> {
     throw Object.assign(new Error('Claude Code did not answer within 180 s. Try again (with fewer open tasks it is quicker).'), { code: 'timeout' })
   }
   const state = run.state
-  triageFile = { run: `run-${tick}`, run_date: DEMO ? DEMO_TODAY : '2026-11-24', status: { id: state, name: statuses.find((x) => x.id === state)?.name ?? state }, suggestions: triageSuggestions(state) as TriageResult['suggestions'], warnings: DEMO ? [] : ['t-madeup: Unknown task id t-madeup: dropped.'], considered: tasks.filter((t) => t.state === state).length, batches: 1, agent: 'Claude Code', review: emptyReview(true) }
+  triageFile = { run: `run-${tick}`, run_date: DEMO ? DEMO_TODAY : '2026-11-24', status: { id: state, name: statuses.find((x) => x.id === state)?.name ?? state }, suggestions: triageSuggestions(state) as TriageResult['suggestions'], merges: duplicateGroups(), warnings: DEMO ? [] : ['t-madeup: Unknown task id t-madeup: dropped.'], considered: tasks.filter((t) => t.state === state).length, batches: 1, agent: 'Claude Code', review: emptyReview(true) }
   keep()
   triageChanged()
   return triageFile as TriageResult
@@ -136,13 +136,21 @@ async function finishRun(): Promise<TriageResult> {
 const stubFile = () => ({ tasks, statuses }) as Parameters<typeof restoreEntries>[0]
 
 /** What TaskStore.applyTriage does to the tasks, without the file. */
-function applyItems(run: string, runDate: string, items: readonly TriageItem[]): { applied: Task[]; done: Task[]; deleted: Task[]; skipped: { id: string; reason: string }[] } {
+function applyItems(run: string, runDate: string, items: readonly TriageItem[]): { applied: Task[]; done: Task[]; deleted: Task[]; merges: (MergeOutcome & { keeper: Task })[]; skipped: { id: string; reason: string }[] } {
   const applied: Task[] = []
   const done: Task[] = []
   const deleted: Task[] = []
+  const merges: (MergeOutcome & { keeper: Task })[] = []
   const skipped: { id: string; reason: string }[] = []
   const entries = lastTriage?.run === run ? [...lastTriage.entries] : []
   for (const item of items) {
+    if (item.merge) {
+      // The store's own code, on the stand-in's tasks.
+      const outcome = applyMergeItem(stubFile(), item.id, item.merge, entries, stamp())
+      if ('reason' in outcome) skipped.push({ id: item.id, reason: outcome.reason })
+      else merges.push(outcome)
+      continue
+    }
     const at = tasks.findIndex((t) => t.id === item.id)
     const was = tasks[at]
     try {
@@ -160,7 +168,7 @@ function applyItems(run: string, runDate: string, items: readonly TriageItem[]):
         const when = stamp()
         tasks[at] = patchTask(was, { done_at: when.toISOString() }, when, [], statuses)
         done.push(tasks[at])
-      } else {
+      } else if (item.changes) {
         tasks[at] = patchTask(was, { ...item.changes, notes: withTriageNote(was.notes, triageNote(item.changes, statuses, runDate)) }, stamp(), [], statuses)
         applied.push(tasks[at])
       }
@@ -169,8 +177,8 @@ function applyItems(run: string, runDate: string, items: readonly TriageItem[]):
       skipped.push({ id: item.id, reason: (error as Error).message })
     }
   }
-  if (applied.length || done.length || deleted.length) lastTriage = { run, entries }
-  return { applied, done, deleted, skipped }
+  if (applied.length || done.length || deleted.length || merges.length) lastTriage = { run, entries }
+  return { applied, done, deleted, merges, skipped }
 }
 
 function changeReview(run: string, patch: (review: TriageReview) => ReviewPatch): TriageReview | null {
@@ -187,6 +195,22 @@ function triageChanged(): void {
   setTimeout(() => (listeners.get('tasks.triageChanged') ?? []).forEach((fn) => fn({})), 0)
 }
 
+/** The duplicates Claude Code would find among the open tasks: made up here, in the shape the
+ *  worker answers. Outside the demo only when a test asks (`window.__merges`). */
+function duplicateGroups(): TidyMerge[] {
+  const groups: [string[], string, number][] = DEMO
+    ? [
+        [['t-tls00001', 't-tlsdup01'], 'Both renew the same certificate; the alert email is the second copy.', 0.91],
+        [['t-reply001', 't-replydu1'], 'Both answer Alice about the launch date, from mail and from chat.', 0.84]
+      ]
+    : w.__merges
+      ? [[['t-memo', 't-plan'], 'Both are about sending the board the Q4 memo.', 0.88]]
+      : []
+  return groups
+    .filter(([ids]) => ids.every((id) => tasks.some((t) => t.id === id)))
+    .map(([ids, reason, confidence]) => ({ key: mergeKey(ids[0]), ids, keep: ids[0], reason, confidence, based_on: Object.fromEntries(ids.map((id) => [id, tasks.find((t) => t.id === id)?.updated_at ?? ''])) }))
+}
+
 /** What Claude Code would suggest for the To Do tasks: made up here, in the shape the worker answers. */
 function triageSuggestions(state: string) {
   const plan: Record<string, Record<string, unknown>> = DEMO
@@ -196,7 +220,7 @@ function triageSuggestions(state: string) {
         't-reply001': { changes: { start: '2026-11-25' }, reason: 'Overdue reply; start Wed 2026-11-25, the first free morning.', confidence: 0.88 },
         't-roadmap1': { changes: { start: '2026-11-25', due: '2026-11-26' }, due_from: 'Comments due before the Thursday call', reason: 'The notes ask for comments before the Thursday call (Thu 2026-11-26).', confidence: 0.81 },
         't-tls00001': { changes: { priority: 'high' }, reason: 'An expiring certificate takes the site down; due Mon 2026-11-30.', confidence: 0.9 },
-        't-launch01': { changes: {}, duplicates: ['t-roadmap1'], reason: 'Overlaps with the roadmap review; check before planning twice.', confidence: 0.55 },
+        't-launch01': { changes: { priority: 'medium' }, reason: 'Starts after the December freeze; nothing presses before then.', confidence: 0.55 },
         't-scratch1': { changes: {}, delete_reason: 'An empty test task: its title is "test" and it has no notes.', reason: 'Not a real task.', confidence: 0.82 }
       }
     : {
@@ -320,23 +344,6 @@ const handlers: Record<string, (input: never) => unknown> = {
     changed()
     return plan
   },
-  // As the worker answers once Claude Code has read the open tasks; `window.__suggestMode =
-  // 'missing'` answers as when Claude Code is not installed.
-  'tasks.suggestMerges': async () => {
-    await new Promise((resolve) => setTimeout(resolve, 250))
-    if (w.__suggestMode === 'missing') throw Object.assign(new Error('Claude Code (the claude command) was not found. Install Claude Code (npm install -g @anthropic-ai/claude-code), sign in once with `claude`, and try again.'), { code: 'unavailable' })
-    return {
-      suggestions: [
-        { ids: ['t-memo', 't-plan'], keep: 't-memo', reason: 'Both are about sending the board the Q4 memo', confidence: 0.88 },
-        { ids: ['t-alice', 't-pack'], keep: 't-alice', reason: 'Both wait on the same reply', confidence: 0.6 }
-      ],
-      considered: 5,
-      leftOut: 0,
-      hidden: 0,
-      agent: 'Claude Code'
-    }
-  },
-  'tasks.dismissMerge': () => ({ dismissed: true }),
   // As the worker answers once Claude Code has triaged the status; `window.__triageMode` is
   // 'missing' (not installed), 'timeout', or 'slow' (until cancelled); `window.__triageDelay` ms.
   'tasks.suggestTriage': async (input: { state?: string | null }) => {
@@ -349,7 +356,7 @@ const handlers: Record<string, (input: never) => unknown> = {
   // The run going (or the one kept), never a run of its own.
   'tasks.awaitTriage': async () => {
     if (triageRunning) return finishRun()
-    if (!triageFile) throw new Error('Triage with AI: there is no run to show.')
+    if (!triageFile) throw new Error('Tidy up with AI: there is no run to show.')
     return triageFile
   },
   'tasks.triageState': () => ({ running: triageRunning ? { state: triageRunning.state, batch: 1, batches: 1, started: triageRunning.started } : null, last: triageFile }),
@@ -391,12 +398,11 @@ const handlers: Record<string, (input: never) => unknown> = {
     let kept: { id: string; reason: string }[] = []
     if (action.items.length) {
       // As TaskStore.undoTriageItems: a task with nothing to put back is kept as it is.
-      const ids = action.items.map((i) => i.id)
       const entries = lastTriage?.run === input.run ? lastTriage.entries : []
-      const picked = entries.filter((e) => ids.includes(e.id))
+      const { picked, kept: left } = undoEntries(tasks, entries, action.items)
       ;({ restored, kept } = restoreEntries(stubFile(), picked))
-      kept = [...kept, ...ids.filter((id) => !picked.some((e) => e.id === id)).map((id) => ({ id, reason: 'its change was undone already' }))]
-      const rest = entries.filter((e) => !ids.includes(e.id))
+      kept = [...kept, ...left]
+      const rest = entries.filter((e) => !picked.includes(e))
       if (picked.length) lastTriage = rest.length ? { run: input.run, entries: rest } : null
     }
     const review = changeReview(input.run, (r) => undoPatch(r, action, kept.map((k) => k.id)))

@@ -16,10 +16,10 @@ import { localDay, localTime } from './dates.ts'
 import { parseLines } from './line.ts'
 import { canonicalProject, type OrcaProject } from './projects.ts'
 import { applyStatusOp, normalizeStatuses, type StatusOp } from './statuses.ts'
-import { keeperOf, mergeTasks, type MergeChoices } from './merge.ts'
+import { applyMergeItem, keeperOf, mergeTasks, type MergeChoices } from './merge.ts'
 import { readJson, writeJson } from './json-file.ts'
 import { LIST_HISTORY_FILE, putBack, readHistory, type ListHistory } from './list-history.ts'
-import { changesProblem, triageNote, withTriageNote, type TriageItem } from './triage-view.ts'
+import { changesProblem, triageNote, undoEntries, withTriageNote, type MergeOutcome, type TriageItem } from './triage-view.ts'
 import { emptyFile, filterTasks, findTask, isClosed, makeTask, newId, normalizeTask, patchTask, restateTask, keepTriageEntry, restoreEntries, sourcesOf, fitStart, storedTask, TaskInputError } from './tasks.ts'
 import { SCHEMA, type LastTriage, type Handoff, type NewTask, type ProjectSend, type StatusDef, type Task, type TaskFile, type TaskFilter, type TaskPatch } from './types.ts'
 
@@ -427,23 +427,32 @@ export class TaskStore {
   }
 
   /**
-   * Applies accepted AI triage suggestions (core/ai-triage.ts) in one write, each as an edit would
-   * (patchTask), with a line in the task's notes saying what AI triage changed. A task that is gone,
+   * Applies accepted Tidy up with AI suggestions (core/ai-triage.ts) in one write, each as an edit
+   * would (patchTask), with a line in the task's notes saying what it changed. A task that is gone,
    * changed after the suggestion (`based_on`), or whose change does not fit (a start after its due)
    * is skipped with the reason; the rest apply. A `done` item marks its task done as `orca-tasks
-   * done` does; a `delete` item deletes it as `orca-tasks rm` does. What they were before is kept so `undoTriage`
-   * puts them back: accepting more of the same run adds to that.
+   * done` does; a `delete` item deletes it as `orca-tasks rm` does; a `merge` item merges a
+   * duplicate group as `orca-tasks merge` does (then marks the kept task done, or instead deletes
+   * the others, as its mode says). What they were before is kept so `undoTriage` puts them back:
+   * accepting more of the same run adds to that.
    */
-  async applyTriage(run: string, items: readonly TriageItem[], runDate: string): Promise<{ applied: Task[]; done: Task[]; deleted: Task[]; skipped: { id: string; reason: string }[] }> {
+  async applyTriage(run: string, items: readonly TriageItem[], runDate: string): Promise<{ applied: Task[]; done: Task[]; deleted: Task[]; merges: (MergeOutcome & { keeper: Task })[]; skipped: { id: string; reason: string }[] }> {
     const orca = await Promise.resolve(this.orcaProjects()).catch(() => [] as readonly OrcaProject[])
     return this.mutate((file) => {
       const statuses = file.statuses ?? normalizeStatuses(undefined)
       const applied: Task[] = []
       const done: Task[] = []
       const deleted: Task[] = []
+      const merges: (MergeOutcome & { keeper: Task })[] = []
       const skipped: { id: string; reason: string }[] = []
       const entries = file.last_triage?.run === run ? [...file.last_triage.entries] : []
       for (const item of items) {
+        if (item.merge) {
+          const outcome = applyMergeItem(file, item.id, item.merge, entries, this.now())
+          if ('reason' in outcome) skipped.push({ id: item.id, reason: outcome.reason })
+          else merges.push(outcome)
+          continue
+        }
         const task = file.tasks.find((t) => t.id === item.id)
         if (!task) {
           skipped.push({ id: item.id, reason: 'it was deleted' })
@@ -491,9 +500,9 @@ export class TaskStore {
         keepTriageEntry(entries, { id: task.id, at: next.updated_at, before: task })
         applied.push(next)
       }
-      if (applied.length === 0 && done.length === 0 && deleted.length === 0) return { result: { applied, done, deleted, skipped }, write: false as const }
+      if (applied.length === 0 && done.length === 0 && deleted.length === 0 && merges.length === 0) return { result: { applied, done, deleted, merges, skipped }, write: false as const }
       file.last_triage = { run, entries }
-      return { applied, done, deleted, skipped }
+      return { applied, done, deleted, merges, skipped }
     })
   }
 
@@ -518,33 +527,32 @@ export class TaskStore {
     await writeJson(join(this.home, LIST_HISTORY_FILE), history)
   }
 
-  /** Undoes the latest accepted AI triage: puts each task it changed back as it was, and each task
-   *  it deleted back at its place, except a task deleted or changed since (named in `kept`). */
+  /** Undoes the latest accepted Tidy up with AI: puts each task it changed back as it was, and each
+   *  task it deleted back at its place, except a task deleted or changed since (named in `kept`). */
   async undoTriage(): Promise<{ run: string; restored: Task[]; kept: { id: string; reason: string }[] }> {
     return this.mutate((file) => {
       const last = file.last_triage
-      if (!last || !Array.isArray(last.entries) || last.entries.length === 0) throw new TaskInputError('there is no AI triage to undo')
+      if (!last || !Array.isArray(last.entries) || last.entries.length === 0) throw new TaskInputError('there is no Tidy up with AI change to undo')
       file.last_triage = null
       return { run: last.run, ...restoreEntries(file, last.entries) }
     })
   }
 
-  /** Undoes one action of the last accepted AI triage (⌘Z in the review): puts the tasks `ids`
-   *  of `run` back as they were before it, as undoTriage does, and leaves the run's other changes
-   *  for Undo last triage. */
-  async undoTriageItems(run: string, ids: readonly string[]): Promise<{ run: string; restored: Task[]; kept: { id: string; reason: string }[] }> {
+  /** Undoes one action of the last accepted Tidy up with AI (⌘Z in the review): puts the tasks of
+   *  `items` (of `run`) back as they were before it, as undoTriage does, and leaves the run's other
+   *  changes for Undo last tidy-up. A duplicate group goes back whole or not at all: when one of
+   *  its tasks cannot be put back, none of them is. `kept` names items by their id (a group by its
+   *  row's key). */
+  async undoTriageItems(run: string, items: readonly TriageItem[]): Promise<{ run: string; restored: Task[]; kept: { id: string; reason: string }[] }> {
     return this.mutate((file) => {
       const last = file.last_triage
       const entries = last?.run === run && Array.isArray(last.entries) ? last.entries : []
-      const picked = entries.filter((e) => ids.includes(e.id))
-      // A task with nothing to put back (undone already, by Undo last triage or another run) is
-      // left as it is.
-      const gone = ids.filter((id) => !picked.some((e) => e.id === id)).map((id) => ({ id, reason: 'its change was undone already' }))
-      if (picked.length === 0) return { result: { run, restored: [] as Task[], kept: gone }, write: false as const }
-      const rest = entries.filter((e) => !ids.includes(e.id))
+      const { picked, kept } = undoEntries(file.tasks, entries, items)
+      if (picked.length === 0) return { result: { run, restored: [] as Task[], kept }, write: false as const }
+      const rest = entries.filter((e) => !picked.includes(e))
       const out = restoreEntries(file, picked)
       file.last_triage = rest.length ? { run, entries: rest } : null
-      return { run, restored: out.restored, kept: [...out.kept, ...gone] }
+      return { run, restored: out.restored, kept: [...out.kept, ...kept] }
     })
   }
 

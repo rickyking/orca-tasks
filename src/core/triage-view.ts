@@ -1,7 +1,8 @@
-// What AI triage shares between the worker, the CLI and the panel, with no Node imports so the
-// panel's page can load it: the shape of a run and its suggestions, the review order, the rows a
-// suggestion shows (before → after), the line accepting one adds to a task's notes, and the check
-// of changes sent to apply. Running the agent and checking its answer are in ai-triage.ts.
+// What Tidy up with AI (AI triage until 1.0.0) shares between the worker, the CLI and the panel,
+// with no Node imports so the panel's page can load it: the shape of a run, its suggestions and its
+// duplicates, the review order, the rows a suggestion shows (before → after), the line accepting
+// one adds to a task's notes, and the check of changes sent to apply. Running the agent and checking
+// its answer are in ai-triage.ts.
 
 import { dayWithWeekday, isDay } from './dates.ts'
 import { PRIORITY_RANK } from './tasks.ts'
@@ -43,7 +44,8 @@ export interface TriageSuggestion {
   /** Why the task looks safe to delete (an empty test task, one its own text calls obsolete):
    *  shown for the person to press Delete, never done for them. Missing in runs kept by 0.9.1. */
   delete_reason?: string | null
-  /** Open tasks it may duplicate: for Suggest merges and merge, never merged here. */
+  /** Open tasks it may duplicate: only in runs kept before 1.0.0, which found duplicates per
+   *  task; since then they are the run's `merges`. */
   duplicates: string[]
   reason: string
   /** 0 to 1. */
@@ -66,9 +68,45 @@ export interface TriageResult {
   /** How many times the agent ran. */
   batches: number
   agent: string
+  /** Groups of open tasks that look like one task, since 1.0.0 (missing in runs kept before:
+   *  none). */
+  merges?: TidyMerge[]
   /** Where the person is in reviewing it, kept beside the run so leaving the panel and coming
    *  back reopens it as it was. Missing in runs kept by 0.9.0: read as closed, nothing decided. */
   review?: TriageReview
+}
+
+/** A group of open tasks that look like one task (since 1.0.0): merging folds the others into
+ *  the one to keep. Its row in the review is `key`. */
+export interface TidyMerge {
+  /** The row's key in the review (`merge:<the task to keep, as suggested>`); never a task id. */
+  key: string
+  /** Two or more task ids, the one to keep first. */
+  ids: string[]
+  keep: string
+  /** One line: why they look like the same task. */
+  reason: string
+  /** 0 to 1. */
+  confidence: number
+  /** Each task's updated_at when it was read: a group with a task changed since is not merged. */
+  based_on: Record<string, string>
+}
+
+/** How the person set a duplicate row up before merging (its editor): the task to keep, and the
+ *  due day and priority the kept task gets (as `orca-tasks merge` takes them). */
+export interface MergePick {
+  keep: string
+  due: 'earliest' | 'keep' | 'none'
+  priority: 'highest' | 'keep'
+}
+
+/** What a duplicate row does: merge the group, merge it and mark the kept task done, or delete the
+ *  others without merging. */
+export type MergeMode = 'merge' | 'done' | 'delete'
+
+/** The review's row key of a duplicate group. */
+export function mergeKey(keep: string): string {
+  return `merge:${keep}`
 }
 
 /** One row of the review: waiting for the person (the default), accepted, skipped, being edited,
@@ -83,6 +121,8 @@ export interface TriageReview {
   rows: Record<string, TriageRowState>
   /** The changes as the person edited them, by task id (else the suggestion's own). */
   edits: Record<string, TriageChanges>
+  /** A duplicate row as the person set it up, by its key (else as suggested). Since 1.0.0. */
+  picks?: Record<string, MergePick>
   /** Why applying a row was refused, by task id (the row waits again). */
   failed: Record<string, string>
   /** The actions taken in the review, the last one at the end, for ⌘Z to step back through. Missing in
@@ -92,12 +132,56 @@ export interface TriageReview {
   redo?: ReviewAction[]
 }
 
-/** One task to change in the file: a suggestion's changes, Done, or Delete. */
-export type TriageItem = { id: string; based_on?: string | null } & (
-  | { changes: TriageChanges; done?: never; delete?: never }
-  | { done: true; changes?: never; delete?: never }
-  | { delete: true; changes?: never; done?: never }
-)
+/** One task to change in the file: a suggestion's changes, Done, or Delete; or (since 1.0.0) a
+ *  duplicate group to merge, whose `id` is its row's key. */
+export type TriageItem =
+  | ({ id: string; based_on?: string | null; merge?: never } & (
+      | { changes: TriageChanges; done?: never; delete?: never }
+      | { done: true; changes?: never; delete?: never }
+      | { delete: true; changes?: never; done?: never }
+    ))
+  | { id: string; merge: MergeItem; based_on?: never; changes?: never; done?: never; delete?: never }
+
+/** One task's item: a suggestion's changes, Done, or Delete (not a duplicate group). */
+export type TaskItem = Exclude<TriageItem, { merge: MergeItem }>
+
+/** What ⌘Z puts back for `items` of a run, from its kept `entries`: each task's entries, and the
+ *  items left as they are (by item id), with why. A duplicate group goes back whole or not at
+ *  all: when one of its tasks changed or is back since, none of them is put back. */
+export function undoEntries<E extends { id: string; at: string; deleted?: true }>(tasks: readonly { id: string; updated_at: string }[], entries: readonly E[], items: readonly TriageItem[]): { picked: E[]; kept: { id: string; reason: string }[] } {
+  const kept: { id: string; reason: string }[] = []
+  const picked: E[] = []
+  for (const item of items) {
+    const ids = itemTasks(item)
+    const mine = entries.filter((e) => ids.includes(e.id))
+    // Nothing to put back (undone already, by Undo last tidy-up or another run): left as it is.
+    if (mine.length === 0) kept.push({ id: item.id, reason: 'its change was undone already' })
+    else if (item.merge) {
+      const stuck = mine.find((e) => !e.deleted && tasks.find((t) => t.id === e.id)?.updated_at !== e.at)
+      const back = mine.find((e) => e.deleted && tasks.some((t) => t.id === e.id))
+      if (stuck) kept.push({ id: item.id, reason: `${stuck.id} changed or was deleted since; merge or split them by hand` })
+      else if (back) kept.push({ id: item.id, reason: `a task with the id ${back.id} is in the list again` })
+      else picked.push(...mine)
+    } else picked.push(...mine)
+  }
+  return { picked, kept }
+}
+
+/** A duplicate group to apply: the task to keep, the others, how, and each task's updated_at when
+ *  read (a group with a task changed since is refused whole). */
+export interface MergeItem {
+  keep: string
+  others: string[]
+  mode: MergeMode
+  due: MergePick['due']
+  priority: MergePick['priority']
+  based_on: Record<string, string>
+}
+
+/** The tasks an item changes: its task, or a duplicate group's tasks (the kept one first). */
+export function itemTasks(item: TriageItem): string[] {
+  return item.merge ? [item.merge.keep, ...item.merge.others] : [item.id]
+}
 
 /** One action taken in the review (Accept, Accept as edited, Mark Cancelled, Done, Delete, Skip,
  *  Restore, or Accept all shown as one), for ⌘Z: what it changed and the rows before and after. */
@@ -117,6 +201,7 @@ export interface ReviewPatch {
   open?: boolean
   rows?: Record<string, TriageRowState>
   edits?: Record<string, TriageChanges | null>
+  picks?: Record<string, MergePick | null>
   failed?: Record<string, string | null>
   action?: ReviewAction
   history?: ReviewAction[]
@@ -125,7 +210,7 @@ export interface ReviewPatch {
 
 /** A review with nothing decided. */
 export function emptyReview(open: boolean): TriageReview {
-  return { open, rows: {}, edits: {}, failed: {}, history: [], redo: [] }
+  return { open, rows: {}, edits: {}, picks: {}, failed: {}, history: [], redo: [] }
 }
 
 /** A run's review, also for a run kept by 0.9.0 (none). */
@@ -148,6 +233,7 @@ export function patchReview(review: TriageReview, patch: ReviewPatch): TriageRev
     open: patch.open ?? review.open,
     rows: merge(review.rows, patch.rows),
     edits: merge(review.edits, patch.edits),
+    picks: merge(review.picks ?? {}, patch.picks),
     failed: merge(review.failed, patch.failed),
     history: patch.action ? [...history, patch.action] : history,
     redo: patch.action ? [] : (patch.redo ?? review.redo ?? [])
@@ -208,14 +294,19 @@ export function isSettled(row: TriageRowState | undefined): boolean {
   return row === 'accepted' || row === 'deleted' || row === 'done'
 }
 
+/** What an apply did to duplicate rows (by key): merged (accepted), merged and done, or the others
+ *  deleted. */
+export type MergeOutcome = { id: string; row: 'accepted' | 'done' | 'deleted' }
+
 /** The patch for an apply: applied rows accepted, done ones done, deleted ones deleted (each
  *  loses its failure), refused ones waiting with why, unless already settled (a second press). */
-export function markApplied(review: TriageReview, result: { applied: readonly { id: string }[]; done: readonly { id: string }[]; deleted: readonly { id: string }[]; skipped?: readonly { id: string; reason: string }[] }): ReviewPatch {
+export function markApplied(review: TriageReview, result: { applied: readonly { id: string }[]; done: readonly { id: string }[]; deleted: readonly { id: string }[]; merges?: readonly MergeOutcome[]; skipped?: readonly { id: string; reason: string }[] }): ReviewPatch {
   const rows: Record<string, TriageRowState> = {}
   const failed: Record<string, string | null> = {}
   for (const t of result.applied) [rows[t.id], failed[t.id]] = ['accepted', null]
   for (const t of result.done) [rows[t.id], failed[t.id]] = ['done', null]
   for (const t of result.deleted) [rows[t.id], failed[t.id]] = ['deleted', null]
+  for (const m of result.merges ?? []) [rows[m.id], failed[m.id]] = [m.row, null]
   for (const k of result.skipped ?? []) if (!isSettled(review.rows[k.id])) [rows[k.id], failed[k.id]] = ['pending', k.reason]
   return { rows, failed }
 }
@@ -244,16 +335,42 @@ export function isWaiting(s: TriageSuggestion, review: TriageReview, stamps: Rea
   return (row === 'pending' || (editing && row === 'editing')) && (Object.keys(changes).length > 0 || s.close !== null || Boolean(s.delete_reason)) && stillApplies(s, stamps)
 }
 
-/** The rows of a run still waiting for the person. */
-export function waitingRows(result: TriageResult, stamps: ReadonlyMap<string, string>): TriageSuggestion[] {
+/** Whether a duplicate group still fits: each of its tasks is there and unchanged since the run. */
+export function mergeApplies(m: TidyMerge, stamps: ReadonlyMap<string, string>): boolean {
+  return m.ids.every((id) => stamps.get(id) === m.based_on[id])
+}
+
+/** Whether a duplicate row waits for the person (as isWaiting). */
+export function mergeWaiting(m: TidyMerge, review: TriageReview, stamps: ReadonlyMap<string, string>, editing = true): boolean {
+  const row = review.rows[m.key] ?? 'pending'
+  return (row === 'pending' || (editing && row === 'editing')) && mergeApplies(m, stamps)
+}
+
+/** How a duplicate row merges: as the person set it up, else as suggested (the earliest due day
+ *  and the highest priority, as `orca-tasks merge` does by default). */
+export function mergePick(m: TidyMerge, review: TriageReview): MergePick {
+  return review.picks?.[m.key] ?? { keep: m.keep, due: 'earliest', priority: 'highest' }
+}
+
+/** The item applying a duplicate row in `mode`, as set up. */
+export function mergeItem(m: TidyMerge, review: TriageReview, mode: MergeMode): TriageItem {
+  const pick = mergePick(m, review)
+  return { id: m.key, merge: { keep: pick.keep, others: m.ids.filter((id) => id !== pick.keep), mode, due: pick.due, priority: pick.priority, based_on: m.based_on } }
+}
+
+/** The rows of a run still waiting for the person: its suggestions, and (since 1.0.0) its
+ *  duplicate groups. */
+export function waitingRows(result: TriageResult, stamps: ReadonlyMap<string, string>): (TriageSuggestion | TidyMerge)[] {
   const review = reviewOf(result)
-  return result.suggestions.filter((s) => isWaiting(s, review, stamps))
+  return [...(result.merges ?? []).filter((m) => mergeWaiting(m, review, stamps)), ...result.suggestions.filter((s) => isWaiting(s, review, stamps))]
 }
 
 /** At most this many tasks go to the agent at once; more are triaged in batches. */
 export const BATCH_SIZE = 40
 /** The first words of the line accepting a suggestion adds to the task's notes. */
-export const NOTE_PREFIX = 'AI triage'
+export const NOTE_PREFIX = 'AI tidy-up'
+/** The same line's first words as written before 1.0.0: replaced the same way. */
+const OLD_NOTE_PREFIX = 'AI triage'
 
 
 /** The review order: by the start day it ends up with (none last), then the most pressing, then
@@ -264,7 +381,7 @@ export function reviewOrder(suggestions: readonly TriageSuggestion[]): TriageSug
   return [...suggestions].sort((a, b) => startOf(a).localeCompare(startOf(b)) || priorityOf(a) - priorityOf(b) || a.title.localeCompare(b.title))
 }
 
-/** The line accepting a suggestion adds to the task's notes, saying what AI triage changed. */
+/** The line accepting a suggestion adds to the task's notes, saying what it changed. */
 export function triageNote(changes: TriageChanges, statuses: readonly StatusDef[], runDate: string): string {
   const parts: string[] = []
   if (changes.priority) parts.push(`priority ${changes.priority}`)
@@ -275,11 +392,11 @@ export function triageNote(changes: TriageChanges, statuses: readonly StatusDef[
   return `${NOTE_PREFIX} ${dayWithWeekday(runDate)}: ${parts.join(', ')}`
 }
 
-/** The notes with the triage line: in place of an earlier triage line at the end, else after the
- *  notes. */
+/** The notes with the line: in place of an earlier such line at the end (also one written before
+ *  1.0.0), else after the notes. */
 export function withTriageNote(notes: string, note: string): string {
   const lines = notes.replace(/\s+$/, '').split('\n')
-  if (lines.length && lines.at(-1)?.startsWith(`${NOTE_PREFIX} `)) lines.pop()
+  if ([NOTE_PREFIX, OLD_NOTE_PREFIX].some((prefix) => lines.at(-1)?.startsWith(`${prefix} `))) lines.pop()
   const body = lines.join('\n').replace(/\s+$/, '')
   return body ? `${body}\n\n${note}` : note
 }

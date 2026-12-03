@@ -1,7 +1,7 @@
-// Suggest merges: an AI agent reads the open tasks and says which look like duplicates, each group
-// with the task to keep, a one-line reason and a confidence. Nothing is merged here: the panel
-// opens its merge confirm step with a suggestion filled in, and `orca-tasks suggest-merges` only
-// prints them.
+// Duplicates: an AI agent reads the open tasks and says which look like duplicates, each group
+// with the task to keep, a one-line reason and a confidence. Nothing is merged here: since 1.0.0
+// Tidy up with AI (ai-triage.ts) shows the groups in its review, one row each, and
+// `orca-tasks suggest-merges` (kept for scripts) only prints them.
 //
 // The agent is Claude Code, run once and non-interactively on this computer (`claude --print`),
 // straight from the worker or the CLI as a child process: no terminal, no workspace and no new

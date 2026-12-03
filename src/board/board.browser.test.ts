@@ -314,7 +314,7 @@ test('dragging in the sidebar and on the board, with a real mouse', { skip: chro
 
     await browser.shot('sidebar-after')
     // Statuses: drag Cancelled by its grip to the top.
-    await browser.eval(`document.querySelector('[aria-label="Statuses"]').click()`)
+    await browser.eval(`(document.querySelector('.more-button').click(), document.querySelector('[data-statuses]').click())`)
     await sleep(100)
     await browser.shot('sidebar-statuses')
     await browser.drag(await browser.point('.status-row[data-status-row="cancelled"] .grip', '', true), await browser.point('.status-row', ''))
@@ -682,13 +682,23 @@ test('the mouse back and forward buttons: back closes the task, then goes back a
   }
 })
 
-test('Suggest merges: the list, Review merge opens the merge step filled in, Dismiss, nothing merges unconfirmed; the In Progress dot pulses', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
+test('duplicates in the Tidy up with AI review: their rows first, Merge, Edit (the task to keep, due, priority), Done, Delete the copies after a question, ⌘Z puts a merge back, Accept all shown never merges; the In Progress dot pulses', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
   const { server, port } = await serve()
   const browser = await Browser.open()
   const base = `http://127.0.0.1:${port}`
-  const box = () => browser.eval<string>(`document.querySelector('.notice.suggestions')?.textContent ?? ''`)
-  const press = (label: string) => browser.eval(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.getAttribute('aria-label') === ${JSON.stringify(label)} || x.textContent.trim() === ${JSON.stringify(label)}); if (!b) throw new Error('no button ' + ${JSON.stringify(label)}); b.click() })()`)
-  const inSuggestion = (keep: string, label: string) => browser.eval(`[...document.querySelectorAll('.suggestion[data-keep="${keep}"] button')].find((b) => b.textContent.includes(${JSON.stringify(label)})).click()`)
+  const KEY = 'merge:t-memo'
+  const row = () => browser.eval<string>(`document.querySelector('.triage-row[data-id="${KEY}"]')?.textContent ?? ''`)
+  const inRow = (label: string) => browser.eval(`(() => { const b = [...document.querySelectorAll('.triage-row[data-id="${KEY}"] button')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error('no ${label}'); b.click() })()`)
+  const press = (label: string) => browser.eval(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.getAttribute('aria-label') === ${JSON.stringify(label)} || x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error('no button ' + ${JSON.stringify(label)}); b.click() })()`)
+  const key = async (name: string, mods = 0) => {
+    const code = name.length === 1 ? `Key${name.toUpperCase()}` : name
+    const text = name.length === 1 && !(mods & 6) ? name : null
+    await browser.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key: name, code, windowsVirtualKeyCode: name.length === 1 ? name.toUpperCase().charCodeAt(0) : 13, modifiers: mods, ...(text ? { text } : {}) })
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code, modifiers: mods })
+    await sleep(200)
+  }
+  const merges = async () => (await browser.eval<{ items: { id: string; merge?: Record<string, unknown> }[] }[]>(CALLS('tasks.applyTriage'))).flatMap((c) => c.items.filter((i) => i.merge).map((i) => i.merge))
+  const task = (id: string) => browser.eval<{ state: string; merged_into?: string } | null>(`window.__tasks.find((t) => t.id === '${id}') ?? null`)
   try {
     await browser.load(`${base}/sidebar`, 380, 1100)
     // The In Progress dot pulses; the others stay still; with less motion asked for, it too.
@@ -700,54 +710,95 @@ test('Suggest merges: the list, Review merge opens the merge step filled in, Dis
     assert.equal(await pulse('t-layers'), 'none', 'prefers-reduced-motion: no animation')
     await browser.send('Emulation.setEmulatedMedia', { features: [] })
 
-    await press('Suggest merges')
-    assert.match(await box(), /Asking Claude Code which open tasks look like duplicates/)
-    await sleep(400)
-    assert.match(await box(), /2 likely duplicates: review each before it merges/)
-    assert.match(await box(), /Keep "Send the board memo"88%\+ "Review the Q4 plan"Both are about sending the board the Q4 memo/)
-    assert.match(await box(), /Only the open tasks' title, notes, sources, tags, project, due day and status go to Claude Code/)
-    await browser.shot('sidebar-suggestions')
-    assert.deepEqual(await browser.eval(CALLS('tasks.merge')), [], 'nothing merged yet')
+    // One run: the duplicates first, then the changes.
+    await browser.eval(`window.__merges = true`)
+    await press('Tidy up with AI')
+    await sleep(500)
+    assert.deepEqual(await browser.eval(`[...document.querySelectorAll('.triage-row')].map((r) => r.dataset.id)`), [KEY, 't-alice', 't-memo', 't-plan'])
+    assert.match(await browser.eval<string>(`document.querySelector('.triage-bar').textContent`), /^1 duplicate group · 3 suggestions for 3 To Do tasks/)
+    assert.match(await row(), /Merge into "Send the board memo"88%KeepSend the board memoFold in"Review the Q4 plan"/)
+    assert.match(await row(), /Both are about sending the board the Q4 memo\./)
+    await browser.shot('sidebar-duplicates')
+    assert.deepEqual(await merges(), [], 'nothing merged yet')
 
-    // Dismiss: gone from the list, and the worker remembers it.
-    await inSuggestion('t-alice', 'Dismiss')
+    // Edit: keep the other task, its own priority; Merge as edited merges as set up.
+    await inRow('Edit')
     await sleep(100)
-    assert.deepEqual((await browser.eval<unknown[]>(CALLS('tasks.dismissMerge'))).at(-1), { ids: ['t-alice', 't-pack'] })
-    assert.equal(await browser.eval(`document.querySelectorAll('.suggestion').length`), 1)
+    await browser.eval(`(() => { const [keep, , priority] = document.querySelectorAll('.triage-row[data-id="${KEY}"] .merge-edit select'); keep.value = 't-plan'; keep.dispatchEvent(new Event('change')); })()`)
+    await sleep(50)
+    await browser.eval(`(() => { const [, , priority] = document.querySelectorAll('.triage-row[data-id="${KEY}"] .merge-edit select'); priority.value = 'keep'; priority.dispatchEvent(new Event('change')) })()`)
+    await sleep(50)
+    await inRow('Merge as edited')
+    await sleep(300)
+    assert.deepEqual((await merges()).at(-1), { keep: 't-plan', others: ['t-memo'], mode: 'merge', due: 'earliest', priority: 'keep', based_on: (await merges()).at(-1)?.based_on })
+    assert.equal((await task('t-memo'))?.merged_into, 't-plan')
+    assert.match(await row(), /Merge into "Review the Q4 plan".*✓ Merged/)
+    // ⌘Z: both tasks back, the row waits again (as set up).
+    await key('z', 4)
+    assert.equal((await task('t-memo'))?.merged_into ?? null, null)
+    assert.match(await browser.eval<string>(`document.querySelector('.notice').textContent`), /Undid: Merge as edited into "Review the Q4 plan"/)
+    assert.doesNotMatch(await row(), /✓ Merged/)
 
-    // Review merge…: the merge step with the keeper, earliest due and highest priority; Esc closes the step first.
-    await inSuggestion('t-memo', 'Review merge')
-    await sleep(100)
-    assert.match(await browser.eval<string>(`document.querySelector('.pane.merge').textContent`), /Merge 2 tasks[\s\S]*Merge into "Send the board memo"/)
-    await browser.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
-    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
-    await sleep(100)
-    assert.deepEqual([await browser.eval(`!!document.querySelector('.pane.merge')`), (await box()) !== ''], [false, true])
-    assert.deepEqual(await browser.eval(CALLS('tasks.merge')), [], 'closing the step merges nothing')
-    await inSuggestion('t-memo', 'Review merge')
-    await sleep(100)
-    await browser.eval(`[...document.querySelectorAll('.pane.merge button')].find((b) => b.textContent.startsWith('Merge into')).click()`)
-    await sleep(200)
-    assert.deepEqual((await browser.eval<unknown[]>(CALLS('tasks.merge'))).at(-1), { keep: 't-memo', ids: ['t-plan'], due: 'earliest', priority: 'highest', created: 'earliest' })
-    assert.match(await box(), /No likely duplicates/, 'a merged suggestion drops out')
-    await browser.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
-    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
-    await sleep(100)
-    assert.equal(await box(), '', 'Esc closes the suggestions')
+    // Delete: asks once in the row; ⌫ again deletes the copy, not the task kept; ⌘Z puts it back.
+    await browser.eval(`document.querySelector('.triage-row[data-id="${KEY}"]').focus()`)
+    await key('Backspace')
+    assert.match(await row(), /Delete "Send the board memo" without merging\? Undo last tidy-up puts it back\./)
+    await key('Backspace')
+    assert.deepEqual([(await merges()).at(-1)?.mode, await task('t-memo'), (await task('t-plan'))?.state], ['delete', null, 'todo'])
+    assert.match(await row(), /Copies deleted/)
+    await key('z', 4)
+    assert.equal((await task('t-memo'))?.state, 'todo')
 
-    // Claude Code not installed: what to install.
-    await browser.eval(`window.__suggestMode = 'missing'`)
-    await press('Suggest merges')
-    await sleep(400)
-    assert.match(await browser.eval<string>(`document.querySelector('.notice.suggestions.error')?.textContent ?? ''`), /was not found\. Install Claude Code/)
+    // X: merged, then the task kept marked done.
+    await browser.eval(`document.querySelector('.triage-row[data-id="${KEY}"]').focus()`)
+    await key('x')
+    assert.equal((await merges()).at(-1)?.mode, 'done')
+    assert.deepEqual([(await task('t-plan'))?.state, (await task('t-memo'))?.merged_into], ['done', 't-plan'])
+    assert.match(await row(), /✓ Merged, done/)
+    await key('z', 4)
 
-    // The board has the button with its name.
-    await browser.load(`${base}/board`, 1400, 800)
-    assert.equal(await browser.eval(`[...document.querySelectorAll('.header button')].some((b) => b.textContent.trim() === 'Suggest merges')`), true)
-    await press('Suggest merges')
-    await sleep(400)
-    assert.equal(await browser.eval(`document.querySelectorAll('.suggestion').length`), 2)
-    await browser.shot('board-suggestions')
+    // Accept all shown takes the change rows only, never a merge.
+    const before = (await merges()).length
+    await press('Accept all shown')
+    await sleep(300)
+    assert.equal((await merges()).length, before)
+    assert.deepEqual((await browser.eval<{ items: { id: string }[] }[]>(CALLS('tasks.applyTriage'))).at(-1)?.items.map((i) => i.id).sort(), ['t-alice', 't-memo', 't-plan'])
+    assert.match(await row(), /Changed since/, 'its tasks changed: the group is left as it is')
+  } finally {
+    await browser.close()
+    server.close()
+  }
+})
+
+test('the top area: two rows in the sidebar, one row on a wide board (its title from 1440 px), two below 1100 px; ⋯ holds the order, grouping, Statuses and the shortcuts', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
+  const { server, port } = await serve()
+  const browser = await Browser.open()
+  const base = `http://127.0.0.1:${port}`
+  const rows = (selector: string) => browser.eval<number>(`new Set([...document.querySelectorAll('${selector}')].filter((e) => e.offsetParent).map((e) => Math.round(e.getBoundingClientRect().top / 10))).size`)
+  const menu = () => browser.eval<string[]>(`[...document.querySelectorAll('.more-menu .menu-item')].map((b) => b.textContent.trim())`)
+  try {
+    await browser.load(`${base}/sidebar`, 380, 800)
+    assert.equal(await browser.eval(`document.querySelectorAll('.header .header-row').length`), 2)
+    assert.equal(await browser.eval(`!!document.querySelector('.header .header-row:first-child .quick-add') && !!document.querySelector('.header .header-row:first-child [data-board-open]')`), true, 'quick add and Board on the first row')
+    assert.equal(await browser.eval(`document.querySelector('.header').getBoundingClientRect().height < 90`), true)
+    await browser.eval(`document.querySelector('.more-button').click()`)
+    assert.deepEqual(await menu(), ['●Manual as you drag themO', '○Smart overdue and due first', '☐Group by project', 'Statuses and start reminders…', '?Keyboard shortcuts?'])
+    await browser.eval(`document.querySelector('.more-menu [data-by-project]').click()`)
+    await sleep(100)
+    assert.equal(await browser.eval(`!!document.querySelector('.more-menu')`), true, 'the menu stays open for the next choice')
+    assert.equal(await browser.eval(`document.querySelector('.more-menu [data-by-project]').getAttribute('aria-checked')`), 'true')
+    await browser.eval(`document.querySelector('.more-menu [data-shortcuts]').click()`)
+    await sleep(100)
+    assert.equal(await browser.eval(`[!!document.querySelector('.more-menu'), !!document.querySelector('.notice.shortcuts')].join()`), 'false,true')
+    // The board: one row from 1100 px, the title from 1440 px; two rows below.
+    for (const [width, oneRow, title] of [[1500, true, true], [1280, true, false], [900, false, false]] as const) {
+      await browser.load(`${base}/board`, width, 800)
+      await sleep(100)
+      assert.deepEqual(await browser.eval(`[document.documentElement.hasAttribute('data-one-row'), !!document.querySelector('.toolbar > .title').offsetParent]`), [oneRow, title], `${width} px`)
+      assert.equal(await rows('.toolbar > .quick-add, .toolbar > .search, .toolbar > .tidy-ai, .toolbar > .more-button'), oneRow ? 1 : 2, `${width} px`)
+    }
+    await browser.eval(`document.querySelector('.more-button').click()`)
+    assert.deepEqual(await menu(), ['●Manual as you drag themO', '○Smart overdue and due first', 'Statuses and start reminders…', '?Keyboard shortcuts?'], 'no grouping on the board')
   } finally {
     await browser.close()
     server.close()
@@ -1058,17 +1109,21 @@ test('order and start: manual or smart per view, a drop in smart order only move
     browser.eval(`(() => { const s = document.querySelector('select[aria-label="${label}"]'); s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event('change')) })()`)
   const setInput = (label: string, value: string) =>
     browser.eval(`(() => { const s = document.querySelector('input[aria-label="${label}"]'); s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event('change')) })()`)
+  // The order is in ⋯ (since 1.0.0): its checked item, read with the menu open, then closed.
+  const ORDER = `(() => { document.querySelector('.more-button').click(); const v = document.querySelector('.more-menu [aria-checked="true"][data-order]').dataset.order; window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); return v })()`
+  const setOrder = (mode: string) => browser.eval(`(() => { document.querySelector('.more-button').click(); document.querySelector('.more-menu [data-order="${mode}"]').click(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })()`)
   try {
     await browser.load(`${base}/board`, 1280, 800)
-    assert.equal(await browser.eval(`document.querySelector('select[aria-label="Order"]').value`), 'manual', 'manual order to start with')
+    assert.equal(await browser.eval(ORDER), 'manual', 'manual order to start with')
     // Manual: drag "Review the Q4 plan" to the top of To Do.
     await browser.drag(await browser.point('.row', 'Review the Q4 plan'), await browser.point('.row', 'Reply to Alice'))
     assert.deepEqual((await browser.eval<Record<string, string[]>>(SECTIONS)).todo, ['t-plan', 't-alice', 't-memo'])
 
     // Smart: due on the run date first, then by priority; the drag order is not used.
-    await setSelect('Order', 'smart')
+    await setOrder('smart')
     await sleep(100)
     assert.deepEqual((await browser.eval<Record<string, string[]>>(SECTIONS)).todo, ['t-alice', 't-memo', 't-plan'])
+    assert.equal(await browser.eval(`!!document.querySelector('.more-menu')`), false, 'Esc closes the menu')
     const moves = (await browser.eval<unknown[]>(CALLS('tasks.move'))).length
     // Within its status: nothing moves, and the bar says how to place it.
     await browser.drag(await browser.point('.row', 'Review the Q4 plan'), await browser.point('.row', 'Reply to Alice'))
@@ -1082,13 +1137,16 @@ test('order and start: manual or smart per view, a drop in smart order only move
     // Each view keeps its own order: the board's columns are still manual.
     await browser.eval(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'Board').click()`)
     await sleep(100)
-    assert.equal(await browser.eval(`document.querySelector('select[aria-label="Order"]').value`), 'manual')
+    assert.equal(await browser.eval(ORDER), 'manual')
     await browser.eval(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'List').click()`)
     await sleep(100)
-    assert.equal(await browser.eval(`document.querySelector('select[aria-label="Order"]').value`), 'smart')
-    // Back to manual: the dragged order is still there.
-    await setSelect('Order', 'manual')
+    assert.equal(await browser.eval(ORDER), 'smart')
+    // Back to manual with O: the dragged order is still there.
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'o', code: 'KeyO', text: 'o' })
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'o', code: 'KeyO' })
     await sleep(100)
+    assert.equal(await browser.eval(ORDER), 'manual')
+    assert.match(await browser.eval<string>(`document.querySelector('.notice').textContent`), /Order: manual/)
     assert.deepEqual((await browser.eval<Record<string, string[]>>(SECTIONS)).todo, ['t-plan', 't-alice'])
 
     // The Start field: a day, then the chip on the row; a start after the due day is refused.
@@ -1112,7 +1170,7 @@ test('order and start: manual or smart per view, a drop in smart order only move
     assert.equal(await browser.eval(`!!document.querySelector('[data-id="t-plan"] .chip.start')`), false)
 
     // Start reminders: in Statuses, on to start with; off goes to the worker.
-    await browser.eval(`document.querySelector('[aria-label="Statuses"]').click()`)
+    await browser.eval(`(document.querySelector('.more-button').click(), document.querySelector('[data-statuses]').click())`)
     await sleep(200)
     assert.equal(await browser.eval(`document.querySelector('input[aria-label="Start reminders"]').checked`), true)
     await browser.eval(`document.querySelector('input[aria-label="Start reminders"]').click()`)
@@ -1453,13 +1511,13 @@ test('Triage with AI: the action on To Do, the review list, accept one without m
   }
   try {
     await browser.load(`${base}/sidebar`, 380, 1000)
-    // The action is on the To Do section only.
-    assert.deepEqual(await browser.eval(`[...document.querySelectorAll('.triage-ai')].map((b) => b.getAttribute('aria-label'))`), ['Triage with AI: To Do'])
-    await press('Triage with AI: To Do')
-    assert.match(await review(), /Asking Claude Code to triage 3 tasks in To Do…/)
+    // One button, in the top area.
+    assert.deepEqual(await browser.eval(`[...document.querySelectorAll('.tidy-ai')].map((b) => [b.closest('.header') !== null, b.getAttribute('aria-label')])`), [[true, 'Tidy up with AI']])
+    await press('Tidy up with AI')
+    assert.match(await review(), /Asking Claude Code which open tasks look like duplicates, and about the 3 tasks in To Do…/)
     assert.match(await review(), /0:0\d/, 'the time taken shows while it runs')
     await sleep(500)
-    assert.match(await review(), /3 suggestions for 3 tasks · 0 accepted\. Nothing changes until you accept\./)
+    assert.match(await review(), /3 suggestions for 3 To Do tasks · 0 accepted\. Nothing changes until you accept\./)
     assert.match(await browser.eval<string>(`document.querySelector('.triage-row[data-id="t-alice"]').textContent`), /PriorityNone→HighStart—→Tue 2026-11-24/)
     assert.match(await review(), /Suggests Cancelled: only if you confirm\./)
     assert.match(await review(), /1 part of the answer dropped by the checks/)
@@ -1480,7 +1538,7 @@ test('Triage with AI: the action on To Do, the review list, accept one without m
     assert.deepEqual(await applied(), [[['t-memo', { start: '2026-11-25' }]]])
     assert.deepEqual(await rows(), order, 'accepting does not reorder the list')
     assert.match(await browser.eval<string>(`document.querySelector('.triage-row[data-id="t-memo"]').textContent`), /✓ Accepted/)
-    assert.match(await browser.eval<string>(`window.__tasks.find((t) => t.id === 't-memo').notes`), /AI triage Tue 2026-11-24: start Wed 2026-11-25/)
+    assert.match(await browser.eval<string>(`window.__tasks.find((t) => t.id === 't-memo').notes`), /AI tidy-up Tue 2026-11-24: start Wed 2026-11-25/)
     assert.match(await review(), /1 accepted/)
 
     // Skip one; the close flag is never part of Accept all.
@@ -1507,11 +1565,11 @@ test('Triage with AI: the action on To Do, the review list, accept one without m
     assert.equal((await applied()).length, before)
     assert.match(await browser.eval<string>(`document.querySelector('.triage-row[data-id="t-plan"]').textContent`), /Skipped/)
 
-    // Undo last triage: both accepted rows wait again; then Accept all shown takes them, not the skipped one.
-    await press('Undo last triage')
+    // Undo last tidy-up: both accepted rows wait again; then Accept all shown takes them, not the skipped one.
+    await press('Undo last tidy-up')
     await sleep(200)
     assert.equal((await browser.eval<unknown[]>(CALLS('tasks.undoTriage'))).length, 1)
-    assert.match(await browser.eval<string>(`document.querySelector('.notice')?.textContent ?? ''`), /Put back 2 tasks as they were before AI triage/)
+    assert.match(await browser.eval<string>(`document.querySelector('.notice')?.textContent ?? ''`), /Put back 2 tasks as they were before Tidy up with AI/)
     assert.equal(await browser.eval(`window.__tasks.find((t) => t.id === 't-memo').start ?? null`), null)
     await press('Accept all shown (2)')
     await sleep(200)
@@ -1529,17 +1587,17 @@ test('Triage with AI: the action on To Do, the review list, accept one without m
 
     // Cancel while it runs: the worker is told, nothing changes.
     await browser.eval(`window.__triageMode = 'slow'`)
-    await press('Triage with AI: To Do')
+    await press('Tidy up with AI')
     await sleep(100)
     await press('Cancel')
     await sleep(150)
     assert.equal((await browser.eval<unknown[]>(CALLS('tasks.cancelTriage'))).length, 1)
-    assert.match(await browser.eval<string>(`document.querySelector('.notice')?.textContent ?? ''`), /Triage with AI was cancelled\. Nothing changed\./)
+    assert.match(await browser.eval<string>(`document.querySelector('.notice')?.textContent ?? ''`), /Tidy up with AI was cancelled\. Nothing changed\./)
     assert.equal(await review(), '')
 
     // Claude Code missing, and too slow: what happened and what to do, with Try again.
     await browser.eval(`window.__triageMode = 'missing'`)
-    await press('Triage with AI: To Do')
+    await press('Tidy up with AI')
     await sleep(400)
     assert.match(await review(), /Claude Code is not available.*was not found.*Install it/s)
     await browser.eval(`window.__triageMode = 'timeout'`)
@@ -1550,12 +1608,13 @@ test('Triage with AI: the action on To Do, the review list, accept one without m
     await browser.eval(`window.__triageMode = null`)
     await escape()
 
-    // The board: the action in the To Do column's header, the review in place of the columns.
+    // The board: the one button in the toolbar (none on the columns), the review in place of the columns.
     await browser.load(`${base}/board`, 1400, 900)
     await press('Board')
     await sleep(100)
-    assert.deepEqual(await browser.eval(`[...document.querySelectorAll('.column-head .triage-ai')].map((b) => b.closest('.column').dataset.section + ':' + b.textContent.trim())`), ['todo:Triage with AI'])
-    await press('Triage with AI: To Do')
+    assert.deepEqual(await browser.eval(`[...document.querySelectorAll('.tidy-ai')].map((b) => [b.closest('.toolbar') !== null, b.textContent.trim()])`), [[true, 'Tidy up with AI']])
+    assert.equal(await browser.eval(`document.querySelectorAll('.column-head button').length`), 0)
+    await press('Tidy up with AI')
     await sleep(400)
     assert.equal((await rows()).length, 3)
   } finally {
@@ -1572,7 +1631,7 @@ test('Triage with AI comes back: a run going when the panel is left shows again 
   const row = (id: string) => browser.eval<string>(`document.querySelector('.triage-row[data-id="${id}"]')?.textContent ?? ''`)
   const inRow = (id: string, label: string) => browser.eval(`(() => { const b = [...document.querySelectorAll('.triage-row[data-id="${id}"] button')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error('no ${label} on ${id}'); b.click() })()`)
   const press = (label: string) => browser.eval(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.getAttribute('aria-label') === ${JSON.stringify(label)} || x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error('no button ' + ${JSON.stringify(label)}); b.click() })()`)
-  const header = () => browser.eval<string[]>(`[...document.querySelectorAll('.triage-ai')].map((b) => b.getAttribute('aria-label'))`)
+  const header = () => browser.eval<string[]>(`[...document.querySelectorAll('.tidy-ai')].map((b) => b.getAttribute('aria-label'))`)
   // Leaving the panel and coming back: the page is loaded again; the worker (and what it keeps) stays.
   const comeBack = async (surface = 'sidebar') => {
     await browser.send('Emulation.setDeviceMetricsOverride', { width: surface === 'sidebar' ? 380 : 1400, height: 1000, deviceScaleFactor: 1, mobile: false })
@@ -1584,16 +1643,16 @@ test('Triage with AI comes back: a run going when the panel is left shows again 
     await browser.load(`${base}/sidebar?keep`, 380, 1000)
     // 1. A run going: leaving does not stop it; coming back shows its progress, then its review.
     await browser.eval(`window.__triageDelay = 1500`)
-    await press('Triage with AI: To Do')
+    await press('Tidy up with AI')
     await sleep(200)
-    assert.match(await review(), /Asking Claude Code to triage 3 tasks in To Do…/)
+    assert.match(await review(), /Asking Claude Code which open tasks look like duplicates, and about the 3 tasks in To Do…/)
     await comeBack()
-    assert.match(await review(), /Asking Claude Code to triage 3 tasks in To Do…/, 'the run going shows again')
+    assert.match(await review(), /Asking Claude Code which open tasks look like duplicates, and about the 3 tasks in To Do…/, 'the run going shows again')
     assert.deepEqual(await browser.eval(CALLS('tasks.cancelTriage')), [], 'leaving cancels nothing')
     assert.deepEqual(await browser.eval(CALLS('tasks.suggestTriage')), [], 'it does not start another run')
     assert.equal((await browser.eval<unknown[]>(CALLS('tasks.awaitTriage'))).length, 1, 'it follows the run going')
     await sleep(1600)
-    assert.match(await review(), /3 suggestions for 3 tasks · 0 accepted/)
+    assert.match(await review(), /3 suggestions for 3 To Do tasks · 0 accepted/)
 
     // 2. Decisions are kept: accepted, skipped, edited, waiting, as left; in the board too.
     await inRow('t-memo', 'Accept')
@@ -1616,9 +1675,9 @@ test('Triage with AI comes back: a run going when the panel is left shows again 
     await sleep(100)
     await comeBack()
     assert.equal(await review(), '', 'a closed review stays closed')
-    assert.deepEqual(await header(), ['Review last triage (1 waiting): To Do'])
-    assert.equal(await browser.eval(`document.querySelector('.triage-ai .triage-count')?.textContent`), '1')
-    await press('Review last triage (1 waiting): To Do')
+    assert.deepEqual(await header(), ['Tidy up with AI: review, 1 waiting'])
+    assert.equal(await browser.eval(`document.querySelector('.tidy-ai .tidy-count')?.textContent`), '1')
+    await press('Tidy up with AI: review, 1 waiting')
     await sleep(200)
     assert.match(await row('t-memo'), /✓ Accepted/)
     assert.match(await row('t-plan'), /Skipped/)
@@ -1634,20 +1693,20 @@ test('Triage with AI comes back: a run going when the panel is left shows again 
     assert.match(await review(), /Accept all shown \(0\)/)
     await comeBack()
     assert.equal(await review(), '', 'nothing waits: it does not come back')
-    assert.deepEqual(await header(), ['Triage with AI: To Do'])
+    assert.deepEqual(await header(), ['Tidy up with AI'])
 
     // 5. Once every row is decided, it does not come back either.
     await browser.eval(`sessionStorage.clear()`)
     await comeBack()
     await browser.eval(`window.__triageDelay = 50`)
-    await press('Triage with AI: To Do')
+    await press('Tidy up with AI')
     await sleep(300)
     await press('Accept all shown')
     await sleep(200)
     assert.match(await review(), /3 accepted/)
     await comeBack()
     assert.equal(await review(), '')
-    assert.deepEqual(await header(), ['Triage with AI: To Do'])
+    assert.deepEqual(await header(), ['Tidy up with AI'])
   } finally {
     await browser.close()
     server.close()
@@ -1666,14 +1725,14 @@ test('Delete in the triage review: asks once in the row, Keep it and Esc keep th
   try {
     await browser.load(`${base}/sidebar?keep`, 420, 1000)
     const order = await ids()
-    await press('Triage with AI: To Do')
+    await press('Tidy up with AI')
     await sleep(500)
     // The AI's flag: shown with its reason; only the person's press deletes.
     assert.match(await row('t-plan'), /Looks safe to delete: Another plan replaced it\. Delete below if you agree\./)
     // Delete asks once, in the row; Keep it keeps the task.
     await inRow('t-alice', 'Delete')
     await sleep(50)
-    assert.match(await row('t-alice'), /Delete "Reply to Alice"\? Undo last triage puts it back\./)
+    assert.match(await row('t-alice'), /Delete "Reply to Alice"\? Undo last tidy-up puts it back\./)
     assert.equal(await browser.eval(`document.activeElement?.firstChild?.textContent`), 'Delete task', 'the confirm takes the focus')
     await inRow('t-alice', 'Keep it')
     await sleep(50)
@@ -1704,8 +1763,8 @@ test('Delete in the triage review: asks once in the row, Keep it and Esc keep th
     await sleep(200)
     assert.deepEqual((await applied()).at(-1)?.sort(), ['t-memo', 't-plan'])
     assert.equal((await ids()).includes('t-plan'), true)
-    // Undo last triage: the deleted task back in its place, with the run's other changes undone.
-    await press('Undo last triage')
+    // Undo last tidy-up: the deleted task back in its place, with the run's other changes undone.
+    await press('Undo last tidy-up')
     await sleep(200)
     assert.deepEqual(await ids(), order)
     assert.doesNotMatch(await row('t-alice'), /Deleted/)
@@ -1741,11 +1800,11 @@ test('the Triage with AI review by keys: move past decided rows, accept, edit wi
   const task = (id: string) => browser.eval<{ state: string; priority: string } | null>(`window.__tasks.find((t) => t.id === '${id}') ?? null`)
   try {
     await browser.load(`${base}/sidebar?keep`, 420, 1100)
-    await browser.eval(`document.querySelector('.triage-ai').click()`)
+    await browser.eval(`document.querySelector('.tidy-ai').click()`)
     await sleep(600)
     // Each key shows beside its button; with no row focused, a line says how to start.
     assert.deepEqual(await keysOn('.triage-row[data-id="t-alice"] .triage-actions kbd'), ['A', 'E', 'S', 'X', '⌫'])
-    assert.deepEqual(await keysOn('.triage-head kbd'), ['Esc'], 'Close; Undo last triage shows U once there is something to undo')
+    assert.deepEqual(await keysOn('.triage-head kbd'), ['Esc'], 'Close; Undo last tidy-up shows U once there is something to undo')
     assert.deepEqual(await keysOn('.triage-bar kbd'), ['⇧A'])
     assert.match(await browser.eval<string>(`document.querySelector('.triage-keys')?.textContent ?? ''`), /↓ or J picks a row/)
     assert.equal(await focused(), null)
@@ -1847,10 +1906,10 @@ test('the Triage with AI review by keys: move past decided rows, accept, edit wi
     assert.deepEqual((await items()).at(-1), [['t-plan', 'delete']])
     assert.match(await row('t-plan'), /Deleted/)
 
-    // U: Undo last triage, asked first; Esc says no, U again says yes.
+    // U: Undo last tidy-up, asked first; Esc says no, U again says yes.
     assert.deepEqual((await keysOn('.triage-head kbd')).slice(-2), ['U', 'Esc'])
     await key('u')
-    assert.match(await browser.eval<string>(`document.querySelector('.run-question')?.textContent ?? ''`), /Undo last triage\?/)
+    assert.match(await browser.eval<string>(`document.querySelector('.run-question')?.textContent ?? ''`), /Undo last tidy-up\?/)
     await key('Escape')
     assert.equal(await browser.eval(`!!document.querySelector('.run-question')`), false)
     assert.deepEqual(await browser.eval(CALLS('tasks.undoTriage')), [], 'nothing undone by asking')
@@ -1881,7 +1940,7 @@ test('the Triage with AI review by keys: move past decided rows, accept, edit wi
 
     // On the board: the same keys.
     await browser.load(`${base}/board`, 1280, 900)
-    await browser.eval(`document.querySelector('.triage-ai').click()`)
+    await browser.eval(`document.querySelector('.tidy-ai').click()`)
     await sleep(600)
     await key('ArrowDown')
     assert.equal(await focused(), 't-alice')
@@ -1922,7 +1981,7 @@ test('⌘Z in the Triage with AI review: each action taken back one at a time an
     await browser.load(`${base}/sidebar?keep`, 420, 1100)
     const before = { alice: await task('t-alice'), memo: await task('t-memo'), plan: await task('t-plan') }
     const order = await browser.eval<string[]>(`window.__tasks.map((t) => t.id)`)
-    await browser.eval(`document.querySelector('.triage-ai').click()`)
+    await browser.eval(`document.querySelector('.tidy-ai').click()`)
     await sleep(600)
     // Three actions: accept, skip, done.
     await key('j')
@@ -2143,7 +2202,7 @@ test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome foun
       await save(`send-menu-${theme}`)
       // The list in smart order, with the start chips, then a task's Start field.
       await browser.load(`${base}/board?demo&theme=${theme}`, 1280, 800)
-      await browser.eval(`(() => { const s = document.querySelector('select[aria-label="Order"]'); s.value = 'smart'; s.dispatchEvent(new Event('change')) })()`)
+      await browser.eval(`(() => { document.querySelector('.more-button').click(); document.querySelector('.more-menu [data-order="smart"]').click(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })()`)
       await sleep(300)
       await save(`smart-order-${theme}`)
       await browser.click(await browser.point('.row', 'Plan the January launch'))
@@ -2153,7 +2212,7 @@ test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome foun
       // docked; and a narrow one (a floating workspace beside other windows): details stacked.
       await browser.load(`${base}/board?demo&theme=${theme}`, 1600, 1000)
       await clickButton('', 'Board')
-      await browser.eval(`(() => { const s = document.querySelector('select[aria-label="Order"]'); s.value = 'smart'; s.dispatchEvent(new Event('change')) })()`)
+      await browser.eval(`(() => { document.querySelector('.more-button').click(); document.querySelector('.more-menu [data-order="smart"]').click(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })()`)
       await browser.click(await browser.point('.card', 'Plan the January launch'))
       await sleep(300)
       await save(`board-wide-${theme}`)
@@ -2171,7 +2230,7 @@ test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome foun
       await browser.eval(`document.querySelector('.card[data-id="t-notes001"] .status-button').click()`)
       await sleep(300)
       await save(`triage-board-${theme}`)
-      // Triage with AI: the action on the To Do column.
+      // Tidy up with AI: the one button, in the board's toolbar.
       const reviewRow = (id: string, label: string) => browser.eval(`[...document.querySelectorAll('.triage-row[data-id="${id}"] button')].find((b) => b.firstChild.textContent.trim() === ${JSON.stringify(label)}).click()`)
       const press = async (name: string) => {
         await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: name, code: `Key${name.toUpperCase()}`, windowsVirtualKeyCode: name.toUpperCase().charCodeAt(0), text: name })
@@ -2181,19 +2240,17 @@ test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome foun
       await browser.load(`${base}/board?demo&theme=${theme}`, 1400, 860)
       await clickButton('', 'Board')
       await sleep(200)
-      await browser.eval(`document.querySelector('.column-head .triage-ai').focus()`)
+      await browser.eval(`document.querySelector('.tidy-ai').focus()`)
       await sleep(100)
-      await save(`ai-triage-action-${theme}`)
-      // The review list with each button's key: one accepted, one marked done, one skipped, and
-      // the focused row's editor (E) waiting for a due day (D).
-      await browser.load(`${base}/board?demo&theme=${theme}`, 1280, 1180)
-      await clickButton('', 'Board')
-      await sleep(200)
-      await browser.eval(`document.querySelector('.column-head .triage-ai').click()`)
+      await save(`tidy-action-${theme}`)
+      // The review: the duplicates first, one merged; then the changes, one accepted, one deleted,
+      // one skipped, and the focused row's editor (E) waiting for a due day (D).
+      await browser.load(`${base}/board?demo&theme=${theme}`, 1280, 1500)
+      await browser.eval(`document.querySelector('.tidy-ai').click()`)
       await sleep(600)
-      await reviewRow('t-tls00001', 'Accept')
+      await reviewRow('merge:t-tls00001', 'Merge')
       await sleep(300)
-      await reviewRow('t-reply001', 'Done')
+      await reviewRow('t-audit001', 'Accept')
       await sleep(300)
       await reviewRow('t-launch01', 'Skip')
       await sleep(100)
@@ -2202,28 +2259,39 @@ test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome foun
       await press('d')
       await browser.eval(`window.scrollTo(0, 0); document.querySelector('.main, main')?.scrollTo?.(0, 0)`)
       await sleep(100)
-      await save(`ai-triage-review-${theme}`)
+      await save(`tidy-review-${theme}`)
       // Coming back to a run still going: its progress shows again.
       await browser.load(`${base}/board?demo&keep&theme=${theme}`, 1280, 700)
       await browser.eval(`window.__triageDelay = 60000`)
-      await browser.eval(`document.querySelector('.triage-ai').click()`)
+      await browser.eval(`document.querySelector('.tidy-ai').click()`)
       await sleep(300)
       await browser.send('Page.navigate', { url: `${base}/board?demo&keep&theme=${theme}` })
       await sleep(2300)
-      await save(`ai-triage-running-${theme}`)
+      await save(`tidy-running-${theme}`)
       await browser.eval(`window.orca.plugin.request('tasks.cancelTriage')`)
       await browser.eval(`sessionStorage.clear()`)
-      // Closed with rows waiting: the To Do column offers them back.
+      // Closed with rows waiting: the button offers them back.
       await browser.load(`${base}/board?demo&theme=${theme}`, 1400, 860)
       await clickButton('', 'Board')
       await sleep(200)
-      await browser.eval(`document.querySelector('.column-head .triage-ai').click()`)
+      await browser.eval(`document.querySelector('.tidy-ai').click()`)
       await sleep(600)
-      await reviewRow('t-tls00001', 'Accept')
+      await reviewRow('t-audit001', 'Accept')
       await sleep(300)
       await clickButton('.ai-triage', 'Close')
       await sleep(300)
-      await save(`ai-triage-waiting-${theme}`)
+      await save(`tidy-waiting-${theme}`)
+      // The sidebar's top area, with ⋯ open.
+      await browser.load(`${base}/sidebar?demo&theme=${theme}`, 380, 560)
+      await browser.eval(`document.querySelector('.more-button').click()`)
+      await sleep(300)
+      await save(`top-area-${theme}`)
+      // The board's one-row toolbar, with ⋯ open (the plugin page wants 1280 × 800 at least).
+      await browser.load(`${base}/board?demo&theme=${theme}`, 1280, 800)
+      await clickButton('', 'Board')
+      await browser.eval(`document.querySelector('.more-button').click()`)
+      await sleep(300)
+      await save(`top-area-board-${theme}`)
       // Where to open the board: ▾ beside the sidebar's Board button.
       await browser.load(`${base}/sidebar?demo&theme=${theme}`, 380, 800)
       await browser.eval(`document.querySelector('[aria-label="Where to open the board"]').click()`)

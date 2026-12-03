@@ -1,13 +1,18 @@
-// AI triage: Claude Code reads the tasks in one status (To Do unless another is named) and suggests,
-// per task, a priority, a planned start day, a due day (only one the task's own text gives), a move
-// to a hold status (with what it waits on), a project, or a flag to close, merge or delete it.
-// Nothing is changed here: the person accepts suggestions (the panel's review list, or
-// `orca-tasks apply-triage`), and the store applies them as an edit would (store.applyTriage); a
-// task is deleted only when the person presses Delete (or passes --delete).
+// Tidy up with AI (AI triage until 1.0.0): one run asks Claude Code two things at once.
+// - Duplicates: which open tasks (every status) look like one task (suggest.ts, the prompt Suggest
+//   merges used before 1.0.0), as groups with the task to keep. Groups the person skipped in the
+//   run before, or dismissed before 1.0.0, are not suggested again (merge-dismissed.json).
+// - Changes: for the tasks in one status (To Do unless another is named), a priority, a planned
+//   start day, a due day (only one the task's own text gives), a move to a hold status (with what it
+//   waits on), a project, or a flag to close or delete it.
+// Nothing is changed here: the person accepts suggestions and merges groups (the panel's review,
+// or `orca-tasks apply-tidy`), and the store applies them as an edit or a merge would
+// (store.applyTriage); a task is deleted only when the person presses Delete (or passes --delete).
 //
-// The agent runs as Suggest merges runs it (suggest.ts, runAgent): `claude --print` once per batch
-// of tasks, no tools, no MCP servers, no saved session, in the temp folder, the prompt on standard
-// input. The prompt holds only:
+// The agent runs as suggest.ts runs it (runAgent): `claude --print` once for the duplicates and
+// once per batch of tasks, no tools, no MCP servers, no saved session, in the temp folder, the
+// prompt on standard input. The duplicates prompt holds the open tasks' id, title, notes (cut
+// short), sources, tags, project, due day and status. The changes prompt holds only:
 // - the run date, with its weekday, and a calendar of the days after it (each with its weekday);
 // - for each task to triage: id, title, notes (cut short), sources, tags, project, priority, start,
 //   due and created time;
@@ -18,15 +23,15 @@
 // Its answer is checked strictly: unknown task ids, statuses or projects, a start after the due,
 // a day before the run date, a day that is not an exact date, and a due day without a quote from
 // the task's own text are dropped with a warning; a reply that is not the JSON asked for is an
-// error. The last run is kept in `<home>/triage-suggestions.json` for `apply-triage`.
+// error. The last run is kept in `<home>/triage-suggestions.json` for `apply-tidy`.
 
 import { readJson, writeJson } from './json-file.ts'
 import { join } from 'node:path'
 import { addDays, dayTime, dayWithWeekday, isDay } from './dates.ts'
 import { findStatus, firstOfKind, resolveStatus } from './statuses.ts'
-import { agentNotes, AGENT_NAME, confidenceOf, jsonIn, runAgent, SuggestError, type AgentOptions } from './suggest.ts'
+import { agentNotes, AGENT_NAME, agentTasks, confidenceOf, dismissSuggestion, jsonIn, parseSuggestions, readDismissed, runAgent, SuggestError, suggestPrompt, withoutDismissed, type AgentOptions } from './suggest.ts'
 import { currentStatus, isClosed, sourcesOf } from './tasks.ts'
-import { BATCH_SIZE, patchReview, reviewOf, reviewOrder, type ReviewPatch, type TriageChanges, type TriageResult, type TriageReview, type TriageSuggestion } from './triage-view.ts'
+import { BATCH_SIZE, mergeKey, patchReview, reviewOf, reviewOrder, type ReviewPatch, type TidyMerge, type TriageChanges, type TriageResult, type TriageReview, type TriageSuggestion } from './triage-view.ts'
 
 export * from './triage-view.ts'
 import { PRIORITIES, type Priority, type StatusDef, type Task } from './types.ts'
@@ -136,13 +141,12 @@ export function triagePrompt(batch: readonly TriageInput[], ctx: PromptContext):
     '- due: only when the task\'s own title, notes or source states or clearly implies a deadline ("by Friday", "before the 15th", "due 2026-12-04"). Never invent one. Put the exact words it comes from, copied from the task, in due_from.',
     `- status: "${names('hold').join('" or "')}" when the task says it waits on someone or something, with waiting_on saying on what. "${[...names('done'), ...names('cancelled')].join('" or "')}" only when the task\'s text says it is finished or no longer needed; the person confirms that one.`,
     `- project: only one of these projects, when the task clearly belongs to it: ${JSON.stringify(ctx.projects)}.`,
-    '- duplicate_of: ids of other tasks in this list that are the same job written twice.',
     '- delete: one short line saying why the task looks safe to delete, only when it is plainly not a real task (an empty or test task such as "test" or "asdf") or its own text says it is obsolete or no longer needed. The person decides; when in doubt, leave it out. A task that is finished is Done, not deleted.',
     '- reason: one short line (under 140 characters) saying why. Write any day as it is in the calendar ("Wed 2026-12-02"), never as a relative word like today, tomorrow or next week. When you give a due day, say where in the task it comes from.',
     '- confidence: 0 to 1, how sure you are.',
     '',
     'Answer with JSON only, no other text, in exactly this shape:',
-    '{"suggestions":[{"id":"t-...","priority":"high","start":"YYYY-MM-DD","due":null,"due_from":null,"status":null,"waiting_on":null,"project":null,"duplicate_of":[],"delete":null,"reason":"one short line","confidence":0.8}]}',
+    '{"suggestions":[{"id":"t-...","priority":"high","start":"YYYY-MM-DD","due":null,"due_from":null,"status":null,"waiting_on":null,"project":null,"delete":null,"reason":"one short line","confidence":0.8}]}',
     'Use null (or leave the field out) for anything that should stay as it is. If there is nothing to suggest, answer {"suggestions":[]}.',
     '',
     `Calendar: ${calendar.join(', ')}`,
@@ -191,7 +195,7 @@ export interface ParseContext {
   runDate: string
   statuses: readonly StatusDef[]
   projects: readonly string[]
-  /** Every task, for the before values and the duplicates (open ones only). */
+  /** Every task, for the before values. */
   tasks: readonly Task[]
 }
 
@@ -203,7 +207,6 @@ export function parseTriage(output: string, batch: readonly TriageInput[], ctx: 
   if (!Array.isArray(list)) throw new SuggestError('bad_json', `${AGENT_NAME} answered JSON without a "suggestions" list. Try again.`)
   const inputs = new Map(batch.map((t) => [t.id, t]))
   const byId = new Map(ctx.tasks.map((t) => [t.id, t]))
-  const open = new Set(ctx.tasks.filter((t) => !isClosed(t) && !t.merged_into).map((t) => t.id))
   const warnings: string[] = []
   const seen = new Set<string>()
   const suggestions: TriageSuggestion[] = []
@@ -278,19 +281,12 @@ export function parseTriage(output: string, batch: readonly TriageInput[], ctx: 
       else if (match !== task.project) changes.project = match
     } else if (s.project !== undefined && s.project !== null && s.project !== '') drop('a project that is not a name; dropped.')
 
-    const duplicates: string[] = []
-    for (const other of Array.isArray(s.duplicate_of) ? s.duplicate_of : []) {
-      if (typeof other !== 'string' || other === id) continue
-      if (!open.has(other)) drop(`duplicate_of names ${other}, not an open task; dropped.`)
-      else if (!duplicates.includes(other)) duplicates.push(other)
-    }
-
     let deleteReason: string | null = null
     if (typeof s.delete === 'string' && s.delete.trim() !== '') deleteReason = line(s.delete, 160)
     else if (s.delete === true) deleteReason = 'It looks safe to delete.'
     else if (s.delete !== undefined && s.delete !== null && s.delete !== false && s.delete !== '') drop('a delete flag that is not a reason; dropped.')
 
-    if (Object.keys(changes).length === 0 && !close && duplicates.length === 0 && !deleteReason) continue
+    if (Object.keys(changes).length === 0 && !close && !deleteReason) continue
     const def = currentStatus(task, ctx.statuses)
     suggestions.push({
       id,
@@ -300,7 +296,7 @@ export function parseTriage(output: string, batch: readonly TriageInput[], ctx: 
       due_from: changes.due ? line(s.due_from, 200) : null,
       close,
       delete_reason: deleteReason,
-      duplicates,
+      duplicates: [],
       reason: line(s.reason, 200) || 'No reason given.',
       confidence: confidenceOf(s.confidence),
       based_on: task.updated_at
@@ -321,13 +317,63 @@ export interface TriageOptions extends AgentOptions {
   onBatch?: (batch: number, batches: number) => void
   /** Makes the run id; default from the time and a random part. */
   runId?: () => string
+  /** Where the data lives: with it, the run also looks for duplicates among the open tasks
+   *  (without those skipped or dismissed before). */
+  home?: string
+  /** False: no duplicates (`--no-duplicates`). */
+  duplicates?: boolean
 }
 
-/** Asks the agent about the tasks of a status, in batches, and answers the checked suggestions.
- *  Each batch's load counts the status's other tasks too (with the days earlier batches
- *  suggested), so the days stay spread. Throws
- *  SuggestError when the agent cannot answer. */
+/** The duplicate groups the person skipped in the kept run: remembered as dismissed, so the next
+ *  run does not suggest them again. */
+export async function rememberSkipped(home: string): Promise<void> {
+  const last = await readTriage(home)
+  if (!last) return
+  const review = reviewOf(last)
+  for (const m of last.merges ?? []) if (review.rows[m.key] === 'skipped') await dismissSuggestion(home, m.ids)
+}
+
+/** The open tasks that look like duplicates, as the review's groups, without those dismissed;
+ *  `ran`: Claude Code was asked (there were two open tasks or more). */
+export async function findDuplicates(tasks: readonly Task[], home: string, options: AgentOptions): Promise<{ merges: TidyMerge[]; warnings: string[]; ran: boolean }> {
+  const { tasks: given, leftOut } = agentTasks(tasks)
+  const warnings = leftOut ? [`${leftOut} older open tasks were left out of the duplicates (at most ${given.length} at a time).`] : []
+  if (given.length < 2) return { merges: [], warnings, ran: false }
+  const output = await runAgent(suggestPrompt(given), options)
+  const { shown } = withoutDismissed(parseSuggestions(output, given), await readDismissed(home))
+  const stamps = new Map(tasks.map((t) => [t.id, t.updated_at]))
+  return { merges: shown.map((g) => ({ key: mergeKey(g.keep), ids: g.ids, keep: g.keep, reason: g.reason, confidence: g.confidence, based_on: Object.fromEntries(g.ids.map((id) => [id, stamps.get(id) ?? ''])) })), warnings, ran: true }
+}
+
+/** Asks the agent about the tasks of a status, in batches, and answers the checked suggestions;
+ *  with `home`, also about duplicates among the open tasks, at the same time. Each batch's load
+ *  counts the status's other tasks too (with the days earlier batches suggested), so the days stay
+ *  spread. When one of the two cannot answer, the other's answer is kept with a warning; throws
+ *  SuggestError when neither can. */
 export async function suggestTriage(tasks: readonly Task[], statuses: readonly StatusDef[], options: TriageOptions): Promise<TriageResult> {
+  const home = options.duplicates === false ? undefined : options.home
+  const [changes, duplicates] = await Promise.allSettled([
+    suggestChanges(tasks, statuses, options),
+    home ? rememberSkipped(home).then(() => findDuplicates(tasks, home, options)) : Promise.resolve({ merges: [], warnings: [], ran: false })
+  ])
+  // Claude Code missing or stopped says so for the whole run, as does a failure of one part when
+  // the other did not run Claude Code (nothing to show); else the other part's answer is kept,
+  // with the failure among the warnings.
+  const fatal = (error: unknown) => !(error instanceof SuggestError) || error.code === 'agent_missing' || error.code === 'cancelled'
+  const changesRan = changes.status === 'fulfilled' && changes.value.batches > 0
+  const duplicatesRan = duplicates.status === 'fulfilled' && duplicates.value.ran
+  if (changes.status === 'rejected' && (fatal(changes.reason) || !duplicatesRan)) throw changes.reason
+  if (duplicates.status === 'rejected' && (fatal(duplicates.reason) || !changesRan)) throw duplicates.reason
+  const failed = (part: string, error: unknown) => `${part}: ${error instanceof Error ? error.message : String(error)}`
+  const status = triageStatus(statuses, options.state)
+  const base = changes.status === 'fulfilled' ? changes.value : { suggestions: [], warnings: [failed('No changes', changes.reason)], considered: triageInputs(tasks, status.id).length, batches: 0 }
+  const found = duplicates.status === 'fulfilled' ? duplicates.value : { merges: [], warnings: [failed('No duplicates', duplicates.reason)] }
+  const run = options.runId?.() ?? `${options.runDate}-${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`
+  return { run, run_date: options.runDate, status: { id: status.id, name: status.name }, suggestions: base.suggestions, merges: found.merges, warnings: [...base.warnings, ...found.warnings], considered: base.considered, batches: base.batches, agent: AGENT_NAME }
+}
+
+/** The changes part of a run: the status's tasks, in batches. */
+async function suggestChanges(tasks: readonly Task[], statuses: readonly StatusDef[], options: TriageOptions): Promise<{ suggestions: TriageSuggestion[]; warnings: string[]; considered: number; batches: number }> {
   const status = triageStatus(statuses, options.state)
   const inputs = triageInputs(tasks, status.id)
   const limit = Math.max(1, Math.floor(options.limit ?? BATCH_SIZE))
@@ -346,11 +392,10 @@ export async function suggestTriage(tasks: readonly Task[], statuses: readonly S
     suggestions.push(...parsed.suggestions)
     warnings.push(...parsed.warnings)
   }
-  const run = options.runId?.() ?? `${options.runDate}-${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`
-  return { run, run_date: options.runDate, status: { id: status.id, name: status.name }, suggestions: reviewOrder(suggestions), warnings, considered: inputs.length, batches: batches.length, agent: AGENT_NAME }
+  return { suggestions: reviewOrder(suggestions), warnings, considered: inputs.length, batches: batches.length }
 }
 
-/** Keeps the last run, for `apply-triage`. */
+/** Keeps the last run, for `apply-tidy`. */
 export async function saveTriage(home: string, result: TriageResult): Promise<void> {
   await writeJson(join(home, TRIAGE_FILE), result, 2)
 }

@@ -9,7 +9,7 @@ import { afterAct, moveFocus, reviewKey, reviewShortcutList, type ReviewScreen }
 const ROWS: ReviewScreen = { focused: true, editing: false, armed: null, confirming: false, asking: null }
 const key = (k: string, review: Partial<ReviewScreen> = {}, shift = false) => reviewKey(k, shift, { ...ROWS, ...review })
 
-const SCREEN: KeyScreen = { sidebar: false, menu: false, help: false, form: null, suggestions: false, triage: true, draft: false, armed: false, details: false, settings: false, picked: false, review: ROWS }
+const SCREEN: KeyScreen = { sidebar: false, menu: false, help: false, form: null, triage: true, draft: false, armed: false, details: false, settings: false, picked: false, review: ROWS }
 const press = (k: string, more: Partial<KeyPress> = {}): KeyPress => ({ key: k, meta: false, ctrl: false, alt: false, shift: false, target: 'task', ...more })
 const act = (k: string, more: Partial<KeyPress> = {}, screen: Partial<KeyScreen> = {}) => keyAction(press(k, more), { ...SCREEN, ...screen })
 
@@ -142,7 +142,7 @@ test('the review\'s keys collide with none of the panel\'s other keys', () => {
   const listed = reviewShortcutList().map(([k]) => k)
   for (const k of ['↑ ↓  or  J K', 'A', 'E', 'S', 'X', 'Delete  or  ⌫', 'Shift+A', 'U', 'Esc']) assert.ok(listed.includes(k), k)
   assert.equal(new Set(listed).size, listed.length)
-  assert.ok(shortcutList(false).some(([k, what]) => k === 'Esc' && /AI triage review/.test(what)))
+  assert.ok(shortcutList(false).some(([k, what]) => k === 'Esc' && /Tidy up with AI review/.test(what)))
 })
 
 test('⌘Z and Ctrl+Z undo a review action, ⇧⌘Z, Ctrl+Shift+Z and Ctrl+Y redo it; in a field they stay the field\'s text undo', () => {
@@ -165,11 +165,11 @@ test('⌘Z and Ctrl+Z undo a review action, ⇧⌘Z, Ctrl+Shift+Z and Ctrl+Y red
   assert.ok(reviewShortcutList().some(([k]) => k.startsWith('⌘Z')) && reviewShortcutList().some(([k]) => k.startsWith('⇧⌘Z')), 'listed under ?')
 })
 
-test('the undo chord reads the letter typed (QWERTZ, AZERTY), and waits under the shortcuts, a form or the merge suggestions', () => {
+test('the undo chord reads the letter typed (QWERTZ, AZERTY), and waits under the shortcuts or a form', () => {
   assert.equal(act('y', { ctrl: true, code: 'KeyZ' }).action, 'redo-step', 'QWERTZ: Ctrl+Y redoes, though its key sits where Z is on QWERTY')
   assert.equal(act('z', { ctrl: true, code: 'KeyY' }).action, 'undo-step', 'QWERTZ: Ctrl+Z undoes')
   assert.equal(act('w', { ctrl: true, code: 'KeyZ' }).action, 'none', 'AZERTY: Ctrl+W is not an undo')
-  for (const on of [{ help: true }, { form: 'merge' as const }, { suggestions: true }]) assert.equal(act('z', { meta: true }, on).action, 'none', JSON.stringify(on))
+  for (const on of [{ help: true }, { form: 'merge' as const }]) assert.equal(act('z', { meta: true }, on).action, 'none', JSON.stringify(on))
 })
 
 test('⌘Z on the list and the board: the status menu\'s changes, never in a field, not over Statuses or a review', () => {
