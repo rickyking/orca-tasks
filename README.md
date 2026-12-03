@@ -62,7 +62,7 @@ within a couple of seconds, and when you tick one off the bot sees that too.
   monitor. See [Where to open the board](#where-to-open-the-board).
 - **Reminders.** You get an Orca notification when an open task comes due, and "Ready to start"
   when its start day comes. The status bar shows `12 open · 3 high · 2 overdue`; a click on it
-  shows the sidebar, and a second click hides it (see [Shortcuts](docs/reference.md#shortcuts)).
+  shows Agent Tasks in the sidebar (see [Shortcuts](docs/reference.md#shortcuts)).
 - **Send to a bot.** Hand a task to the bot of its Orca project, the main bot "Orca", or any other.
   It can go as a handoff (the bot owns the job), a question or a status message. The task keeps
   the bot's state and latest reply.
@@ -320,8 +320,8 @@ and prints a fingerprint. Read the list, then run the command it prints:
 
 Then:
 
-- **The panel**: the check icon in the right sidebar's activity bar, or **Cmd+Shift+U**
-  (Ctrl+Shift+U on Windows and Linux) to show or hide the sidebar.
+- **The panel**: the check icon in the right sidebar's activity bar, a click on the status bar
+  item, or **Cmd+Shift+U** (Ctrl+Shift+U on Windows and Linux) to show or hide the sidebar.
 - **The board**: in Orca's floating workspace (recommended), press **+** and choose **Open Agent
   Tasks board**; the panel's **Board** button shows it from then on. Or, for the main area, save
   that tab as `Agent Tasks.agenttasks` at the top of a workspace and open it with **Cmd+Shift+X**
@@ -348,13 +348,16 @@ plugin has a status bar item. The capabilities it asks for:
 **Updating to 0.7.1 asked you to approve the plugin again**, once: it added the command **Agent
 Tasks: Open Board in the Floating Workspace** (0.7.0's **Open Full Screen** is gone). 0.8.0 to
 1.0.1 add no command, capability or setting, so they update without asking. **Updating to 1.0.2
-asks once more**: the status bar item now runs **Show or Hide Sidebar** in place of **Show Today**.
-The capabilities above are the same as in 0.6.6.
+asks once more**: the status bar item ran **Show or Hide Sidebar** in place of **Show Today**.
+**Updating to 1.0.3 asks once more too**: it adds the command **Agent Tasks: Show in the Sidebar**,
+which the status bar item now runs. The capabilities above are the same as in 0.6.6.
 
 Besides the capabilities, the worker runs two programs on your machine:
 
 - **Orca's CLI (`orca`)**, for bots: `orca bot list`, `orca bot chats`, `orca agent read`, and
-  `orca orchestration send --to bot:<name>` (only when you send).
+  `orca orchestration send --to bot:<name>` (only when you send). And `orca plugin open
+  <key> --panel tasks` when you click the status bar item, since Orca gives plugins no other way
+  to show their own panel.
 - **Claude Code (`claude`)**, for **Triage with AI**, only when you press it (see Privacy).
 
 ## Privacy

@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.1.1
+
+**A click on the status bar item shows Agent Tasks itself**
+
+Updating asks you to approve the plugin again, once: it adds a command, which the status bar item
+runs. The capabilities are the same, and the task file keeps its format.
+
+- **The status bar item** runs the new **Agent Tasks: Show in the Sidebar**: the right sidebar
+  opens if it is closed and switches to Agent Tasks from any other tab, such as Files. In 1.0.2 a
+  click only showed or hid the sidebar on the tab it showed last. A click while Agent Tasks is
+  showing leaves it open; **Show or Hide Sidebar** (Cmd+Shift+U) still hides it.
+- Orca gives plugins no host call that shows their own panel, so the worker runs
+  `orca plugin open <key> --panel tasks`, as you could in a terminal. The key is the one Orca
+  installed it under (`rickyking.agent-tasks`), or `local.agent-tasks` for a development folder.
+- Its tooltip now ends with "Click to show Agent Tasks in the sidebar".
+
 ## 1.1.0
 
 **Send to the project: a new worktree, or a new branch in the project's checkout**

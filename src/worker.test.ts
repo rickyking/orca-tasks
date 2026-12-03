@@ -10,7 +10,7 @@ import { TaskStore } from './core/store.ts'
 import { botSendInput } from './core/send-input.ts'
 import { datePatch, dayChoices } from './board/triage.ts'
 import { stubAgent } from './core/test/stub-agent.ts'
-import { BOARD_FILE, STATUS_HINT, VERSION, createWorker } from './worker.ts'
+import { BOARD_FILE, STATUS_HINT, VERSION, createWorker, ownPluginKey } from './worker.ts'
 
 const NOW = new Date(2026, 10, 23, 15)
 
@@ -32,6 +32,7 @@ function fakeOrca(chatState = 'working') {
     }
     if (command === 'orchestration send') return ok({ message: { id: 'msg_7' }, chatId: '0bb66c0f-54fa-442a-bc6a-7bba13627dc0' })
     if (command === 'bot chats') return ok({ bot: 'Orca', chats: [{ id: '9a72617b-1ce3-4f05-b5c3-65f7a1e75f6f', title: "your owner's agent: Late chat", home: false, lastActivityAt: NOW.getTime() + 1000 }] })
+    if (command === 'plugin open') return ok({ kind: 'panel', panelId: args[4] })
     if (command === 'agent read') return ok({ state: chatState, entries: [{ kind: 'message', role: 'assistant', text: 'On it.' }] })
     return { code: 1, stdout: '', stderr: 'unexpected' }
   }
@@ -129,6 +130,18 @@ test('the status bar counts open tasks due today or overdue; the command lists t
   const summary = await t.worker.command('agent-tasks.summary')
   assert.equal(summary, '2 due today:\noverdue 2026-11-20: Late !urgent\nNow')
   await t.stop()
+})
+
+test('a click on the status bar item asks Orca to show the Agent Tasks panel', async () => {
+  const t = await start()
+  assert.equal(await t.worker.command('agent-tasks.showPanel'), 'Showing Agent Tasks.')
+  assert.deepEqual(t.orcaCli.calls.at(-1), ['plugin', 'open', 'local.agent-tasks', '--panel', 'tasks'], 'this checkout runs as a development folder')
+  await t.stop()
+})
+
+test('the plugin key comes from the folder Orca installed the worker in', () => {
+  assert.equal(ownPluginKey('/data/orca/plugins/rickyking.agent-tasks/849a75e7/src/worker.ts'), 'rickyking.agent-tasks')
+  assert.equal(ownPluginKey('/code/orca-tasks/src/worker.ts'), 'local.agent-tasks')
 })
 
 test('takes in the inbox on start, and Simple Todo\'s only when the setting is on', async () => {
