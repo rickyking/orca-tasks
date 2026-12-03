@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.5
+
+**A new icon**
+
+The manifest changes its version, its minimum Orca (1.4.274, which draws a plugin's own sidebar
+icon) and the sidebar icon; it adds no capability. The task file keeps its format.
+
+- **In the sidebar**, a ticked task box with an AI spark at its open corner, drawn in the theme's
+  colour with the same stroke as Orca's own icons, in place of the plain check.
+- **On the plugin page**, in the editor tab and in the new-file menu, the same box and spark in
+  white on a blue tile. The cover shows it too.
+- The sources are `assets/sidebar-icon.svg` and `assets/icon.svg`; `docs/flyer/render.sh` renders
+  the PNG with the cover.
+
 ## 0.9.4
 
 **⌘Z in the Triage with AI review**

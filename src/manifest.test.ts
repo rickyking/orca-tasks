@@ -92,3 +92,18 @@ test('the version is the same in the manifest, package.json, the CLI and the wor
   const changelog = await readFile(file('CHANGELOG.md'), 'utf8')
   assert.match(changelog, new RegExp(`^## ${manifest.version.replaceAll('.', '\\.')}$`, 'm'))
 })
+
+test('the sidebar icon, the plugin icon and the flyer draw the manifest\'s panel icon path', async () => {
+  const icon = manifest.contributes.panels[0].icon
+  assert.equal(icon.mode, 'stroke')
+  const flyer = await readFile(file('docs/flyer/flyer.html'), 'utf8')
+  const copies = {
+    'assets/sidebar-icon.svg': await readFile(file('assets/sidebar-icon.svg'), 'utf8'),
+    'assets/icon.svg': await readFile(file('assets/icon.svg'), 'utf8'),
+    'the flyer\'s icon': flyer.match(/<symbol id="agent-tasks-icon"[\s\S]*?<\/symbol>/)?.[0] ?? ''
+  }
+  for (const [name, svg] of Object.entries(copies)) {
+    const path = [...svg.matchAll(/<path d="([^"]+)"/g)].map((m) => m[1]).join('')
+    assert.equal(path, icon.path, `${name} draws the panel icon path`)
+  }
+})

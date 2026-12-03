@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "agent-tasks",
   "name": "Agent Tasks",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "description": "Scheduled bots collect tasks from your other apps into one board in Orca. From it, hand any task to a bot or start it in its project with a coding agent.",
   "license": "MIT",
   "author": {
@@ -45,7 +45,7 @@
     }
   ],
   "engines": {
-    "orca": ">=1.4.259"
+    "orca": ">=1.4.274"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -55,7 +55,10 @@
       {
         "id": "tasks",
         "title": "Agent Tasks",
-        "icon": "check",
+        "icon": {
+          "path": "M13 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-8M8 12l3 3 5-5M18.5 2Q18.5 5.5 22 5.5Q18.5 5.5 18.5 9Q18.5 5.5 15 5.5Q18.5 5.5 18.5 2Z",
+          "mode": "stroke"
+        },
         "entry": "src/board/sidebar.html",
         "ui": "html"
       }
