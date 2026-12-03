@@ -29,7 +29,7 @@ import { defaultHome, TaskStore } from './core/store.ts'
 import { activeHandoff, filterTasks, isClosed, isOverdue, lastChat, lastWorkspace, startProblem, viewCounts } from './core/tasks.ts'
 import { PROJECT_AGENTS, SEND_TYPES, type Handoff, type NewTask, type ProjectSend, type Task, type TaskFile } from './core/types.ts'
 import { botSendArgs, checkBotSend, checkProjectSend, initialChat, rememberedChat, SendFieldError } from './core/send-input.ts'
-import { projectPrompt, projectTarget, workspaceName, workspaceStatus, type WorkspaceStatus } from './core/project-send.ts'
+import { busyCheckout, projectPrompt, projectTarget, workspaceName, workspaceStatus, type WorkspaceStatus } from './core/project-send.ts'
 import type { MergeChoices } from './core/merge.ts'
 import { agentFromEnv, SuggestError } from './core/suggest.ts'
 import { nextStep, recorded, stepped, type ListHistory } from './core/list-history.ts'
@@ -44,7 +44,7 @@ import type { BotOffer, ProjectOffer, ProjectPlace, SendPrefs, TaskPaths, Triage
 import { prefsKey, readPrefsFile, readProjectPrefs, writePrefsFile, writeProjectPrefs, type ProjectPrefs } from './core/send-prefs.ts'
 import { branchUnavailable, chooseBase, defaultRunGit, planInPlace, readBases, type RunGit } from './core/branches.ts'
 
-export const VERSION = '1.1.1'
+export const VERSION = '1.1.2'
 const TICK_MS = 2_000
 const STATUS_ITEM = 'today'
 /** The panel the status bar item shows (`contributes.panels`). */
@@ -782,12 +782,13 @@ export function createWorker(options: WorkerOptions = {}) {
      *  it changes anything. */
     async function inPlace(project: OrcaProject, name: string, asked: string | undefined, remembered: ProjectPrefs | null) {
       if (!orca.host.has('agent.launch')) throw Object.assign(new Error('This Orca cannot start an agent in an existing workspace (agent.launch); send the task in a new worktree.'), { code: 'unavailable' })
-      const [listed, plan] = await Promise.all([orca.host.call('workspace.list', { includeStatus: true }).then((l) => l.workspaces, () => null), planInPlace(runGit, project, name, asked, remembered?.base)])
+      const [listed, plan] = await Promise.all([orca.host.call('workspace.list', { includeStatus: true }).then((l) => l.workspaces, (error: unknown) => Promise.reject(startError(error, `Reading ${project.name}'s workspaces`))), planInPlace(runGit, project, name, asked, remembered?.base)])
       const checkout = checkoutOf(project, listed)
       if (!checkout) throw Object.assign(new Error(`Orca has no workspace for ${project.name}'s own checkout${project.path ? ` (${project.path})` : ''}; open the project in Orca, or send the task in a new worktree.`), { code: 'conflict' })
       // Another agent at work there would have its branch switched away under it.
-      if (checkout.status?.state === 'working' || checkout.status?.state === 'permission') throw Object.assign(new Error(`An agent is at work in ${project.name}'s checkout (${checkout.name}); let it finish, or send the task in a new worktree.`), { code: 'conflict' })
-      if ('problem' in plan) throw plan.problem === 'base' ? new SendFieldError('Base branch', plan.text) : Object.assign(new Error(plan.text), { code: 'conflict' })
+      const busy = busyCheckout(project.name, checkout.name, [checkout.status?.state])
+      if (busy) throw Object.assign(new Error(busy), { code: 'conflict' })
+      if (plan.problem) throw plan.problem.kind === 'base' ? new SendFieldError('Base branch', plan.problem.text) : Object.assign(new Error(plan.problem.text), { code: 'conflict' })
       return { checkout, ...plan }
     }
 

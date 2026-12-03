@@ -18,10 +18,10 @@ import { canonicalProject, groupByProject, matchOrcaProject, summarizeProjects, 
 import type { LoadedProjects } from './core/orca-projects.ts'
 import { defaultSendStatus, firstOfKind, KIND_LABELS, resolveStatus, StatusError, type StatusOp } from './core/statuses.ts'
 import { StoreError, TaskStore, type TriageItem } from './core/store.ts'
-import { activeHandoff, filterTasks, findTask, isClosed, lastChat, TaskInputError, TaskNotFoundError } from './core/tasks.ts'
+import { activeHandoff, filterTasks, findTask, isClosed, lastChat, TaskConflictError, TaskInputError, TaskNotFoundError } from './core/tasks.ts'
 import { PRIORITIES, PROJECT_AGENTS, PROJECT_MODES, SEND_TYPES, type ProjectAgent, type ProjectMode, type ProjectSend, STATUS_COLORS, STATUS_KINDS, STATUSES, VIEWS, type NewTask, type SendType, type StatusColor, type StatusDef, type StatusKind, type TaskStatus, type Priority, type Task, type TaskFilter, type TaskPatch, type View } from './core/types.ts'
 
-export const VERSION = '1.1.1'
+export const VERSION = '1.1.2'
 
 export interface CliIo {
   stdout: (text: string) => void
@@ -991,7 +991,7 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
     if (error instanceof UsageError) return fail('usage', error.message, 2)
     if (error instanceof DateInputError) return fail('usage', error.message, 2)
     if (error instanceof TaskNotFoundError) return fail('not_found', error.message, 3)
-    if (error instanceof TaskInputError) return fail('invalid_params', error.message, 2)
+    if (error instanceof TaskInputError) return fail(error.code, error.message, 2)
     if (error instanceof StatusError) return fail('invalid_params', error.message, 2)
     if (error instanceof StoreError) return fail(error.code, error.message, 1)
     if (error instanceof BotError) return fail(error.code, error.message, 1)
@@ -1086,14 +1086,18 @@ async function sendToProject(positional: readonly string[], options: Parsed['opt
   if (mode === 'branch') {
     if (!project.path) throw new TaskInputError(`Orca has not said where ${project.name}'s checkout is; run orca-tasks projects --refresh, or use --mode worktree`)
     const plan = await planInPlace(ctx.io.runGit ?? defaultRunGit(), project, name, asked, remembered?.base)
-    if ('problem' in plan) throw new TaskInputError(plan.text)
     const { base, branch } = plan
     const inPlace = { task, project: { name: project.name, id: project.id, path: project.path }, agent, note, notes, cli, base, branch, activate: Boolean(options.open) }
     if (options['dry-run']) {
-      const preview = { project: project.name, project_id: project.id, mode, checkout: project.path, base, branch, agent, notes, state: after?.id ?? null, prompt: projectPrompt(task, { note, notes, cli, inPlace: { base, branch } }) }
-      ctx.out({ dryRun: true, ...preview }, `Would start ${agent} in ${project.name}'s checkout (${project.path}) on a new branch ${branch} off ${base}${after ? `, then move the task to ${after.name}` : ''}. Its first prompt:\n\n${preview.prompt}`)
+      // What a send would do, and what would refuse it now (no such base, uncommitted changes).
+      // Whether an agent is at work in the checkout is asked of Orca only when sending.
+      const refused = plan.problem?.text ?? null
+      const preview = { project: project.name, project_id: project.id, mode, checkout: project.path, base, branch, agent, notes, state: after?.id ?? null, refused, prompt: projectPrompt(task, { note, notes, cli, inPlace: { base, branch } }) }
+      const would = `start ${agent} in ${project.name}'s checkout (${project.path}) on a new branch ${branch} off ${base}${after ? `, then move the task to ${after.name}` : ''}`
+      ctx.out({ dryRun: true, ...preview }, `${refused ? `Would refuse to send it now: ${refused}\nOnce that is sorted, it would ${would}` : `Would ${would}`}. Its first prompt:\n\n${preview.prompt}`)
       return 0
     }
+    if (plan.problem) throw plan.problem.kind === 'dirty' ? new TaskConflictError(plan.problem.text) : new TaskInputError(plan.problem.text)
     send = await launchInCheckoutWithCli(needOrca(ctx.io), { ...inPlace, by: byText, now: ctx.now })
   } else {
     if (options['dry-run']) {

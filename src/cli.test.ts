@@ -24,6 +24,8 @@ const ORCA = ['online-store', 'data-pipeline', 'HomeLab'].map((name) => ({ name,
  *  `agent read` the way Orca does, and records every call. */
 function fakeOrca() {
   const calls: string[][] = []
+  /** The states of the agents `orca agent list` names in a checkout. */
+  const agentStates: string[] = []
   const bots = [
     { id: 'b-orca', name: 'Orca', agent: 'claude', paused: false, linked: ['GitHub'], specialty: 'I take pull requests to merge-ready for my owner.', chats: { count: 2, home: true } },
     { id: 'b-web', name: 'web-bot', agent: 'claude', paused: false, linked: [], specialty: 'I keep the online-store checkout in order.', chats: { count: 1, home: true } }
@@ -39,11 +41,12 @@ function fakeOrca() {
       return ok({ bot: args[3], chats: [{ id: 'home-chat', title: 'Home', home: true, lastActivityAt: 1 }, { id: '3540ecf3-47c3-4876-b825-81bf5d6b3595', title: `your owner's agent: ${subject}`, home: false, lastActivityAt: Date.now() }] })
     }
     if (command === 'worktree show') return ok({ worktree: { id: `repo::${args[3].slice('path:'.length)}`, displayName: 'online-store - main', path: args[3].slice('path:'.length) } })
+    if (command === 'agent list') return ok({ agents: [...agentStates.map((state) => ({ state, worktreeId: `repo::${args[3].slice('path:'.length)}` })), { state: 'working', worktreeId: 'repo::/elsewhere' }] })
     if (command === 'agent launch') return ok({ outcome: { kind: 'terminal', handle: 'term_in_place' } })
     if (command === 'agent read') return ok({ orcaSessionId: args[2].slice('orca_session_id:'.length), kind: 'chat', state: 'done', entries: [{ kind: 'message', role: 'user', text: 'task' }, { kind: 'message', role: 'assistant', text: 'Drafted it; see the PR.' }, { kind: 'message', role: 'assistant', text: 'NO_REPLY' }] })
     return { code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'unknown', message: `no fake for ${args.join(' ')}` } }), stderr: '' }
   }
-  return { calls, runOrca }
+  return { calls, runOrca, agentStates }
 }
 
 async function setup(now = new Date(2026, 10, 23, 15)) {
@@ -85,6 +88,7 @@ async function setup(now = new Date(2026, 10, 23, 15)) {
     home,
     cli,
     orcaCalls: orca.calls,
+    agentStates: orca.agentStates,
     env,
     git,
     setNow: (date: Date) => (clock = date),
@@ -620,9 +624,25 @@ test('send --to-project --mode branch: the agent in the checkout, on a new branc
   t.git.dirty = ['src/cart.ts']
   const dirty = await t.cli('send', task.id, '--to-project', '--mode', 'branch')
   assert.equal(dirty.code, 2)
+  assert.equal((await t.cli('send', task.id, '--to-project', '--mode', 'branch', '--json')).json.error.code, 'conflict')
   assert.match(dirty.stderr, /online-store's checkout has uncommitted changes \(src\/cart\.ts\)/)
   assert.equal(t.orcaCalls.length, 0, 'refused before Orca is asked')
+  // A dry run shows the refusal with what it would send, and succeeds.
+  const dryDirty = await t.cli('send', task.id, '--to-project', '--mode', 'branch', '--dry-run')
+  assert.equal(dryDirty.code, 0, dryDirty.stderr)
+  assert.match(dryDirty.stdout, /^Would refuse to send it now: online-store's checkout has uncommitted changes \(src\/cart\.ts\)\. Commit or stash them yourself first, or send the task in a new worktree\.\nOnce that is sorted, it would start claude in online-store's checkout/)
+  assert.match((await t.cli('send', task.id, '--to-project', '--mode', 'branch', '--dry-run', '--json')).json.refused, /uncommitted changes/)
+  assert.equal(dry.json.refused, null)
   t.git.dirty = []
+
+  // An agent at work in the checkout (working, or waiting for a person): refused, as in the panel.
+  t.agentStates.push('done', 'blocked')
+  const busy = await t.cli('send', task.id, '--to-project', '--mode', 'branch')
+  assert.equal(busy.code, 2)
+  assert.equal(busy.stderr, "orca-tasks: An agent is at work in online-store's checkout (online-store - main); let it finish, or send the task in a new worktree.\n")
+  assert.equal(t.orcaCalls.some((c) => c[0] === 'agent' && c[1] === 'launch'), false, 'no second agent started')
+  assert.equal((await t.cli('send', task.id, '--to-project', '--mode', 'branch', '--json')).json.error.code, 'conflict', 'as the panel says it')
+  t.agentStates.length = 0
 
   // What the panel chose last for the project is the default: a branch off main.
   await writeFile(join(t.home, 'send-prefs.json'), JSON.stringify({ toProject: { 'online-store': { agent: 'claude', mode: 'branch', base: 'main' } } }), 'utf8')
