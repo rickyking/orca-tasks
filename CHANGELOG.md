@@ -5,7 +5,7 @@
 **⌘Z on the list and the board**
 
 Updating does not ask you to approve the plugin again: the manifest changes only its version. The
-task file keeps its format; the history is a file of its own, `list-history.json`, which 0.9.4
+task file keeps its format; the history is a file of its own, `list-history.json`, which 0.9.5
 leaves alone.
 
 - **One change at a time.** ⌘Z on macOS, Ctrl+Z elsewhere, takes back the last change made from a
