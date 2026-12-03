@@ -677,6 +677,8 @@ to In Progress.
   Orca gives plugins no way to select their own panel, so it cannot switch the sidebar to Agent
   Tasks from another tab such as Files: pick the Agent Tasks tab once (its check icon in the
   sidebar's activity bar), and from then on the shortcut brings it back there.
+- **The status bar item** (`12 open · 3 high · 2 overdue`) runs **Show or Hide Sidebar** when it
+  is clicked; its tooltip has the counts and says so.
 - **Open Board in the Main Area** opens the board file in the focused workspace, like **Main
   area** under the sidebar's **Board** button (see
   [Where to open the board](#where-to-open-the-board)); without one it says how to make it.

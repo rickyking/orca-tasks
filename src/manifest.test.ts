@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { VERSION as CLI_VERSION } from './cli.ts'
-import { VERSION as WORKER_VERSION } from './worker.ts'
+import { STATUS_HINT, VERSION as WORKER_VERSION } from './worker.ts'
 
 type Command = { id: string; title: string; action?: string; when?: string }
 type Keybinding = { command: string; key: string; when?: string }
@@ -61,6 +61,13 @@ test('the shortcuts are the sidebar toggle and the board, on Mod+Shift+U and Mod
   const toggle = commands.find((c) => c.id === 'agent-tasks.toggleSidebar')
   assert.equal(toggle?.action, 'sidebar.right.toggle', 'a declarative command: it never starts the worker')
   assert.equal(commands.find((c) => c.id === 'agent-tasks.openBoard')?.action, undefined, 'the board command runs in the worker')
+})
+
+test('a click on the status bar item shows or hides the sidebar, as its tooltip says', () => {
+  const items: { id: string; command?: string; tooltip?: string }[] = manifest.contributes.statusBarItems
+  assert.deepEqual(items.map((item) => [item.id, item.command]), [['today', 'agent-tasks.toggleSidebar']])
+  assert.ok(items[0].tooltip?.endsWith(`\n${STATUS_HINT}`), 'the same hint as the tooltip the worker sets')
+  assert.ok(commands.some((c) => c.id === 'agent-tasks.summary'), 'Show Today stays in the palette')
 })
 
 test('no shortcut takes one of Orca\'s own, the editor\'s or macOS\'s, or uses Ctrl+Alt', () => {

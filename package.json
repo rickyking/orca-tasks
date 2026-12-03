@@ -1,6 +1,6 @@
 {
   "name": "orca-tasks",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "Orca plugin: a task list that Orca agents and people share",
   "type": "module",

@@ -9,7 +9,7 @@ import { TaskStore } from './core/store.ts'
 import { botSendInput } from './core/send-input.ts'
 import { datePatch, dayChoices } from './board/triage.ts'
 import { stubAgent } from './core/test/stub-agent.ts'
-import { BOARD_FILE, VERSION, createWorker } from './worker.ts'
+import { BOARD_FILE, STATUS_HINT, VERSION, createWorker } from './worker.ts'
 
 const NOW = new Date(2026, 10, 23, 15)
 
@@ -123,7 +123,8 @@ test('the status bar counts open tasks due today or overdue; the command lists t
   const last = updates[updates.length - 1] as { text: string; tone: string; tooltip: string }
   assert.equal(last.text, '3 open · 1 high · 1 overdue')
   assert.equal(last.tone, 'warning')
-  assert.match(last.tooltip, /2 due today or overdue/)
+  assert.match(last.tooltip, /2 due today or overdue\n/)
+  assert.ok(last.tooltip.endsWith(`\n${STATUS_HINT}`), 'ends with what a click does')
   const summary = await t.worker.command('agent-tasks.summary')
   assert.equal(summary, '2 due today:\noverdue 2026-11-20: Late !urgent\nNow')
   await t.stop()
