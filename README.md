@@ -349,8 +349,9 @@ plugin has a status bar item. The capabilities it asks for:
 Tasks: Open Board in the Floating Workspace** (0.7.0's **Open Full Screen** is gone). 0.8.0 to
 1.0.1 add no command, capability or setting, so they update without asking. **Updating to 1.0.2
 asks once more**: the status bar item ran **Show or Hide Sidebar** in place of **Show Today**.
-**Updating to 1.0.3 asks once more too**: it adds the command **Agent Tasks: Show in the Sidebar**,
-which the status bar item now runs. The capabilities above are the same as in 0.6.6.
+1.1.0 updates without asking. **Updating to 1.1.1 asks once more too**: it adds the command
+**Agent Tasks: Show in the Sidebar**, which the status bar item now runs. The capabilities above
+are the same as in 0.6.6.
 
 Besides the capabilities, the worker runs two programs on your machine:
 
