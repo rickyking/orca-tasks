@@ -69,7 +69,7 @@ export const BOARD_FILE = `${BOARD_TAB_NAME}${BOARD_EXTENSION}`
 
 /** The CLI's own files, copied beside the data so the installed command keeps working when the
  *  plugin's folder moves on an update. Paths are relative to this file's folder. */
-const CLI_FILES = ['cli-bin.ts', 'cli.ts', 'core/bots.ts', 'core/checklist.ts', 'core/dates.ts', 'core/line.ts', 'core/merge.ts', 'core/orca-projects.ts', 'core/order.ts', 'core/project-send.ts', 'core/projects.ts', 'core/sections.ts', 'core/statuses.ts', 'core/store.ts', 'core/suggest.ts', 'core/ai-triage.ts', 'core/triage-view.ts', 'core/tasks.ts', 'core/types.ts', 'core/workspace-cli.ts']
+const CLI_FILES = ['cli-bin.ts', 'cli.ts', 'core/bots.ts', 'core/checklist.ts', 'core/dates.ts', 'core/json-file.ts', 'core/line.ts', 'core/list-history.ts', 'core/merge.ts', 'core/orca-projects.ts', 'core/order.ts', 'core/project-send.ts', 'core/projects.ts', 'core/sections.ts', 'core/statuses.ts', 'core/store.ts', 'core/suggest.ts', 'core/ai-triage.ts', 'core/triage-view.ts', 'core/tasks.ts', 'core/types.ts', 'core/workspace-cli.ts']
 
 /** The capabilities sending a task to its project needs, as the manifest names them. */
 export const PROJECT_SEND_CAPABILITIES = ['workspace:create', 'agent:launch'] as const
