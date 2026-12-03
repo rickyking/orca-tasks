@@ -62,7 +62,7 @@ within a couple of seconds, and when you tick one off the bot sees that too.
   monitor. See [Where to open the board](#where-to-open-the-board).
 - **Reminders.** You get an Orca notification when an open task comes due, and "Ready to start"
   when its start day comes. The status bar shows `12 open · 3 high · 2 overdue`; a click on it
-  runs **Show or Hide Sidebar** (see [Shortcuts](#shortcuts)), and a second click hides it.
+  shows the sidebar, and a second click hides it (see [Shortcuts](docs/reference.md#shortcuts)).
 - **Send to a bot.** Hand a task to the bot of its Orca project, the main bot "Orca", or any other.
   It can go as a handoff (the bot owns the job), a question or a status message. The task keeps
   the bot's state and latest reply.
@@ -342,8 +342,8 @@ plugin has a status bar item. The capabilities it asks for:
 | `workspace:create`, `agent:launch` | **Send to the project.** It creates a workspace in the task's project with Claude Code or Codex, and the task as the agent's first prompt (`workspace.create`). This happens only when you press Send. |
 
 **Updating to 0.7.1 asked you to approve the plugin again**, once: it added the command **Agent
-Tasks: Open Board in the Floating Workspace** (0.7.0's **Open Full Screen** is gone). 0.8.0 and
-0.9.0 add no command, capability or setting, so they update without asking. **Updating to 1.0.2
+Tasks: Open Board in the Floating Workspace** (0.7.0's **Open Full Screen** is gone). 0.8.0 to
+1.0.1 add no command, capability or setting, so they update without asking. **Updating to 1.0.2
 asks once more**: the status bar item now runs **Show or Hide Sidebar** in place of **Show Today**.
 The capabilities above are the same as in 0.6.6.
 

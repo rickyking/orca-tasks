@@ -100,8 +100,9 @@ docs/flyer/render.sh
    `src/worker.ts` (`npm test` checks they agree and that `CHANGELOG.md` has the version).
 2. Add the changes to `CHANGELOG.md`.
 3. `orca plugin validate .` passes, and `orca plugin inspect . --json` shows the access you expect.
-   An update that adds a capability, command, panel, status bar item or event, or raises the
-   execution profile, asks every user to approve it again.
+   An update that adds a capability, command, panel, status bar item or event, points a status
+   bar item at another command, or raises the execution profile, asks every user to approve it
+   again.
 4. Merge to `main`, then tag that commit and push the tag:
    `git tag -a v0.6.3 -m v0.6.3 && git push origin v0.6.3`. `orca plugin install
    rickyking/orca-tasks` installs the highest `vX.Y.Z` tag.

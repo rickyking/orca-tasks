@@ -10,8 +10,9 @@ keeps its format.
 
 - **The status bar item** (`12 open · 3 high · 2 overdue`) runs **Agent Tasks: Show or Hide
   Sidebar** in place of **Agent Tasks: Show Today**, whose list Orca did not show from the status
-  bar, so a click did nothing visible. A click opens the right sidebar on the tab it showed last,
-  and a second click hides it; its tooltip now ends with "Click to show or hide the sidebar".
+  bar, so a click did nothing visible. A click shows the right sidebar on the tab it showed last
+  (pick Agent Tasks there once and it comes back to it), and a second click hides it; a click while
+  the sidebar is open hides it. Its tooltip now ends with "Click to show or hide the sidebar".
   **Show Today** stays in the command palette.
 
 ## 1.0.1
