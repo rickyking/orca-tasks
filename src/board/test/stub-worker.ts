@@ -10,7 +10,7 @@ import { jsonProblem } from '../../core/send-input.ts'
 import { applyStatusOp, DEFAULT_STATUSES, type StatusOp } from '../../core/statuses.ts'
 import { emptyHistory, nextStep, putBack, readHistory, recorded, stepped, type ListHistory } from '../../core/list-history.ts'
 import { currentStatus, makeTask, patchTask, restateTask, restoreEntries } from '../../core/tasks.ts'
-import { appliedPatch, emptyReview, markApplied, markRestored, mergeKey, patchReview, redoPatch, reviewOf, undoPatch, type ReviewPatch, type TidyMerge, type TriageItem, type TriageResult, type TriageReview } from '../../core/triage-view.ts'
+import { appliedPatch, emptyReview, markApplied, markRestored, mergeKey, patchReview, redoPatch, reviewOf, undoPatch, type ReviewPatch, type MergeGroup, type TriageItem, type TriageResult, type TriageReview } from '../../core/triage-view.ts'
 import type { LastTriage, StatusDef, Task, TaskPatch } from '../../core/types.ts'
 import { DEMO_NOW, DEMO_PROJECTS, DEMO_TODAY, demoData } from './demo-data.ts'
 
@@ -160,7 +160,7 @@ function triageChanged(): void {
 
 /** The duplicates Claude Code would find among the open tasks: made up here, in the shape the
  *  worker answers. Outside the demo only when a test asks (`window.__merges`). */
-function duplicateGroups(): TidyMerge[] {
+function duplicateGroups(): MergeGroup[] {
   const groups: [string[], string, number][] = DEMO
     ? [
         [['t-tls00001', 't-tlsdup01'], 'Both renew the same certificate; the alert email is the second copy.', 0.91],
@@ -319,7 +319,7 @@ const handlers: Record<string, (input: never) => unknown> = {
   // The run going (or the one kept), never a run of its own.
   'tasks.awaitTriage': async () => {
     if (triageRunning) return finishRun()
-    if (!triageFile) throw new Error('Tidy up with AI: there is no run to show.')
+    if (!triageFile) throw new Error('Triage with AI: there is no run to show.')
     return triageFile
   },
   'tasks.triageState': () => ({ running: triageRunning ? { state: triageRunning.state, batch: 1, batches: 1, started: triageRunning.started } : null, last: triageFile }),

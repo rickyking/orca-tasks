@@ -1,7 +1,7 @@
 // A stand-in for Claude Code in the merge-suggestion tests: an executable script that answers as
 // $STUB_MODE says (good, fenced, none, bad, fail, slow, echo: $STUB_ANSWER, or its lines one per run
 // with $STUB_COUNT naming a file that counts the runs) and writes what it was given to $STUB_SEEN.
-// In echo mode, the duplicates prompt of Tidy up with AI gets $STUB_DUPES (none by default) and is
+// In echo mode, the duplicates prompt of Triage with AI gets $STUB_DUPES (none by default) and is
 // not counted, so a run's batches read their answers as before.
 import { chmod, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'

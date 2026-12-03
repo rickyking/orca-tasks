@@ -142,7 +142,7 @@ test('the review\'s keys collide with none of the panel\'s other keys', () => {
   const listed = reviewShortcutList().map(([k]) => k)
   for (const k of ['↑ ↓  or  J K', 'A', 'E', 'S', 'X', 'Delete  or  ⌫', 'Shift+A', 'U', 'Esc']) assert.ok(listed.includes(k), k)
   assert.equal(new Set(listed).size, listed.length)
-  assert.ok(shortcutList(false).some(([k, what]) => k === 'Esc' && /Tidy up with AI review/.test(what)))
+  assert.ok(shortcutList(false).some(([k, what]) => k === 'Esc' && /Triage with AI review/.test(what)))
 })
 
 test('⌘Z and Ctrl+Z undo a review action, ⇧⌘Z, Ctrl+Shift+Z and Ctrl+Y redo it; in a field they stay the field\'s text undo', () => {

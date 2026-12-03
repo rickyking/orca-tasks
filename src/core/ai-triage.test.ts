@@ -1,4 +1,4 @@
-// Tidy up with AI (ai-triage.ts) with a stand-in for Claude Code: what the prompt holds, how the
+// Triage with AI (ai-triage.ts) with a stand-in for Claude Code: what the prompt holds, how the
 // answer is checked, dates across a month end and a year end, batches, duplicates, apply (merges
 // too) and undo. Nothing here runs the real agent.
 import { test } from 'node:test'
@@ -265,6 +265,7 @@ test('the triage line in the notes: one line, replacing an earlier triage line a
   assert.equal(withTriageNote('', note), note)
   assert.equal(withTriageNote('Call first.\n', note), `Call first.\n\n${note}`)
   assert.equal(withTriageNote(`Call first.\n\n${NOTE_PREFIX} Mon 2026-11-30: priority low`, note), `Call first.\n\n${note}`)
+  assert.equal(withTriageNote('Call first.\n\nAI tidy-up Mon 2026-11-30: priority low', note), `Call first.\n\n${note}`, 'a line 1.0.0 wrote')
 })
 
 test('reviewOrder: by start day, then priority, then title', () => {
@@ -279,7 +280,7 @@ test('apply: as an edit, with a line in the notes; a changed or unfitting task i
     assert.equal(first.applied.length, 1)
     const report = first.applied[0]
     assert.deepEqual([report.priority, report.start, report.due], ['high', '2026-12-02', '2026-12-04'])
-    assert.match(report.notes, /The board wants it by Friday 2026-12-04\.\n\nAI tidy-up Tue 2026-12-01: priority high, start Wed 2026-12-02, due Fri 2026-12-04$/)
+    assert.match(report.notes, /The board wants it by Friday 2026-12-04\.\n\nAI triage Tue 2026-12-01: priority high, start Wed 2026-12-02, due Fri 2026-12-04$/)
     t.tick()
     const second = await t.store.applyTriage(
       'run-1',
@@ -304,7 +305,7 @@ test('apply: as an edit, with a line in the notes; a changed or unfitting task i
     assert.deepEqual(undo.restored.map((x) => [x.id, x.priority, x.start ?? null, x.notes]), [[t.report.id, 'none', null, 'The board wants it by Friday 2026-12-04.']])
     assert.deepEqual(undo.kept.map((x) => x.id), [t.review.id])
     assert.equal((await t.store.read()).last_triage, null)
-    await assert.rejects(t.store.undoTriage(), /no Tidy up with AI change to undo/)
+    await assert.rejects(t.store.undoTriage(), /no Triage with AI change to undo/)
     // Another run starts its own undo.
     await t.store.applyTriage('run-1', [{ id: t.invoice.id, changes: { priority: 'low' } }], '2026-12-01')
     await t.store.applyTriage('run-2', [{ id: t.cleanup.id, changes: { priority: 'low' } }], '2026-12-01')
@@ -477,7 +478,7 @@ test('a task changed since an action is kept as it is when that action is undone
   }
 })
 
-test('a duplicate group in a tidy-up run: merged as merge does, merged and done, or the copies deleted; refused whole when a task changed; ⌘Z puts the group back whole or not at all', async () => {
+test('a duplicate group in a triage run: merged as merge does, merged and done, or the copies deleted; refused whole when a task changed; ⌘Z puts the group back whole or not at all', async () => {
   const t = await setup()
   try {
     const before = (await t.store.read()).tasks
@@ -552,7 +553,7 @@ test('suggestTriage with a home: the duplicates and the changes in one run; a gr
   }
 })
 
-test('a task changed by the review itself still fits its other rows: a change accepted, then its duplicate group merged; Undo last tidy-up sets the group\'s row waiting again; an unknown status fails before Claude Code is asked', async () => {
+test('a task changed by the review itself still fits its other rows: a change accepted, then its duplicate group merged; Undo last triage sets the group\'s row waiting again; an unknown status fails before Claude Code is asked', async () => {
   const t = await setup()
   try {
     const tasks = (await t.store.read()).tasks
@@ -571,7 +572,7 @@ test('a task changed by the review itself still fits its other rows: a change ac
     assert.deepEqual([merged.merges.map((x) => x.row), merged.skipped], [['accepted'], []])
     review = patchReview(review, markApplied(review, merged))
     assert.equal(review.rows[m.key], 'accepted')
-    // Undo last tidy-up: both tasks back, and the group's row waits again.
+    // Undo last triage: both tasks back, and the group's row waits again.
     const undone = await t.store.undoTriage()
     review = patchReview(review, markRestored(review, undone.restored.map((x) => x.id), [m]))
     assert.deepEqual([review.rows[m.key], review.rows[s.id], review.bases], ['pending', 'pending', {}])
@@ -585,7 +586,7 @@ test('a task changed by the review itself still fits its other rows: a change ac
   }
 })
 
-test('a task changed twice in one run (merged, then its own change accepted): ⌘Z takes back the change alone, then the merge; Undo last tidy-up takes back both', async () => {
+test('a task changed twice in one run (merged, then its own change accepted): ⌘Z takes back the change alone, then the merge; Undo last triage takes back both', async () => {
   const t = await setup()
   try {
     const before = (await t.store.read()).tasks
@@ -608,7 +609,7 @@ test('a task changed twice in one run (merged, then its own change accepted): �
     // ⌘Z on the merge: both as they were.
     await t.store.undoTriageItems('run-1', [merge])
     assert.deepEqual((await t.store.read()).tasks, before)
-    // Again, with Undo last tidy-up for the whole run.
+    // Again, with Undo last triage for the whole run.
     review = emptyReview(true)
     t.tick()
     review = patchReview(review, markApplied(review, await t.store.applyTriage('run-2', [mergeItem(m, review, 'merge')], '2026-12-01')))

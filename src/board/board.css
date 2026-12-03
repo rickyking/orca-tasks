@@ -83,6 +83,8 @@ textarea {
 .app {
   display: grid;
   grid-template-rows: auto 1fr;
+  /* As wide as the surface, never as wide as the top area's content: its parts shrink instead. */
+  grid-template-columns: minmax(0, 1fr);
   height: 100%;
   min-height: 0;
 }
@@ -1239,7 +1241,7 @@ kbd.key {
    variables); the sidebar keeps its own ---- */
 
 /* The board's toolbar (since 1.0.0): one row from ONE_ROW_MIN wide (data-one-row), else two:
-   List | Board, quick add, Tidy up with AI and ⋯; then search, the filters and the counts. The
+   List | Board, quick add, Triage with AI and ⋯; then search, the filters and the counts. The
    title shows from TITLE_MIN wide (data-title). */
 html.adaptive .app {
   overflow: hidden;
@@ -1281,7 +1283,7 @@ html.adaptive[data-one-row] .toolbar > .overdue-toggle,
 html.adaptive[data-one-row] .toolbar > .stats {
   order: 1;
 }
-html.adaptive[data-one-row] .toolbar > .tidy-ai,
+html.adaptive[data-one-row] .toolbar > .triage-ai,
 html.adaptive[data-one-row] .toolbar > .more-button {
   order: 2;
 }
@@ -1556,13 +1558,13 @@ html.adaptive .column {
   stroke-width: 3;
 }
 
-/* ---- Tidy up with AI ---- */
+/* ---- Triage with AI ---- */
 
 /* Its one button, in the top area. */
-.tidy-ai {
+.triage-ai {
   flex: none;
 }
-.tidy-ai .icon {
+.triage-ai .icon {
   color: var(--st-purple);
 }
 /* ⋯ in the top area. */
@@ -1596,11 +1598,24 @@ html.adaptive .column {
   flex-direction: column;
   gap: 10px;
   font-size: 13px;
+  /* Its rows tighten by the review's own width (the sidebar), below. */
+  container-type: inline-size;
 }
+/* The head: the title with its scope under it, and Close, on the first row; the run's actions
+   (Undo, Redo, Undo last triage, Run again) on the next. Buttons and the title never wrap inside
+   themselves, and the scope is cut short (in full in its tooltip). */
 .triage-head {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 6px;
+}
+.triage-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 0;
+  min-width: 0;
 }
 .triage-head h2 {
   margin: 0;
@@ -1609,12 +1624,45 @@ html.adaptive .column {
   display: flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
 }
 .triage-head h2 .icon {
   color: var(--st-purple);
 }
-.triage-head .spacer {
-  flex: 1;
+.triage-scope {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.triage-tools {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  margin-left: -8px;
+}
+.triage-summary {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+@container (max-width: 420px) {
+  .triage-row {
+    padding: 8px;
+  }
+  .triage-actions {
+    gap: 0;
+  }
+  .triage-actions .btn.sm {
+    padding: 0 6px;
+  }
+  /* The keys' chips only on the row the keys act on; the others keep one line of buttons (each
+     button's tooltip names its key, and ? lists them all). */
+  .triage-row:not(.focused) > .triage-actions .key {
+    display: none;
+  }
+}
+.sidebar .ai-triage {
+  padding: 10px 8px 12px;
 }
 .triage-busy {
   display: flex;
@@ -1661,8 +1709,9 @@ html.adaptive .column {
 }
 .triage-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   font-size: 12px;
   color: var(--muted-fg);
   position: sticky;
@@ -1784,10 +1833,10 @@ html.adaptive .column {
   padding-left: 18px;
 }
 /* The last run's rows still waiting: the button offers them back. */
-.tidy-ai.waiting {
+.triage-ai.waiting {
   color: var(--st-purple);
 }
-.tidy-count {
+.triage-count {
   min-width: 14px;
   height: 14px;
   padding: 0 3px;
@@ -1804,7 +1853,7 @@ html.adaptive .column {
   opacity: 0.75;
   border-style: dashed;
 }
-.btn.sm.icon-only.tidy-ai.waiting {
+.btn.sm.icon-only.triage-ai.waiting {
   width: auto;
   padding: 0 4px;
   gap: 3px;
@@ -1867,15 +1916,22 @@ html.adaptive .column {
   letter-spacing: 0;
   text-transform: none;
 }
-.triage-head .triage-scope {
-  margin-left: 8px;
-}
 .merge-row .changes:empty {
   display: none;
 }
+/* A task's source: cut short (in full in its tooltip) rather than broken or run past the row. */
+.merge-tasks .hint {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
 .merge-tasks {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  /* The second column shrinks to the row's width: a long source is cut short, never the row wider. */
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: 2px 10px;
   margin: 4px 0;
   font-size: 12px;

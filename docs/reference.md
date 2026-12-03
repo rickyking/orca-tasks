@@ -6,7 +6,7 @@ installing, the access the plugin asks for and privacy, see the [README](../READ
 working on the plugin itself, [development.md](development.md).
 
 - [For agents: the CLI](#for-agents)
-- [Statuses](#statuses) · [Projects](#projects) · [Bots](#bots) · [Send to the project](#send-to-the-project) · [Merging](#merging) · [Tidy up with AI](#tidy-up-with-ai) · [The inbox](#the-inbox-simple-todos-format)
+- [Statuses](#statuses) · [Projects](#projects) · [Bots](#bots) · [Send to the project](#send-to-the-project) · [Merging](#merging) · [Triage with AI](#triage-with-ai) · [The inbox](#the-inbox-simple-todos-format)
 - [The board](#the-board) · [The top area](#the-top-area) · [Quick actions](#quick-actions) · [Shortcuts](#shortcuts) · [Dragging](#dragging) · [Start days](#start-days) · [Order](#order) · [Reminders](#reminders)
 - [Data format](#data-format)
 
@@ -95,15 +95,15 @@ orca-tasks merge t-k3m9x2pa t-8fh2kq7c --dry-run       # what the kept task woul
 orca-tasks merge t-k3m9x2pa t-8fh2kq7c t-2ec27hs8 --priority keep --json
 orca-tasks merge --undo --json
 
-# Tidy up with AI (see Tidy up with AI below)
-orca-tasks tidy --json                                 # duplicates and To Do changes; changes nothing
-orca-tasks tidy --state Pending --limit 20             # another status, 20 tasks per Claude Code run
-orca-tasks tidy --no-duplicates                        # the changes only
-orca-tasks apply-tidy t-k3m9x2pa t-8fh2kq7c --json     # apply those suggestions of the last run
-orca-tasks apply-tidy --all --confirm-close            # every change, closes included (never a merge)
-orca-tasks apply-tidy t-k3m9x2pa --merge --json        # merge the duplicate group it is in
-orca-tasks apply-tidy t-8fh2kq7c --delete              # delete that task (only with ids, never --all)
-orca-tasks apply-tidy --undo --json                    # put back what the last apply changed
+# Triage with AI (see Triage with AI below)
+orca-tasks suggest-triage --json                                 # duplicates and To Do changes; changes nothing
+orca-tasks suggest-triage --state Pending --limit 20             # another status, 20 tasks per Claude Code run
+orca-tasks suggest-triage --no-duplicates                        # the changes only
+orca-tasks apply-triage t-k3m9x2pa t-8fh2kq7c --json     # apply those suggestions of the last run
+orca-tasks apply-triage --all --confirm-close            # every change, closes included (never a merge)
+orca-tasks apply-triage t-k3m9x2pa --merge --json        # merge the duplicate group it is in
+orca-tasks apply-triage t-8fh2kq7c --delete              # delete that task (only with ids, never --all)
+orca-tasks apply-triage --undo --json                    # put back what the last apply changed
 orca-tasks suggest-merges --json                       # the duplicates alone, with merge commands
 
 # Bring in Simple Todo lines
@@ -327,18 +327,19 @@ from a chat message and from a meeting's notes. Merging keeps one task and folds
 - **CLI**: `orca-tasks merge <keep> <id> [<id>…] [--due earliest|keep|none|<day>] [--priority
   highest|keep|<p>] [--created earliest|keep] [--dry-run]`, and `orca-tasks merge --undo`.
 
-### Tidy up with AI
+### Triage with AI
 
-Since 1.0.0, **Tidy up with AI** (✦ in the sidebar's top area, **Tidy up with AI** in the
+**Triage with AI** (✦ in the sidebar's top area, **Triage with AI** in the
 board's toolbar) asks Claude Code two things in one run: which open tasks look like duplicates,
 and what to set on each task in To Do (the first open status). It shows one review of both.
-Nothing changes until you accept. It replaces Suggest merges (since 0.6.0) and Triage with AI
-(since 0.9.0); their commands still work (see CLI below).
+Nothing changes until you accept. Since 1.0.0 it also finds duplicates, which Suggest merges
+(since 0.6.0) did on its own; 1.0.0 called the feature Tidy up with AI. The earlier commands still
+work (see CLI below).
 
 - **While it runs**, the review shows how long it has taken (and, for more than 40 To Do tasks,
   the batch: Claude Code gets 40 tasks at a time, each batch told the start days the earlier ones
   suggested). The duplicates are asked at the same time, in a run of their own. **Cancel** (or
-  Esc, or **Close**) stops Claude Code; the Tidy up with AI button leaves a run going alone.
+  Esc, or **Close**) stops Claude Code; the Triage with AI button leaves a run going alone.
 - **The review** replaces the list or the board: the **Duplicates** first, then the **Changes**.
   Rows keep their order when acted on, so nothing moves under the pointer.
 - **A duplicate row** shows the task to keep and each task folded into it (with its source), what
@@ -354,7 +355,7 @@ Nothing changes until you accept. It replaces Suggest merges (since 0.6.0) and T
     next run leaves the group out (its pairs of tasks are added to `merge-dismissed.json` when the
     next run starts, so a Restore before then counts).
   - **Done** (X) merges the group, then marks the kept task done. The row shows ✓ Merged, done.
-  - **Delete** (⌫) asks once, in the row ("Delete "…" without merging? Undo last tidy-up puts it
+  - **Delete** (⌫) asks once, in the row ("Delete "…" without merging? Undo last triage puts it
     back."), then deletes the other tasks as `orca-tasks rm` does, without merging; the kept task
     stays as it is. The row shows Copies deleted.
   - A group with a task changed after the run (by hand, an agent, another panel), closed or merged
@@ -369,7 +370,7 @@ Nothing changes until you accept. It replaces Suggest merges (since 0.6.0) and T
     to keep the status or project change), then **Accept as edited**; **Skip** greys it
     (**Restore** brings it back); **Done** moves the task to Done at once, as `orca-tasks done`
     does (no line in its notes), and shows the row as ✓ Done; **Delete** asks once, in the row
-    ("Delete …? Undo last tidy-up puts it back.", with **Delete task** and **Keep it**; Esc keeps
+    ("Delete …? Undo last triage puts it back.", with **Delete task** and **Keep it**; Esc keeps
     it too), then deletes the task as `orca-tasks rm` does and shows the row as Deleted.
   - A **Done** suggestion is a flag pointing at the row's **Done**; a **Cancelled** one is a flag
     with its own **Mark Cancelled** button; **Accept** and **Accept all shown** never close a
@@ -381,7 +382,7 @@ Nothing changes until you accept. It replaces Suggest merges (since 0.6.0) and T
 - **Accept all shown** applies every change row still waiting (not skipped, not being edited), in
   one write. It never merges, marks a task done or deletes one: duplicates are merged one row at a
   time.
-- **Undo last tidy-up** puts back every task accepted, merged, marked done or deleted from the
+- **Undo last triage** puts back every task accepted, merged, marked done or deleted from the
   run, in one step (a task marked done goes back to the status it had; a deleted task comes back
   exactly as it was, id, fields, notes and history, at its place in the list); a task changed
   since stays as it is and the notice says so. The file's `last_triage` keeps each task as it was
@@ -398,7 +399,7 @@ Nothing changes until you accept. It replaces Suggest merges (since 0.6.0) and T
   skipped, edited or waiting), while rows still wait. Your decisions are kept beside the run in
   `~/.orca-tasks/triage-suggestions.json` (`review`), so the sidebar, the board and the floating
   workspace show the same review, and an open review follows what is decided on another surface
-  or with `orca-tasks apply-tidy`. After **Close**, or once no row waits, it does not come back by
+  or with `orca-tasks apply-triage`. After **Close**, or once no row waits, it does not come back by
   itself; the button then offers **Review (N waiting)** (✦ with the count in the sidebar) while
   rows wait, and **Run again** in the review asks Claude Code afresh.
 - **What a change can be**: `priority`; `start` (on or after the run date, spread over the days by
@@ -418,20 +419,20 @@ Nothing changes until you accept. It replaces Suggest merges (since 0.6.0) and T
 - **Applying** goes through the same code as `orca-tasks edit` and `orca-tasks merge` (the
   store's `patchTask` and `mergeTasks`, under the lock), so the orders, the status bar, the due and
   start reminders and every open panel see it at once. Each task changed by an accepted change gets
-  one line at the end of its notes, `AI tidy-up <run date>: <what changed>`, in place of such a
+  one line at the end of its notes, `AI triage <run date>: <what changed>`, in place of such a
   line already there (also one written before 1.0.0, `AI triage …`). A merge adds the others' notes
   under `## Merged from …`, as a merge by hand does.
-- **CLI**: `orca-tasks tidy [--state <status>] [--limit <n>] [--timeout <seconds>]
-  [--no-duplicates] [--json]` prints the duplicate groups (each with its `apply-tidy … --merge`
+- **CLI**: `orca-tasks suggest-triage [--state <status>] [--limit <n>] [--timeout <seconds>]
+  [--no-duplicates] [--json]` prints the duplicate groups (each with its `apply-triage … --merge`
   command) and the suggestions (the warnings on standard error), and keeps the run in
   `~/.orca-tasks/triage-suggestions.json`; the panel's runs are kept there too. `orca-tasks
-  apply-tidy <id...>` or `--all` applies that run's changes (`--confirm-close` also applies the
-  close flags), `apply-tidy <id...> --done` marks those tasks done and `--delete` deletes them
-  (only with ids), `apply-tidy <id...> --merge` merges the duplicate groups those tasks are in, as
+  apply-triage <id...>` or `--all` applies that run's changes (`--confirm-close` also applies the
+  close flags), `apply-triage <id...> --done` marks those tasks done and `--delete` deletes them
+  (only with ids), `apply-triage <id...> --merge` merges the duplicate groups those tasks are in, as
   suggested (with `--done`: merge, then mark the kept task done; with `--delete`: delete the
-  others instead), and `apply-tidy --undo` undoes the last. `--all` never merges. A task or group
-  that changed after the run is skipped. `suggest-triage` and `apply-triage` (the names before
-  1.0.0) are the same commands; `orca-tasks suggest-merges [--timeout <seconds>] [--json]` still
+  others instead), and `apply-triage --undo` undoes the last. `--all` never merges. A task or group
+  that changed after the run is skipped. `tidy` and `apply-tidy` (the names in 1.0.0) are the
+  same commands; `orca-tasks suggest-merges [--timeout <seconds>] [--json]` still
   prints the duplicates alone, in its earlier output, with the `orca-tasks merge` command for each.
 - **Keys** (since 0.9.3), in the review, while the focus is not in a field or in the details beside
   it; each button shows its key, and **?** lists them:
@@ -446,7 +447,7 @@ Nothing changes until you accept. It replaces Suggest merges (since 0.6.0) and T
   | X | Mark the task done (as the status menu's X); on a duplicate row, merge, then mark the kept task done |
   | Delete or Backspace (⌫) | Ask "Delete …?" in the row; Delete, Backspace or Enter again deletes (on a duplicate row, the other copies), Esc keeps it |
   | Shift+A | **Accept all shown**, after a question in the review (Shift+A again or Enter: yes; Esc: no) |
-  | U | **Undo last tidy-up**, after a question (U again or Enter: yes; Esc: no) |
+  | U | **Undo last triage**, after a question (U again or Enter: yes; Esc: no) |
   | ⌘Z (Ctrl+Z) | Undo the last action in the review (since 0.9.4): see below |
   | ⇧⌘Z (Ctrl+Shift+Z, Ctrl+Y) | Redo what ⌘Z took back |
   | Esc | No to a question, then out of the editor, then close the review as **Close** does |
@@ -466,9 +467,9 @@ Nothing changes until you accept. It replaces Suggest merges (since 0.6.0) and T
   says why. Pressing it again steps further back. ⇧⌘Z (Ctrl+Shift+Z, Ctrl+Y) takes it again;
   anything else done in the review drops what Redo had. **Undo** and **Redo** at the top of the
   review do the same. A task changed since an action (by hand, an agent, another panel) stays as it
-  is, and the notice says so. **Undo last tidy-up** still takes back the whole run, and leaves
+  is, and the notice says so. **Undo last triage** still takes back the whole run, and leaves
   nothing to step through. ⌘Z does nothing while a question waits (Delete, Accept all, Undo last
-  tidy-up), and in a text field or the date picker it stays the field's own undo.
+  triage), and in a text field or the date picker it stays the field's own undo.
   - The steps are kept beside the run in `triage-suggestions.json` (`review.history` and
     `review.redo`), so they survive leaving the panel and coming back, and the sidebar, the board
     and the floating workspace step through the same list. The tasks go back through the store,
@@ -562,7 +563,7 @@ used often is one click (or one key) away, and the rest is in **⋯**:
 | Project filter | – | row 1 | row 2 | |
 | Overdue toggle (when any is overdue) | row 2 | row 1 | row 2 | |
 | Counts (`13 open · 4 high · 2 with a bot`) | row 2 (without the bots) | row 1 (the bots from 1440 px) | row 2 | |
-| ✦ Tidy up with AI (its waiting count) | row 2, icon | row 1 | row 1 | |
+| ✦ Triage with AI (its waiting count) | row 2, icon | row 1 | row 1 | |
 | ⋯ | row 2 | row 1 | row 1 | |
 | ⋯ → Order: Manual / Smart | ✓ | ✓ | ✓ | O |
 | ⋯ → Group by project | ✓ | – | – | |
@@ -705,10 +706,10 @@ focus (click in it first), and Orca's Settings → Shortcuts does not list them.
 | V | List or board (the board) |
 | O | Order: manual or smart, for the view shown (also in **⋯**); the bar says which |
 | Cmd+Enter (Ctrl+Enter) | In a field of the details (notes, title, tags): save it and stay. In a send form: send |
-| Esc | Close what is on top: a menu (the status menu, ⋯), the shortcuts list, a send or merge form, a question in the Tidy up with AI review, the details, Statuses, the review; then clear the picked tasks |
+| Esc | Close what is on top: a menu (the status menu, ⋯), the shortcuts list, a send or merge form, a question in the Triage with AI review, the details, Statuses, the review; then clear the picked tasks |
 | Mouse back button, Cmd+[ | Back: close what is on top, as Esc does (the details first, then a form or menu on top of them); then go back to the view before: the Show filter, the project, list or board (the board). A Logitech MX Master's thumb button, or any mouse's button 4 ("back"), whichever of its pointer, mouse or `auxclick` events arrive (one step per press); the Browser Back key, Cmd+[ (also in a field) and Cmd+Left (not in a field) too |
 | Mouse forward button, Cmd+] | Forward again: the view Back left, or the task it closed; Cmd+Right too (not in a field) |
-| ⌘Z (Ctrl+Z) | Undo the last change made from a task's status menu or quick triage (status, priority, start, due, Done or reopen; the row's tick, the hover icons and X, P, C, 1 2 3 4 0, S, D too), one at a time. Not edits in the details pane, drags or sends. A notice says what was undone, with Redo. A task changed since that change (by hand, an agent, another panel) is left as it is and the notice says so. In a text field ⌘Z is the field's own; in the Tidy up with AI review it is the review's |
+| ⌘Z (Ctrl+Z) | Undo the last change made from a task's status menu or quick triage (status, priority, start, due, Done or reopen; the row's tick, the hover icons and X, P, C, 1 2 3 4 0, S, D too), one at a time. Not edits in the details pane, drags or sends. A notice says what was undone, with Redo. A task changed since that change (by hand, an agent, another panel) is left as it is and the notice says so. In a text field ⌘Z is the field's own; in the Triage with AI review it is the review's |
 | ⇧⌘Z (Ctrl+Shift+Z, Ctrl+Y) | Redo what ⌘Z took back; any new change drops it |
 | ? | Show or hide the list of these keys |
 
@@ -1037,13 +1038,13 @@ day, so a file without them is read and written as before, with no migration ste
 is).
 
 **0.9.0** adds no schema: the file's `last_triage` (what undoing the latest accepted AI triage,
-since 1.0.0 Tidy up with AI, puts back) is there only after one is accepted, and older versions keep it as an unknown field.
+since 1.0.0 Triage with AI, puts back) is there only after one is accepted, and older versions keep it as an unknown field.
 **0.9.3** keeps that format: a task marked done from the review has an ordinary entry (its copy
 from before). Its review row is `done` in `triage-suggestions.json`, which 0.9.2 shows as
 "Changed since" (the task changed after the run), with nothing to accept.
 
 **1.0.0** adds no schema to `tasks.json`: a merge from the review is kept in `last_triage` as any
-other change of the run (each task as it was, so Undo last tidy-up puts it back), and merged tasks
+other change of the run (each task as it was, so Undo last triage puts it back), and merged tasks
 carry the fields merges have had since 0.5.0. An entry of a task changed twice in the run (merged,
 then its own change accepted, or the other way) has `steps`, the task as it was before each later
 change, so ⌘Z takes back one change at a time; 0.9.x keeps them as an unknown field. `triage-suggestions.json` gains `merges` (the run's
@@ -1055,8 +1056,8 @@ run with no duplicates. 0.9.x reads a 1.0.0 run: it lists and applies its change
 the rest of the file as it is; its ⌘Z and Redo leave a merge step as it is (the notice says it was
 undone already, or could not be applied); its Undo last triage puts back the whole run, merges
 included (`src/compat.test.ts` checks this with the last 0.9 tag's own code). Change lines
-written in notes start `AI tidy-up` since 1.0.0; a line `AI triage …` at the end of the notes is
-replaced the same way.
+written in notes start `AI triage` (1.0.0 wrote `AI tidy-up`; such a line at the end of the notes
+is replaced the same way).
 
 `revision` goes up by one on every write, so a reader can tell cheaply whether anything changed.
 Fields this version does not know, on the file or on a task, are kept when it writes.

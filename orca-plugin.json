@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "agent-tasks",
   "name": "Agent Tasks",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Scheduled bots collect tasks from your other apps into one board in Orca. From it, hand any task to a bot or start it in its project with a coding agent.",
   "license": "MIT",
   "author": {
@@ -29,9 +29,9 @@
       "caption": "Quick triage from the status dot"
     },
     {
-      "path": "docs/screenshots/tidy-review-light.png",
-      "alt": "Tidy up with AI: duplicates to merge first, then changes as before → after with reasons; Merge or Accept, Edit, Skip, Done, Delete, each with its key.",
-      "caption": "Tidy up with AI: duplicates and changes in one review"
+      "path": "docs/screenshots/ai-triage-review-light.png",
+      "alt": "Triage with AI: duplicates to merge first, then changes as before → after with reasons; Merge or Accept, Edit, Skip, Done, Delete, each with its key.",
+      "caption": "Triage with AI: duplicates and changes in one review"
     },
     {
       "path": "docs/screenshots/top-area-board-dark.png",

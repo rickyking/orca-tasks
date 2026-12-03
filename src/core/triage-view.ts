@@ -1,4 +1,4 @@
-// What Tidy up with AI (AI triage until 1.0.0) shares between the worker, the CLI and the panel,
+// What Triage with AI (called Tidy up with AI in 1.0.0) shares between the worker, the CLI and the panel,
 // with no Node imports so the panel's page can load it: the shape of a run, its suggestions and its
 // duplicates, the review order, the rows a suggestion shows (before → after), the line accepting
 // one adds to a task's notes, and the check of changes sent to apply. Running the agent and checking
@@ -70,7 +70,7 @@ export interface TriageResult {
   agent: string
   /** Groups of open tasks that look like one task, since 1.0.0 (missing in runs kept before:
    *  none). */
-  merges?: TidyMerge[]
+  merges?: MergeGroup[]
   /** Where the person is in reviewing it, kept beside the run so leaving the panel and coming
    *  back reopens it as it was. Missing in runs kept by 0.9.0: read as closed, nothing decided. */
   review?: TriageReview
@@ -78,7 +78,7 @@ export interface TriageResult {
 
 /** A group of open tasks that look like one task (since 1.0.0): merging folds the others into
  *  the one to keep. Its row in the review is `key`. */
-export interface TidyMerge {
+export interface MergeGroup {
   /** The row's key in the review (`merge:<the task to keep, as suggested>`); never a task id. */
   key: string
   /** Two or more task ids, the one to keep first. */
@@ -305,9 +305,9 @@ export function markApplied(review: TriageReview, result: { applied: readonly { 
   return { rows, failed, bases }
 }
 
-/** The patch for tasks put back by Undo last tidy-up (with the run's `merges`): a settled row waits again (a skipped one
+/** The patch for tasks put back by Undo last triage (with the run's `merges`): a settled row waits again (a skipped one
  *  stays skipped), and nothing is left to step back or forward through. */
-export function markRestored(review: TriageReview, ids: readonly string[], merges: readonly TidyMerge[] = []): ReviewPatch {
+export function markRestored(review: TriageReview, ids: readonly string[], merges: readonly MergeGroup[] = []): ReviewPatch {
   // A duplicate row waits again when its tasks were put back (its key is not a task id).
   const keys = [...ids, ...merges.filter((m) => m.ids.some((id) => ids.includes(id))).map((m) => m.key)]
   return { rows: Object.fromEntries(keys.filter((key) => isSettled(review.rows[key])).map((key) => [key, 'pending'])), bases: Object.fromEntries(ids.map((id) => [id, null])), history: [], redo: [] }
@@ -337,31 +337,31 @@ export function isWaiting(s: TriageSuggestion, review: TriageReview, stamps: Rea
 }
 
 /** Whether a duplicate group still fits: each of its tasks is there and unchanged since the run. */
-export function mergeApplies(m: TidyMerge, stamps: ReadonlyMap<string, string>, review?: TriageReview): boolean {
+export function mergeApplies(m: MergeGroup, stamps: ReadonlyMap<string, string>, review?: TriageReview): boolean {
   return m.ids.every((id) => stamps.get(id) === baseOf(review, id, m.based_on[id]))
 }
 
 /** Whether a duplicate row waits for the person (as isWaiting). */
-export function mergeWaiting(m: TidyMerge, review: TriageReview, stamps: ReadonlyMap<string, string>, editing = true): boolean {
+export function mergeWaiting(m: MergeGroup, review: TriageReview, stamps: ReadonlyMap<string, string>, editing = true): boolean {
   const row = review.rows[m.key] ?? 'pending'
   return (row === 'pending' || (editing && row === 'editing')) && mergeApplies(m, stamps, review)
 }
 
 /** How a duplicate row merges: as the person set it up, else as suggested (the earliest due day
  *  and the highest priority, as `orca-tasks merge` does by default). */
-export function mergePick(m: TidyMerge, review: TriageReview): MergePick {
+export function mergePick(m: MergeGroup, review: TriageReview): MergePick {
   return review.picks?.[m.key] ?? { keep: m.keep, due: 'earliest', priority: 'highest' }
 }
 
 /** The item applying a duplicate row in `mode`, as set up. */
-export function mergeItem(m: TidyMerge, review: TriageReview, mode: MergeMode): TriageItem {
+export function mergeItem(m: MergeGroup, review: TriageReview, mode: MergeMode): TriageItem {
   const pick = mergePick(m, review)
   const based_on = Object.fromEntries(m.ids.map((id) => [id, baseOf(review, id, m.based_on[id])]))
   return { id: m.key, merge: { keep: pick.keep, others: m.ids.filter((id) => id !== pick.keep), mode, due: pick.due, priority: pick.priority, based_on } }
 }
 
 /** A row of the review, by its key: a duplicate group (since 1.0.0) or a task's suggestion. */
-export type ReviewRow = { key: string; kind: 'merge'; m: TidyMerge } | { key: string; kind: 'change'; s: TriageSuggestion }
+export type ReviewRow = { key: string; kind: 'merge'; m: MergeGroup } | { key: string; kind: 'change'; s: TriageSuggestion }
 
 /** A run's rows in the review's order: the duplicates first, then the changes. */
 export function reviewRows(result: TriageResult): ReviewRow[] {
@@ -387,9 +387,9 @@ export function waitingRows(result: TriageResult, stamps: ReadonlyMap<string, st
 /** At most this many tasks go to the agent at once; more are triaged in batches. */
 export const BATCH_SIZE = 40
 /** The first words of the line accepting a suggestion adds to the task's notes. */
-export const NOTE_PREFIX = 'AI tidy-up'
-/** The same line's first words as written before 1.0.0: replaced the same way. */
-const OLD_NOTE_PREFIX = 'AI triage'
+export const NOTE_PREFIX = 'AI triage'
+/** The same line's first words as 1.0.0 wrote them: replaced the same way. */
+const OLD_NOTE_PREFIX = 'AI tidy-up'
 
 
 /** The review order: by the start day it ends up with (none last), then the most pressing, then
@@ -411,8 +411,8 @@ export function triageNote(changes: TriageChanges, statuses: readonly StatusDef[
   return `${NOTE_PREFIX} ${dayWithWeekday(runDate)}: ${parts.join(', ')}`
 }
 
-/** The notes with the line: in place of an earlier such line at the end (also one written before
- *  1.0.0), else after the notes. */
+/** The notes with the line: in place of an earlier such line at the end (also one 1.0.0
+ *  wrote), else after the notes. */
 export function withTriageNote(notes: string, note: string): string {
   const lines = notes.replace(/\s+$/, '').split('\n')
   if ([NOTE_PREFIX, OLD_NOTE_PREFIX].some((prefix) => lines.at(-1)?.startsWith(`${prefix} `))) lines.pop()
