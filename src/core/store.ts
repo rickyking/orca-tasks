@@ -17,6 +17,7 @@ import { parseLines } from './line.ts'
 import { canonicalProject, type OrcaProject } from './projects.ts'
 import { applyStatusOp, normalizeStatuses, type StatusOp } from './statuses.ts'
 import { keeperOf, mergeTasks, type MergeChoices } from './merge.ts'
+import { emptyHistory, LIST_HISTORY_FILE, putBack, readHistory, type ListHistory } from './list-history.ts'
 import { changesProblem, triageNote, withTriageNote, type TriageItem } from './triage-view.ts'
 import { emptyFile, filterTasks, findTask, isClosed, makeTask, newId, normalizeTask, patchTask, restateTask, keepTriageEntry, restoreEntries, sourcesOf, fitStart, storedTask, TaskInputError } from './tasks.ts'
 import { SCHEMA, type LastTriage, type Handoff, type NewTask, type ProjectSend, type StatusDef, type Task, type TaskFile, type TaskFilter, type TaskPatch } from './types.ts'
@@ -489,6 +490,38 @@ export class TaskStore {
       if (applied.length === 0 && done.length === 0 && deleted.length === 0) return { result: { applied, done, deleted, skipped }, write: false as const }
       file.last_triage = { run, entries }
       return { applied, done, deleted, skipped }
+    })
+  }
+
+  /** Puts `copy` back in place of its task (⌘Z and ⇧⌘Z on the list), when the task still has
+   *  updated_at `expect`; else leaves it as it is and says why. */
+  async putBackTask(copy: Task, expect: string): Promise<{ task: Task | null; reason: string | null }> {
+    type Answer = { task: Task | null; reason: string | null }
+    return this.mutate((file): Answer | { result: Answer; write: false } => {
+      const task = normalizeTask(copy, file.statuses ?? normalizeStatuses(undefined))
+      const reason = task ? putBack(file.tasks, task, expect) : 'its earlier copy could not be read'
+      return reason ? { result: { task: null, reason }, write: false } : { task, reason: null }
+    })
+  }
+
+  /** The list's ⌘Z history (list-history.ts), or none. */
+  async readListHistory(): Promise<ListHistory> {
+    try {
+      return readHistory(JSON.parse(await readFile(join(this.home, LIST_HISTORY_FILE), 'utf8')))
+    } catch {
+      return emptyHistory()
+    }
+  }
+
+  /** Keeps the list's ⌘Z history, written beside it and renamed over it. */
+  async saveListHistory(history: ListHistory): Promise<void> {
+    await mkdir(this.home, { recursive: true })
+    const path = join(this.home, LIST_HISTORY_FILE)
+    const temp = `${path}.${process.pid}.${Math.floor(Math.random() * 1e9).toString(36)}.tmp`
+    await writeFile(temp, `${JSON.stringify(history)}\n`, 'utf8')
+    await rename(temp, path).catch(async (error: unknown) => {
+      await unlink(temp).catch(() => undefined)
+      throw error
     })
   }
 

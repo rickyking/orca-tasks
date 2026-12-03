@@ -104,7 +104,14 @@ declare module 'orca' {
      *  and `@today`/`@fri` for the due day). `view` gives a due day when the line names none:
      *  today for Today, tomorrow for Upcoming. `project` is used when the line names none. */
     'tasks.add': { input: { text: string; view?: View; project?: string | null; hold?: boolean; state?: string }; output: { task: Task } }
-    'tasks.update': { input: { id: string; patch: TaskPatch }; output: { task: Task } }
+    /** `undo`: what the change is called, for ⌘Z on the list (a change from the status menu or quick
+     *  triage); the worker keeps it with the task as it was before. */
+    'tasks.update': { input: { id: string; patch: TaskPatch; undo?: string }; output: { task: Task } }
+    /** ⌘Z on the list: takes back the last change kept with `undo`; `label` is null when there is
+     *  none, `reason` says why its task was left as it is (it changed since). */
+    'tasks.undoList': { output: { label: string | null; reason: string | null } }
+    /** ⇧⌘Z on the list: takes again what ⌘Z took back. */
+    'tasks.redoList': { output: { label: string | null; reason: string | null } }
     /** Dragging: moves a task to status `state` (null: the one it is in) and sets that section's
      *  order to `order` (task ids, first to last). */
     'tasks.move': { input: { id: string; state: string | null; order: string[] }; output: { task: Task } }
@@ -114,7 +121,7 @@ declare module 'orca' {
     /** What the sidebar or the board was showing (open sections, filters, view), kept by the worker
      *  in `~/.orca-tasks/ui-state.json` because an isolated frame may not keep its own storage. */
     'tasks.uiState': { input: { surface: 'sidebar' | 'board'; set?: Record<string, unknown> }; output: { state: Record<string, unknown> | null } }
-    'tasks.setDone': { input: { id: string; done: boolean }; output: { task: Task } }
+    'tasks.setDone': { input: { id: string; done: boolean; undo?: string }; output: { task: Task } }
     'tasks.delete': { input: { id: string }; output: { task: Task } }
     /** The person's Orca projects (from Orca's `project.list`), and every project with counts. */
     'tasks.projects': { output: { orca: OrcaProject[]; summary: ProjectSummary[] } }

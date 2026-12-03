@@ -31,6 +31,7 @@ import { botSendArgs, checkBotSend, checkProjectSend, initialChat, rememberedCha
 import { projectPrompt, projectTarget, workspaceName, workspaceStatus, type WorkspaceStatus } from './core/project-send.ts'
 import type { MergeChoices } from './core/merge.ts'
 import { agentFromEnv, dismissSuggestion, SuggestError, suggestMerges, type SuggestResult } from './core/suggest.ts'
+import { nextStep, recorded, stepped, type ListHistory } from './core/list-history.ts'
 import { appliedPatch, changeReview, emptyReview, markApplied, markRestored, readTriage, redoPatch, reviewOf, undoPatch, saveTriage, suggestTriage, TRIAGE_FILE, triageStatus, type TriageResult } from './core/ai-triage.ts'
 import { normalizeStatuses } from './core/statuses.ts'
 import { botChatStatus, botChoices, defaultBot, defaultRunOrca, findHandoffChat, listBotChats, listBots, type BotChat, type BotStatus, type RunOrca } from './core/bots.ts'
@@ -39,7 +40,7 @@ import { writeProjectsCache } from './core/orca-projects.ts'
 import { checkNavLog, NAV_LOG_PER_MINUTE, NAV_LOG_SETTING, navLine, navStartLine } from './core/nav-log.ts'
 import type { BotOffer, ProjectOffer, ProjectPrefs, SendPrefs, TaskPaths, TriageRunning } from './protocol.ts'
 
-export const VERSION = '0.9.5'
+export const VERSION = '0.9.6'
 const TICK_MS = 2_000
 const STATUS_ITEM = 'today'
 const SIMPLE_TODO_SETTING = 'takeSimpleTodoInbox'
@@ -434,11 +435,44 @@ export function createWorker(options: WorkerOptions = {}) {
       return { task }
     })
 
-    orca.panels.handle('tasks.update', async ({ id, patch }) => {
-      const task = await store.update(id, patch)
+    // ⌘Z on the list: a change from a task's status menu or quick triage comes with `undo` (what it
+    // is called), and is kept with the task as it was before and after (list-history.ts), one step
+    // at a time, in list-history.json for every surface. Steps are taken in turn.
+    let listChain: Promise<unknown> = Promise.resolve()
+    const onListHistory = <T>(work: (history: ListHistory) => Promise<{ history: ListHistory; answer: T }>): Promise<T> => {
+      const next = listChain.then(async () => {
+        const { history, answer } = await work(await store.readListHistory())
+        await store.saveListHistory(history)
+        return answer
+      })
+      listChain = next.catch(() => undefined)
+      return next
+    }
+    const keepStep = (label: unknown, before: Task, after: Task) =>
+      typeof label === 'string' && label ? onListHistory(async (history) => ({ history: recorded(history, { label, before, after }), answer: null })).catch(() => null) : null
+
+    orca.panels.handle('tasks.update', async ({ id, patch, undo }) => {
+      let before: Task | null = null
+      const task = await store.update(id, (t) => ((before = t), patch))
+      if (before) await keepStep(undo, before, task)
       await refresh()
       return { task }
     })
+
+    // ⌘Z (`undo`) and ⇧⌘Z (`redo`) on the list: the step's task put back through the store, only
+    // while it is as the step left it; else the step is dropped and the answer says why.
+    for (const way of ['undo', 'redo'] as const) {
+      orca.panels.handle(way === 'undo' ? 'tasks.undoList' : 'tasks.redoList', async () => {
+        const answer = await onListHistory<{ label: string | null; reason: string | null }>(async (history) => {
+          const next = nextStep(history, way)
+          if (!next) return { history, answer: { label: null, reason: null } }
+          const { reason } = await store.putBackTask(next.copy, next.expect)
+          return { history: stepped(history, way, reason === null), answer: { label: next.step.label, reason } }
+        })
+        if (answer.label && !answer.reason) await refresh(true)
+        return answer
+      })
+    }
 
     orca.panels.handle('tasks.move', async ({ id, state, order }) => {
       const task = await store.move(id, state, order)
@@ -486,8 +520,10 @@ export function createWorker(options: WorkerOptions = {}) {
       return { state: state && typeof state === 'object' ? state : null }
     })
 
-    orca.panels.handle('tasks.setDone', async ({ id, done }) => {
+    orca.panels.handle('tasks.setDone', async ({ id, done, undo }) => {
+      const before = undo ? await store.get(id) : null
       const task = await store.setDone(id, done)
+      if (before) await keepStep(undo, before, task)
       await refresh()
       return { task }
     })

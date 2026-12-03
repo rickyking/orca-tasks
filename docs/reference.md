@@ -468,8 +468,8 @@ shows what it suggests for you to review. Nothing changes until you accept.
     under its lock, from the copies `last_triage` keeps; a step undone leaves `last_triage` with
     the run's other changes. 0.9.3 reads both files as before (it drops the history when it next
     writes the review).
-  - The main list has no ⌘Z: the status menu's changes are not recorded anywhere to step back
-    through.
+  - The list and the board have a ⌘Z of their own (since 0.9.5, see [Shortcuts](#shortcuts)); in
+    the review, ⌘Z is the review's.
 - **What Claude Code gets**, run as for Suggest merges (`claude --print`, no tools, no MCP servers,
   no saved session, from the temp folder, the prompt on standard input), and only this: the run
   date with its weekday; a calendar of the 42 days from it, each with its weekday; for each task
@@ -657,7 +657,15 @@ focus (click in it first), and Orca's Settings → Shortcuts does not list them.
 | Esc | Close what is on top: the status (triage) menu, the shortcuts list, a send or merge form, the merge suggestions, a question in the Triage with AI review, the details, Statuses, the review; then clear the picked tasks |
 | Mouse back button, Cmd+[ | Back: close what is on top, as Esc does (the details first, then a form or menu on top of them); then go back to the view before: the Show filter, the project, list or board (the board). A Logitech MX Master's thumb button, or any mouse's button 4 ("back"), whichever of its pointer, mouse or `auxclick` events arrive (one step per press); the Browser Back key, Cmd+[ (also in a field) and Cmd+Left (not in a field) too |
 | Mouse forward button, Cmd+] | Forward again: the view Back left, or the task it closed; Cmd+Right too (not in a field) |
+| ⌘Z (Ctrl+Z) | Undo the last change made from a task's status menu or quick triage (status, priority, start, due, Done or reopen; the row's tick, the hover icons and X, P, C, 1 2 3 4 0, S, D too), one at a time. Not edits in the details pane, drags or sends. A notice says what was undone, with Redo. A task changed since that change (by hand, an agent, another panel) is left as it is and the notice says so. In a text field ⌘Z is the field's own; in the Triage with AI review it is the review's |
+| ⇧⌘Z (Ctrl+Shift+Z, Ctrl+Y) | Redo what ⌘Z took back; any new change drops it |
 | ? | Show or hide the list of these keys |
+
+- **⌘Z's history** is kept by the worker in `~/.orca-tasks/list-history.json`: each change with the
+  task as it was before and after, the last 50 each way. The sidebar, the board and the floating
+  workspace share it, and it outlasts the panel and Orca. ⌘Z puts the task's earlier copy back
+  through the store, under its lock, only while the task is as that change left it; ⇧⌘Z puts the
+  copy from after the change back the same way.
 
 - **A mouse's back button**: Orca does not pass the mouse's back and forward buttons (buttons 4
   and 5) to plugin panels, so a thumb button does nothing in the panel or the board by itself. Have

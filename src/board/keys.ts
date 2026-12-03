@@ -88,9 +88,10 @@ export type KeyAction =
   | 'review-back'
   /** A key of the Triage with AI review (`review` in the result). */
   | 'review'
-  /** ⌘Z (Ctrl+Z) in the review: take back its last action. */
+  /** ⌘Z (Ctrl+Z): take back the review's last action, or on the list the last change made from
+   *  the status menu or quick triage. */
   | 'undo-step'
-  /** ⇧⌘Z (Ctrl+Shift+Z, Ctrl+Y) in the review: take it again. */
+  /** ⇧⌘Z (Ctrl+Shift+Z, Ctrl+Y): take it again. */
   | 'redo-step'
   | 'clear-picked'
   | 'next'
@@ -189,11 +190,15 @@ export function keyAction(press: KeyPress, screen: KeyScreen): KeyResult {
   const latin = /^[a-z]$/.test(key)
   const isZ = latin ? key === 'z' : press.code === 'KeyZ'
   const isY = latin ? key === 'y' : press.code === 'KeyY'
-  if (screen.review && mod && !press.alt && !(press.meta && press.ctrl) && (isZ || isY)) {
+  // In the Triage with AI review they step through its actions; on the list or the board, through
+  // the changes made from the status menu and quick triage (not over Statuses, and not in a
+  // review that does not take the keys, its focus in the details beside it).
+  const steps = screen.review ? screen.review : !screen.triage && !screen.settings ? {} : null
+  if (steps && mod && !press.alt && !(press.meta && press.ctrl) && (isZ || isY)) {
     // Ctrl+Y redoes (as on Windows); Cmd+Y and Ctrl+Shift+Y mean nothing here. Nothing either
     // while a question, a menu, the shortcuts, a form or the merge suggestions are on top.
     const redo = isZ ? press.shift : press.ctrl && !press.shift
-    if ((isY && !redo) || screen.review.asking || screen.review.confirming || screen.menu || screen.help || screen.form || screen.suggestions) return NOTHING
+    if ((isY && !redo) || screen.review?.asking || screen.review?.confirming || screen.menu || screen.help || screen.form || screen.suggestions) return NOTHING
     return { leave: false, action: redo ? 'redo-step' : 'undo-step' }
   }
   if (mod || press.alt) return NOTHING
@@ -267,6 +272,8 @@ export function shortcutList(sidebar: boolean): [string, string][] {
     ['Esc', 'Close the menu, the form, the merge suggestions, the details, Statuses, the AI triage review (its keys are below); clear the picked tasks. In a field: leave it (details fields save)'],
     ['Mouse back button, Cmd+[', 'Back: close the menu, the form, the details, Statuses, as Esc does; then the view before (Show, project' + (sidebar ? '' : ', list or board') + ')'],
     ['Mouse forward button, Cmd+]', 'Forward again: the view, or the task Back closed'],
+    ['⌘Z  or  Ctrl+Z', 'Undo the last change made from the status menu or quick triage (status, priority, start, due, Done), one at a time; not in a text field'],
+    ['⇧⌘Z  or  Ctrl+Shift+Z, Ctrl+Y', 'Redo it'],
     ['?', 'Show or hide these shortcuts']
   ]
 }

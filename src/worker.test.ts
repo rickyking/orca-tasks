@@ -853,6 +853,39 @@ test('AI triage comes back: the run goes on without its panel, a panel that come
   await rm(agentDir, { recursive: true, force: true })
 })
 
+test('⌘Z on the list: a change from the status menu is kept with its task before and after, taken back and again one at a time, never over a task changed since, for every surface', async () => {
+  // A clock that moves, so each change has its own updated_at.
+  let tick = 0
+  const t = await start({ now: () => new Date(Date.UTC(2026, 11, 1, 10, 0, (tick += 1))) })
+  const a = (await t.worker.request('tasks.add', { text: 'Pay the hosting invoice' })).task
+  const b = (await t.worker.request('tasks.add', { text: 'Send the slides to Ana' })).task
+  const get = async (id: string) => (await t.worker.request('tasks.list')).tasks.find((x) => x.id === id)
+  await t.worker.request('tasks.update', { id: a.id, patch: { priority: 'high' }, undo: 'Priority high on "Pay the hosting invoice"' })
+  await t.worker.request('tasks.update', { id: b.id, patch: { start: '2026-12-07' }, undo: 'Start Mon 2026-12-07 on "Send the slides to Ana"' })
+  await t.worker.request('tasks.setDone', { id: a.id, done: true, undo: 'Done on "Pay the hosting invoice"' })
+  // An edit in the details (no `undo`) is not a step.
+  await t.worker.request('tasks.update', { id: b.id, patch: { tags: ['slides'] } })
+  // The last first.
+  assert.deepEqual(await t.worker.request('tasks.undoList'), { label: 'Done on "Pay the hosting invoice"', reason: null })
+  assert.equal((await get(a.id))?.state, 'todo')
+  assert.equal((await get(a.id))?.priority, 'high', 'only that step')
+  // b changed after its step (the tags): left as it is, and the step is dropped.
+  assert.deepEqual(await t.worker.request('tasks.undoList'), { label: 'Start Mon 2026-12-07 on "Send the slides to Ana"', reason: 'it changed since' })
+  assert.equal((await get(b.id))?.start, '2026-12-07')
+  assert.deepEqual(await t.worker.request('tasks.undoList'), { label: 'Priority high on "Pay the hosting invoice"', reason: null })
+  assert.deepEqual(await get(a.id), a, 'exactly as it was added')
+  assert.deepEqual(await t.worker.request('tasks.undoList'), { label: null, reason: null }, 'nothing left')
+  // ⇧⌘Z: the last taken back first.
+  assert.deepEqual(await t.worker.request('tasks.redoList'), { label: 'Priority high on "Pay the hosting invoice"', reason: null })
+  assert.equal((await get(a.id))?.priority, 'high')
+  assert.deepEqual(await t.worker.request('tasks.redoList'), { label: 'Done on "Pay the hosting invoice"', reason: null })
+  assert.equal((await get(a.id))?.state, 'done')
+  // Kept in the tasks folder: another surface, or the worker started again, reads the same.
+  const kept = JSON.parse(await readFile(join(t.home, 'list-history.json'), 'utf8'))
+  assert.deepEqual(kept.undo.map((s: { label: string }) => s.label), ['Priority high on "Pay the hosting invoice"', 'Done on "Pay the hosting invoice"'])
+  await t.stop()
+})
+
 test('⌘Z in the review: each action taken back one at a time (Accept all shown as one), redone, the history kept beside the run for every surface', async () => {
   const agentDir = await mkdtemp(join(tmpdir(), 'orca-tasks-agent-'))
   const command = await stubAgent(agentDir)

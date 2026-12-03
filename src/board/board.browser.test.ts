@@ -303,7 +303,7 @@ test('dragging in the sidebar and on the board, with a real mouse', { skip: chro
     assert.equal(await browser.eval(`!!document.querySelector('.menu')`), true)
     await browser.click(await browser.point('.menu-item', 'Pending'))
     const updates = await browser.eval<{ id: string; patch: { state: string } }[]>(CALLS('tasks.update'))
-    assert.deepEqual(updates.at(-1), { id: 't-plan', patch: { state: 'pending' } })
+    assert.deepEqual(updates.at(-1), { id: 't-plan', patch: { state: 'pending' }, undo: 'Pending on "Review the Q4 plan"' })
     assert.ok((await browser.eval<Record<string, string[]>>(SECTIONS)).pending.includes('t-plan'))
     // It stays open for the next change (quick triage); Esc closes it.
     assert.equal(await browser.eval(`!!document.querySelector('.menu')`), true)
@@ -460,9 +460,9 @@ test('keys in the sidebar and on the board: move, open, tick, Esc closes from th
     assert.deepEqual([await pane(), await cursor()], [null, 't-plan'])
     // X ticks the task under the cursor.
     await key('x')
-    assert.deepEqual((await browser.eval<unknown[]>(CALLS('tasks.setDone'))).at(-1), { id: 't-plan', done: true })
+    assert.deepEqual((await browser.eval<unknown[]>(CALLS('tasks.setDone'))).at(-1), { id: 't-plan', done: true, undo: 'Done on "Review the Q4 plan"' })
     await key(' ')
-    assert.deepEqual((await browser.eval<unknown[]>(CALLS('tasks.setDone'))).at(-1), { id: 't-plan', done: false }, 'Space too')
+    assert.deepEqual((await browser.eval<unknown[]>(CALLS('tasks.setDone'))).at(-1), { id: 't-plan', done: false, undo: 'Reopen on "Review the Q4 plan"' }, 'Space too')
 
     // In quick add the keys are typing: nothing moves, nothing is ticked, Esc keeps the text.
     const ticks = (await browser.eval<unknown[]>(CALLS('tasks.setDone'))).length
@@ -803,12 +803,12 @@ test('hover quick actions: an icon per status at the right edge, shown on hover 
 
     // ✓ Done: moved, not opened.
     await button('t-alice', 'done')
-    assert.deepEqual((await updates()).at(-1), { id: 't-alice', patch: { state: 'done' } })
+    assert.deepEqual((await updates()).at(-1), { id: 't-alice', patch: { state: 'done' }, undo: 'Done on "Reply to Alice"' })
     assert.equal(await pane(), null, 'a click on an icon does not open the task')
     // The clock: Pending (on hold), not opened.
     await hover('t-memo')
     await button('t-memo', 'pending')
-    assert.deepEqual((await updates()).at(-1), { id: 't-memo', patch: { state: 'pending' } })
+    assert.deepEqual((await updates()).at(-1), { id: 't-memo', patch: { state: 'pending' }, undo: 'Pending on "Send the board memo"' })
     assert.equal(await browser.eval(`window.__tasks.find((t) => t.id === 't-memo').status`), 'hold')
     assert.equal(await pane(), null)
 
@@ -827,12 +827,13 @@ test('hover quick actions: an icon per status at the right edge, shown on hover 
     await key('j')
     const cursor = await browser.eval<string>(`document.querySelector('.row.cursor').dataset.id`)
     assert.equal(await shown(cursor), '1', 'shown on keyboard focus')
+    const named = await browser.eval<string>(`window.__tasks.find((t) => t.id === '${cursor}').title`)
     await key('p')
-    assert.deepEqual((await updates()).at(-1), { id: cursor, patch: { state: 'pending' } })
+    assert.deepEqual((await updates()).at(-1), { id: cursor, patch: { state: 'pending' }, undo: `Pending on "${named}"` })
     await key('c')
-    assert.deepEqual((await updates()).at(-1), { id: cursor, patch: { state: 'cancelled' } })
+    assert.deepEqual((await updates()).at(-1), { id: cursor, patch: { state: 'cancelled' }, undo: `Cancelled on "${named}"` })
     await key('c')
-    assert.deepEqual((await updates()).at(-1), { id: cursor, patch: { state: 'todo' } })
+    assert.deepEqual((await updates()).at(-1), { id: cursor, patch: { state: 'todo' }, undo: `To Do on "${named}"` })
     assert.equal(await pane(), null)
 
     // The board's cards: three icons (Done, ▷ send, Pending first); the rest under "…".
@@ -847,10 +848,10 @@ test('hover quick actions: an icon per status at the right edge, shown on hover 
     assert.ok((await browser.eval<string[]>(`[...document.querySelectorAll('.menu .menu-item')].map((b) => b.textContent)`)).includes('Move to Cancelled'))
     await browser.eval(`[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent === 'Move to Cancelled').click()`)
     await sleep(150)
-    assert.deepEqual((await updates()).at(-1), { id: 't-plan', patch: { state: 'cancelled' } })
+    assert.deepEqual((await updates()).at(-1), { id: 't-plan', patch: { state: 'cancelled' }, undo: 'Cancelled on "Review the Q4 plan"' })
     await hover('t-alice')
     await button('t-alice', 'done')
-    assert.deepEqual((await updates()).at(-1), { id: 't-alice', patch: { state: 'done' } })
+    assert.deepEqual((await updates()).at(-1), { id: 't-alice', patch: { state: 'done' }, undo: 'Done on "Reply to Alice"' })
     assert.equal(await pane(), null, 'not opened on the board either')
   } finally {
     await browser.close()
@@ -1287,18 +1288,18 @@ test('quick triage: the status menu sets priority, start and due and stays open;
     )
     assert.equal(await browser.eval(`document.querySelector('.triage-row[aria-label="Due"] .triage-value').textContent`), 'Thu 2026-11-26', 'the due day it has, written out')
     await browser.click(await browser.point('.triage-menu .pill', 'High'))
-    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { priority: 'high' } })
+    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { priority: 'high' }, undo: 'Priority high on "Review the Q4 plan"' })
     assert.equal(await menuOpen(), true, 'the menu stays open for the next change')
     assert.equal(await browser.eval(`document.querySelector('[aria-label="Priority High"]').classList.contains('current')`), true)
     // Start days after the due day (Thu 2026-11-26) cannot be picked, and say why.
     assert.deepEqual(await browser.eval(`[...document.querySelectorAll('.triage-row[aria-label="Start"] .pill:disabled')].map((b) => b.getAttribute('aria-label'))`), ['Start Fri 2026-11-27', 'Start Mon 2026-11-30', 'Start Tue 2026-12-01', 'Clear the start'])
     assert.match(await browser.eval<string>(`document.querySelector('[aria-label="Start Fri 2026-11-27"]').title`), /after the due day/)
     await browser.click(await at('.triage-menu [aria-label="Start Wed 2026-11-25"]'))
-    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { start: '2026-11-25', start_time: null } })
+    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { start: '2026-11-25', start_time: null }, undo: 'Start Wed 2026-11-25 on "Review the Q4 plan"' })
     await browser.click(await at('.triage-menu [aria-label="Due Tue 2026-12-01"]'))
-    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { due: '2026-12-01', due_time: null } })
+    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { due: '2026-12-01', due_time: null }, undo: 'Due Tue 2026-12-01 on "Review the Q4 plan"' })
     await browser.click(await browser.point('.triage-menu .menu-item', 'In Progress'))
-    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { state: 'in-progress' } })
+    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { state: 'in-progress' }, undo: 'In Progress on "Review the Q4 plan"' })
     assert.equal(await menuOpen(), true, 'a status too keeps it open')
     assert.deepEqual(await task('t-plan'), { priority: 'high', start: '2026-11-25', due: '2026-12-01', state: 'in-progress', due_time: null })
     assert.equal(await browser.eval(`document.querySelector('.triage-row[aria-label="Start"] .triage-value').textContent`), 'Wed 2026-11-25')
@@ -1309,7 +1310,7 @@ test('quick triage: the status menu sets priority, start and due and stays open;
     // The date picker: a day picked there is set like the others.
     await browser.eval(`(() => { const i = document.querySelector('.triage-menu input[data-field="due"]'); i.value = '2026-12-31'; i.dispatchEvent(new Event('change')) })()`)
     await sleep(150)
-    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { due: '2026-12-31', due_time: null } })
+    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { due: '2026-12-31', due_time: null }, undo: 'Due Thu 2026-12-31 on "Review the Q4 plan"' })
     // A field emptied while a segment is retyped clears nothing (Clear or 0 does).
     const count = (await updates()).length
     await browser.eval(`(() => { const i = document.querySelector('.triage-menu input[data-field="due"]'); i.value = ''; i.dispatchEvent(new Event('change')) })()`)
@@ -1330,7 +1331,7 @@ test('quick triage: the status menu sets priority, start and due and stays open;
     // A day picked there shows in the menu (and its choices check against it) once the field is left.
     await browser.eval(`(() => { const i = document.activeElement; i.value = '2026-11-27'; i.dispatchEvent(new Event('change')) })()`)
     await sleep(200)
-    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { start: '2026-11-27', start_time: null } })
+    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { start: '2026-11-27', start_time: null }, undo: 'Start Fri 2026-11-27 on "Review the Q4 plan"' })
     await browser.eval(`document.activeElement.blur()`)
     await sleep(100)
     assert.equal(await browser.eval(`document.querySelector('.triage-row[aria-label="Start"] .triage-value').textContent`), 'Fri 2026-11-27')
@@ -1347,7 +1348,7 @@ test('quick triage: the status menu sets priority, start and due and stays open;
     await browser.click(await at('.details .status-button'))
     assert.equal(await menuOpen(), true)
     await browser.click(await at('.triage-menu [aria-label="Clear the due day"]'))
-    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { due: null, due_time: null } })
+    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { due: null, due_time: null }, undo: 'No due day on "Reply to Alice"' })
     assert.equal(await browser.eval(`document.querySelector('.details [aria-label="Due day"]').value`), '', 'the details show it')
     await browser.shot('sidebar-triage-details')
     await key('Escape')
@@ -1360,20 +1361,20 @@ test('quick triage: the status menu sets priority, start and due and stays open;
     assert.equal(await browser.eval(`document.querySelector('.row.cursor')?.dataset.id`), 't-alice')
     const before = (await updates()).length
     await key('2')
-    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { priority: 'high' } }, '2: high, without opening anything')
+    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { priority: 'high' }, undo: 'Priority high on "Reply to Alice"' }, '2: high, without opening anything')
     assert.equal(await menuOpen(), false)
     await key('t')
     assert.equal(await menuOpen(), true, 'T opens the menu')
     await key('3')
-    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { priority: 'medium' } })
+    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { priority: 'medium' }, undo: 'Priority medium on "Reply to Alice"' })
     await key('d')
     assert.equal(await armed(), 'Due', 'D arms the due row')
     await key('w')
-    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { due: '2026-12-01', due_time: null } })
+    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { due: '2026-12-01', due_time: null }, undo: 'Due Tue 2026-12-01 on "Reply to Alice"' })
     assert.equal(await armed(), null, 'one day per D')
     await key('s')
     await key('m')
-    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { start: '2026-11-30', start_time: null } })
+    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { start: '2026-11-30', start_time: null }, undo: 'Start Mon 2026-11-30 on "Reply to Alice"' })
     await key('s')
     await key('p')
     assert.equal(await browser.eval(`document.activeElement?.dataset.field`), 'start', 'S P: the start date picker has the focus')
@@ -1389,14 +1390,14 @@ test('quick triage: the status menu sets priority, start and due and stays open;
     assert.deepEqual([await menuOpen(), await armed()], [true, null])
     await key('d')
     await key('0')
-    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { due: null, due_time: null } })
+    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { due: null, due_time: null }, undo: 'No due day on "Reply to Alice"' })
     // X, P and C in the menu, as on the task.
     await key('p')
-    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { state: 'pending' } })
+    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { state: 'pending' }, undo: 'Pending on "Reply to Alice"' })
     await key('p')
-    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { state: 'todo' } })
+    assert.deepEqual(await lastUpdate(), { id: 't-alice', patch: { state: 'todo' }, undo: 'To Do on "Reply to Alice"' })
     await key('x')
-    assert.deepEqual((await browser.eval<unknown[]>(CALLS('tasks.setDone'))).at(-1), { id: 't-alice', done: true })
+    assert.deepEqual((await browser.eval<unknown[]>(CALLS('tasks.setDone'))).at(-1), { id: 't-alice', done: true, undo: 'Done on "Reply to Alice"' })
     assert.equal(await menuOpen(), true)
     await key('t')
     assert.equal(await menuOpen(), false, 'T closes it again')
@@ -1417,9 +1418,9 @@ test('quick triage: the status menu sets priority, start and due and stays open;
     await browser.click(await at('.card[data-id="t-plan"] .status-button'))
     assert.equal(await menuOpen(), true)
     await browser.click(await browser.point('.triage-menu .pill', 'Urgent'))
-    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { priority: 'urgent' } })
+    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { priority: 'urgent' }, undo: 'Priority urgent on "Review the Q4 plan"' })
     await browser.click(await at('.triage-menu [aria-label="Due Mon 2026-11-30"]'))
-    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { due: '2026-11-30', due_time: null } })
+    assert.deepEqual(await lastUpdate(), { id: 't-plan', patch: { due: '2026-11-30', due_time: null }, undo: 'Due Mon 2026-11-30 on "Review the Q4 plan"' })
     assert.equal(await menuOpen(), true)
     assert.ok(await browser.eval(`document.querySelector('.card[data-id="t-plan"]').classList.contains('menu-open')`), 'its card stays marked')
     await browser.shot('board-triage')
@@ -1429,7 +1430,8 @@ test('quick triage: the status menu sets priority, start and due and stays open;
     const cursor = await browser.eval<string>(`document.querySelector('.card.cursor').dataset.id`)
     await key('s')
     await key('1')
-    assert.deepEqual(await lastUpdate(), { id: cursor, patch: { start: '2026-11-25', start_time: null } })
+    const named = await browser.eval<string>(`window.__tasks.find((t) => t.id === '${cursor}').title`)
+    assert.deepEqual(await lastUpdate(), { id: cursor, patch: { start: '2026-11-25', start_time: null }, undo: `Start Wed 2026-11-25 on "${named}"` })
   } finally {
     await browser.close()
     server.close()
@@ -2007,6 +2009,88 @@ test('⌘Z in the Triage with AI review: each action taken back one at a time an
     await sleep(800)
     await redo()
     assert.match(await row('t-alice'), /✓ Accepted/, 'redone in the sidebar')
+    await browser.eval(`sessionStorage.clear()`)
+  } finally {
+    await browser.close()
+    server.close()
+  }
+})
+
+test('⌘Z on the list: the status menu\'s changes taken back and again one at a time, never over another change or while typing; after coming back and on the board', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
+  const { server, port } = await serve()
+  const browser = await Browser.open()
+  const base = `http://127.0.0.1:${port}`
+  /** A key press with its real key code; `mods`: 2 Ctrl, 4 Cmd, 8 Shift. */
+  const key = async (name: string, mods = 0) => {
+    const code = /\d/.test(name) ? `Digit${name}` : name.length === 1 ? `Key${name.toUpperCase()}` : name
+    const vk = name === 'Escape' ? 27 : name.toUpperCase().charCodeAt(0)
+    const text = name.length === 1 && !(mods & 6) ? name : null
+    await browser.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key: name, code, windowsVirtualKeyCode: vk, modifiers: mods, ...(text ? { text } : {}) })
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code, windowsVirtualKeyCode: vk, modifiers: mods })
+    await sleep(250)
+  }
+  const undo = () => key('z', 4)
+  const redo = () => key('z', 4 | 8)
+  const task = (id: string) => browser.eval<Record<string, unknown> | null>(`window.__tasks.find((t) => t.id === '${id}') ?? null`)
+  const notice = () => browser.eval<string>(`document.querySelector('.notice')?.textContent ?? ''`)
+  const steps = async () => (await browser.eval<unknown[]>(CALLS('tasks.undoList'))).length
+  try {
+    await browser.load(`${base}/sidebar?keep`, 380, 1000)
+    const before = await task('t-alice')
+    // Two changes from quick triage on the task under the cursor: priority, then Done.
+    await key('j')
+    assert.equal(await browser.eval(`document.querySelector('.row.cursor')?.dataset.id`), 't-alice')
+    await key('2')
+    await key('x')
+    assert.deepEqual([(await task('t-alice'))?.priority, (await task('t-alice'))?.state], ['high', 'done'])
+    // ⌘Z: the last first.
+    await undo()
+    assert.equal((await task('t-alice'))?.state, 'todo')
+    assert.equal((await task('t-alice'))?.priority, 'high', 'only that step')
+    assert.match(await notice(), /Undid: Done on "Reply to Alice"\.Redo/)
+    await undo()
+    assert.deepEqual(await task('t-alice'), before, 'exactly as it was')
+    assert.match(await notice(), /Undid: Priority high on "Reply to Alice"/)
+    await undo()
+    assert.match(await notice(), /Nothing to undo on the list/)
+    // ⇧⌘Z, and Redo in the notice.
+    await redo()
+    assert.equal((await task('t-alice'))?.priority, 'high')
+    assert.match(await notice(), /Redid: Priority high on "Reply to Alice"\.Undo/)
+    await browser.eval(`[...document.querySelectorAll('.notice button')].find((b) => b.textContent.startsWith('Undo')).click()`)
+    await sleep(250)
+    assert.equal((await task('t-alice'))?.priority, 'none', 'Undo in the notice')
+    await key('y', 2)
+    assert.equal((await task('t-alice'))?.priority, 'high', 'Ctrl+Y redoes')
+
+    // Never over another change: an edit in the details (not a step) after it.
+    await browser.eval(`window.orca.plugin.request('tasks.update', { id: 't-alice', patch: { tags: ['mail'] } })`)
+    await sleep(200)
+    await undo()
+    assert.match(await notice(), /Could not undo Priority high on "Reply to Alice": it changed since, so it is left as it is\./)
+    assert.deepEqual([(await task('t-alice'))?.priority, (await task('t-alice'))?.tags], ['high', ['mail']])
+
+    // Not while typing: in quick add, ⌘Z is the box's own.
+    await browser.eval(`document.querySelector('input[aria-label="New task"]').focus()`)
+    const typed = await steps()
+    await undo()
+    assert.equal(await steps(), typed, 'no step taken from a field')
+    await key('Escape')
+
+    // Kept by the worker: after coming back, and on the board.
+    await browser.eval(`document.querySelector('.row[data-id="t-memo"]').focus()`)
+    const memo = await task('t-memo')
+    await key('4')
+    assert.equal((await task('t-memo'))?.priority, 'low')
+    await browser.send('Page.navigate', { url: `${base}/sidebar?keep` })
+    await sleep(800)
+    await undo()
+    assert.deepEqual(await task('t-memo'), memo, 'taken back after coming back')
+    await browser.send('Page.navigate', { url: `${base}/board?keep` })
+    await sleep(800)
+    await redo()
+    assert.equal((await task('t-memo'))?.priority, 'low', 'the board redoes what the sidebar took back')
+    assert.match(await notice(), /Redid: Priority low on "Send the board memo"/)
     await browser.eval(`sessionStorage.clear()`)
   } finally {
     await browser.close()
