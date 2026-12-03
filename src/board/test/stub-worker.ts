@@ -12,6 +12,7 @@ import { emptyHistory, nextStep, putBack, readHistory, recorded, stepped, type L
 import { currentStatus, makeTask, patchTask, restateTask, restoreEntries } from '../../core/tasks.ts'
 import { appliedPatch, emptyReview, markApplied, markRestored, mergeKey, patchReview, redoPatch, reviewOf, undoPatch, type ReviewPatch, type MergeGroup, type TriageItem, type TriageResult, type TriageReview } from '../../core/triage-view.ts'
 import type { LastTriage, StatusDef, Task, TaskPatch } from '../../core/types.ts'
+import type { ProjectPlace } from '../../protocol.ts'
 import { DEMO_NOW, DEMO_PROJECTS, DEMO_TODAY, demoData } from './demo-data.ts'
 
 // `?demo`: the made-up task list of demo-data.ts, for screenshots, with the clock stopped at
@@ -58,6 +59,13 @@ const PROJECTS = [
   { name: 'website', id: 'p-website', kind: 'git', path: '/h/website', hostId: 'local', hidden: false },
   { name: 'notes', id: 'p-notes', kind: 'folder', path: '/h/notes', hostId: 'local', hidden: false }
 ]
+/** Where a task sent to each Git project would be worked on, as the worker reads it: planning and
+ *  online-store have main and dev (online-store chose a branch in place last time), website and
+ *  docs-site only main, mobile-app has no checkout open in Orca. */
+function placeOf(name: string): ProjectPlace {
+  const both = name === 'planning' || name === 'online-store'
+  return { mode: name === 'online-store' ? 'branch' : 'worktree', bases: both ? ['main', 'dev'] : ['main'], base: both ? 'dev' : 'main', basesRead: true, checkout: name === 'mobile-app' ? null : name, unavailable: name === 'mobile-app' ? 'Orca has no workspace for mobile-app\'s own checkout' : null }
+}
 const calls: { name: string; input: unknown }[] = []
 /** The last accepted triage, as the store keeps it: each task as it was. */
 let lastTriage: LastTriage | null = null
@@ -290,12 +298,17 @@ const handlers: Record<string, (input: never) => unknown> = {
     changed()
     return { task: tasks[at], handoff }
   },
-  'tasks.projectOffer': (input: { id: string; project?: string }) => ({ project: input.project ?? 'planning', error: null, access: null, agents: ['claude', 'codex'], last: null }),
+  'tasks.projectOffer': (input: { id: string; project?: string }) => {
+    const project = input.project ?? tasks[find(input.id)].project ?? 'planning'
+    return { project, error: null, access: null, agents: ['claude', 'codex'], last: null, place: placeOf(project) }
+  },
+  'tasks.projectPlaces': () => ({ places: Object.fromEntries((DEMO ? DEMO_PROJECTS : PROJECTS).filter((p) => p.kind === 'git').map((p) => [p.name, placeOf(p.name)])) }),
   // Records the workspace on the task, as the worker does once Orca has started it.
-  'tasks.sendToProject': (input: { id: string; agent: 'claude' | 'codex'; state: string | null; project?: string }) => {
+  'tasks.sendToProject': (input: { id: string; agent: 'claude' | 'codex'; state: string | null; project?: string; mode?: 'worktree' | 'branch'; base?: string }) => {
     const at = find(input.id)
     const project = input.project ?? tasks[at].project ?? 'planning'
-    const workspace = { project, project_id: `p-${project}`, workspace_id: `w-${input.id}`, workspace_name: `${input.id}-ws`, terminal_id: null, agent: input.agent, sent_at: now.toISOString(), by: 'board' as const }
+    const inPlace = input.mode === 'branch' ? { mode: 'branch' as const, branch: `${input.id}-ws`, base: input.base ?? 'dev' } : {}
+    const workspace = { project, project_id: `p-${project}`, workspace_id: `w-${input.id}`, workspace_name: input.mode === 'branch' ? project : `${input.id}-ws`, terminal_id: null, agent: input.agent, sent_at: now.toISOString(), by: 'board' as const, ...inPlace }
     tasks[at] = { ...tasks[at], workspaces: [...(tasks[at].workspaces ?? []), workspace] }
     if (input.state) tasks[at] = patchTask(tasks[at], { state: input.state }, now, [], statuses)
     changed()

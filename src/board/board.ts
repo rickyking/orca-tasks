@@ -16,7 +16,7 @@
 
 import type { BotStatus } from '../core/bots.ts'
 import { earliestDue, highestPriority, mergeDefaults, mergeTasks, type CreatedChoice, type DueChoice, type MergePlan, type PriorityChoice } from '../core/merge.ts'
-import { workspaceStatusWords, type WorkspaceStatus } from '../core/project-send.ts'
+import { sendPlaceWords, workspaceStatusWords, type WorkspaceStatus } from '../core/project-send.ts'
 import { botSendInput, initialChat, initialThen, projectSendInput, readableError, settleBotForm, withoutUndefined } from '../core/send-input.ts'
 import { checklist, checklistLabel, setChecklistItem } from '../core/checklist.ts'
 import { dayTime, isDay, localDay, localTime } from '../core/dates.ts'
@@ -28,8 +28,8 @@ import { boardLayout } from './layout.ts'
 import { floatingStatus, isUntitledBoard, renameHint, type BoardPlace, type FloatingBoards } from '../core/board-place.ts'
 import { DEFAULT_STATUSES, defaultSendStatus, firstOfKind, KIND_LABELS, type StatusOp } from '../core/statuses.ts'
 import { activeHandoff, compareTasks, currentStatus, doneDay, isClosed, isOverdue, lastChat, lastWorkspace, startProblem, viewCounts } from '../core/tasks.ts'
-import { PRIORITIES, STATUS_COLORS, STATUS_KINDS, type Handoff, type Priority, type ProjectAgent, type ProjectSend, type SendType, type StatusColor, type StatusDef, type StatusKind, type Task, type TaskPatch } from '../core/types.ts'
-import type { BotOffer, ProjectOffer, TaskPaths } from '../protocol.ts'
+import { PRIORITIES, STATUS_COLORS, STATUS_KINDS, type Handoff, type Priority, type ProjectAgent, type ProjectMode, type ProjectSend, type SendType, type StatusColor, type StatusDef, type StatusKind, type Task, type TaskPatch } from '../core/types.ts'
+import type { BotOffer, ProjectOffer, ProjectPlace, TaskPaths } from '../protocol.ts'
 import { cx, h, icon, mountInto } from './dom.ts'
 import { autoScroll, ghostOf, insertionIndex, moveIndex, pointerDrag } from './drag.ts'
 import type { TriageItem } from '../core/triage-view.ts'
@@ -77,6 +77,9 @@ interface ProjectSendForm {
   notes: boolean
   state: string
   open: boolean
+  /** A new worktree, or a new branch off `base` in the project's own checkout. */
+  mode: ProjectMode
+  base: string
   busy: boolean
   error: string | null
 }
@@ -524,13 +527,21 @@ function sentToBot(task: Task, handoff: Handoff): string {
 }
 
 function sentToProject(task: Task, workspace: ProjectSend): string {
-  return `Started ${workspace.agent} in a new workspace of ${workspace.project}, ${workspace.workspace_name}. The task is ${task.state_name}.`
+  const where = workspace.mode === 'branch' ? `${workspace.project}'s checkout (${workspace.workspace_name}), to work on a new branch ${workspace.branch} off ${workspace.base}` : `a new workspace of ${workspace.project}, ${workspace.workspace_name}`
+  return `Started ${workspace.agent} in ${where}. The task is ${task.state_name}.`
+}
+
+/** Words for where a task sent to a project is worked on: a new worktree, or a branch off `base`. */
+function placeWords(mode: ProjectMode, base: string): string {
+  return mode === 'branch' ? `a new branch off ${base} in its checkout` : 'a new worktree'
 }
 
 // ---- The send menu (▷ on a row or a card) ----
 // One click sends the task with the send forms' usual choices: to a bot's Home Chat as a handoff,
-// or to a project as a workspace with the coding agent chosen there last (Claude Code at first);
-// the task moves to In Progress. The forms in the details stay for anything else.
+// or to a project with the coding agent chosen there last (Claude Code at first), in a new
+// worktree or on a new branch off a base branch in its checkout, as the menu's Work in says (it
+// starts at what was chosen last for the task's project); the task moves to In Progress. The forms
+// in the details stay for anything else.
 
 /** Sends without opening the task: says so in the notice bar, then what came of it. */
 async function sendFromMenu(task: Task, to: string, work: () => Promise<string>): Promise<void> {
@@ -554,12 +565,12 @@ function menuSendToBot(task: Task, offer: BotOffer, bot: string): Promise<void> 
   })
 }
 
-function menuSendToProject(task: Task, project: string): Promise<void> {
+function menuSendToProject(task: Task, project: string, mode: ProjectMode | undefined, base: string): Promise<void> {
   return sendFromMenu(task, project, async () => {
     const offer = await request('tasks.projectOffer', { id: task.id, project })
     if (offer.error || offer.access) throw new Error(offer.error ?? offer.access ?? '')
     const last = offer.last
-    const form = { agent: last?.agent ?? 'claude', note: '', notes: last?.notes ?? true, state: defaultSendStatus(state.statuses)?.id ?? '', open: last?.open ?? false, project }
+    const form = { agent: last?.agent ?? 'claude', note: '', notes: last?.notes ?? true, state: defaultSendStatus(state.statuses)?.id ?? '', open: last?.open ?? false, project, mode, base }
     const { task: sent, workspace } = await request('tasks.sendToProject', projectSendInput(task.id, form, SIDEBAR ? 'panel' : 'board'))
     return sentToProject(sent, workspace)
   })
@@ -572,13 +583,13 @@ function focusTask(id: string): void {
 
 async function openToProject(task: Task): Promise<void> {
   state.send = null
-  state.toProject = { taskId: task.id, offer: null, agent: 'claude', note: '', notes: true, state: initialThen(null, state.statuses), open: false, busy: false, error: null }
+  state.toProject = { taskId: task.id, offer: null, agent: 'claude', note: '', notes: true, state: initialThen(null, state.statuses), open: false, mode: 'worktree', base: '', busy: false, error: null }
   render(true)
   try {
     const offer = await request('tasks.projectOffer', { id: task.id })
     if (state.toProject?.taskId !== task.id) return
     const last = offer.last
-    state.toProject = { ...state.toProject, offer, agent: last?.agent ?? 'claude', notes: last?.notes ?? true, state: initialThen(last, state.statuses), open: last?.open ?? false, error: offer.error ?? offer.access }
+    state.toProject = { ...state.toProject, offer, agent: last?.agent ?? 'claude', notes: last?.notes ?? true, state: initialThen(last, state.statuses), open: last?.open ?? false, mode: offer.place?.mode ?? 'worktree', base: offer.place?.base ?? '', error: offer.error ?? offer.access }
   } catch (error) {
     if (state.toProject?.taskId === task.id) state.toProject = { ...state.toProject, error: message(error) }
   }
@@ -1156,7 +1167,7 @@ function chips(task: Task, compact = false): HTMLElement {
   const workspace = lastWorkspace(task)
   if (workspace && !isClosed(task)) {
     const ws = state.workspaces[task.id]
-    parts.push(h('span', { class: cx('chip bot', ws?.state === 'done' && 'answered'), title: `${workspace.agent} in workspace ${workspace.workspace_name}` }, icon('branch', 12), `${workspace.agent}${ws ? ` · ${workspaceStatusWords(ws)}` : ''}`))
+    parts.push(h('span', { class: cx('chip bot', ws?.state === 'done' && 'answered'), title: `${workspace.agent} in ${sendPlaceWords(workspace)}` }, icon('branch', 12), `${workspace.agent}${ws ? ` · ${workspaceStatusWords(ws)}` : ''}`))
   }
   parts.push(startChip(task), dueChip(task))
   if (list) {
@@ -1780,13 +1791,15 @@ function openMoreMenu(task: Task, anchor: HTMLElement, more: readonly StatusDef[
 }
 
 /** ▷ on a row or a card: the bots (the one Send would pick first, then the others) and the
- *  projects (the task's own first, then the others); one click sends. The bots come from Orca a
- *  moment after the menu opens. */
+ *  projects (the task's own first, then the others); one click sends. Work in chooses how a
+ *  project works on it: a new worktree, or a new branch in its checkout, where each project is
+ *  listed once per base branch it has (main, dev). The bots, the branches and what was chosen
+ *  last come from the worker a moment after the menu opens. */
 function openSendMenu(task: Task, anchor: HTMLElement): void {
   const then = defaultSendStatus(state.statuses)
   const label = (text: string) => h('div', { class: 'menu-label', 'aria-hidden': 'true' }, text)
   const hint = (text: string) => h('div', { class: 'menu-hint' }, text)
-  const choice = (lead: 'bot' | 'branch', name: string, note: string, title: string, action: () => void, disabled = false) =>
+  const choice = (lead: 'bot' | 'branch', name: string, note: string, title: string, action: () => void, disabled = false, key = `${lead === 'bot' ? 'bot' : 'project'}:${name}`) =>
     h(
       'button',
       {
@@ -1794,7 +1807,7 @@ function openSendMenu(task: Task, anchor: HTMLElement): void {
         role: 'menuitem',
         title,
         disabled,
-        'data-send-to': `${lead === 'bot' ? 'bot' : 'project'}:${name}`,
+        'data-send-to': key,
         onclick: (e: Event) => {
           e.stopPropagation()
           closeMenu?.()
@@ -1808,16 +1821,48 @@ function openSendMenu(task: Task, anchor: HTMLElement): void {
     )
   const bots = h('div', { class: 'menu-group', role: 'group', 'aria-label': 'Bots' }, label('Bots'), hint('Asking Orca for its bots…'))
   const projects = projectChoices(state.orca, task.project)
-  const projectGroup = h(
-    'div',
-    { class: 'menu-group', role: 'group', 'aria-label': 'Projects' },
-    label('Projects'),
-    projects.length > 0
-      ? projects.map((p) =>
-          choice('branch', p.name, p.own ? 'this project' : '', `Start a workspace in ${p.name} with a coding agent working on this task`, () => void menuSendToProject(task, p.name))
-        )
-      : hint('No Git projects in Orca to start a workspace in.')
-  )
+  let places: Record<string, ProjectPlace> | null = null
+  let mode: ProjectMode = 'worktree'
+  let modeChosen = false
+  const projectGroup = h('div', { class: 'menu-group', role: 'group', 'aria-label': 'Projects' })
+  const how = (value: ProjectMode, name: string) =>
+    h(
+      'button',
+      {
+        class: cx('menu-item', mode === value && 'current'),
+        role: 'menuitemradio',
+        'aria-checked': String(mode === value),
+        'data-send-mode': value,
+        onclick: (e: Event) => {
+          e.stopPropagation()
+          mode = value
+          modeChosen = true
+          fillProjects()
+          menu.querySelector<HTMLElement>(`[data-send-mode="${value}"]`)?.focus()
+        }
+      },
+      h('span', { class: 'menu-mark' }, mode === value ? '●' : '○'),
+      h('span', { class: 'menu-name' }, name)
+    )
+  const projectRows = (p: { name: string; own: boolean }): HTMLElement[] => {
+    const own = p.own ? 'this project' : ''
+    // Before the places come, Work in shows a new worktree without knowing what was chosen last:
+    // a click then leaves the mode to the worker, which takes the one remembered.
+    if (mode === 'worktree') return [choice('branch', p.name, own, `Start a coding agent on this task in a new workspace (a Git worktree) of ${p.name}`, () => void menuSendToProject(task, p.name, places || modeChosen ? 'worktree' : undefined, ''))]
+    const place = places?.[p.name]
+    if (!place) return [choice('branch', p.name, places ? 'not available' : 'reading its branches…', '', () => undefined, true)]
+    if (place.unavailable) return [choice('branch', p.name, !place.checkout ? 'no checkout in Orca' : 'no main or dev', place.unavailable, () => undefined, true)]
+    const bases = [place.base, ...place.bases.filter((b) => b !== place.base)]
+    return bases.map((base) =>
+      choice('branch', p.name, [own, `off ${base}`].filter(Boolean).join(' · '), `Start a coding agent on this task in ${p.name}'s checkout (${place.checkout}), on a new branch off ${base}`, () => void menuSendToProject(task, p.name, 'branch', base), false, `project:${p.name}@${base}`)
+    )
+  }
+  const fillProjects = () => {
+    if (projects.length === 0) return projectGroup.replaceChildren(label('Projects'), hint('No Git projects in Orca to start a workspace in.'))
+    // Work in after the projects, so the arrows go from the bots straight to the projects.
+    projectGroup.replaceChildren(label('Projects'), ...projects.flatMap(projectRows), hint('Work in'), how('worktree', 'A new worktree'), how('branch', 'A new branch in its checkout'))
+  }
+  fillProjects()
   const footer = then
     ? [
         h('div', { class: 'menu-sep', role: 'separator' }),
@@ -1846,6 +1891,26 @@ function openSendMenu(task: Task, anchor: HTMLElement): void {
     place()
     if (document.activeElement === menu) menuItems(menu)[0]?.focus()
   }
+  if (projects.length > 0)
+    request('tasks.projectPlaces', { id: task.id }).then(
+      (answer) => {
+        if (!menu.isConnected) return
+        places = answer.places
+        const own = projects.find((p) => p.own)
+        if (!modeChosen && own) mode = places[own.name]?.mode ?? 'worktree'
+        const focused = (document.activeElement as HTMLElement | null)?.dataset
+        fillProjects()
+        place()
+        // The rows were drawn again: the keyboard stays where it was (a project's first row).
+        const row = focused?.sendTo?.split('@')[0]
+        const again = Array.from(menu.querySelectorAll<HTMLElement>('[data-send-mode], [data-send-to]')).find((el) => (focused?.sendMode ? el.dataset.sendMode === focused.sendMode : row?.startsWith('project:') && el.dataset.sendTo?.split('@')[0] === row))
+        again?.focus()
+      },
+      () => {
+        places = {}
+        if (menu.isConnected) fillProjects()
+      }
+    )
   request('tasks.bots', { id: task.id }).then(
     (offer) => {
       const list = botChoices(offer)
@@ -2291,7 +2356,12 @@ function mergedNote(task: Task): HTMLElement {
   )
 }
 
-/** Sending the task to its project: a new workspace with a coding agent, and what it is doing. */
+function agentName(agent: ProjectAgent): string {
+  return agent === 'codex' ? 'Codex' : 'Claude Code'
+}
+
+/** Sending the task to its project: a coding agent in a new workspace or on a new branch in its
+ *  checkout, and what it is doing. */
 function projectBlock(task: Task): HTMLElement | null {
   const sent = lastWorkspace(task)
   const form = state.toProject?.taskId === task.id ? state.toProject : null
@@ -2302,7 +2372,7 @@ function projectBlock(task: Task): HTMLElement | null {
     ? h(
         'div',
         { class: 'block' },
-        h('div', { class: 'meta-line' }, icon('branch', 12), `${sent.workspace_name} · ${sent.agent} · sent ${when(sent.sent_at)}`),
+        h('div', { class: 'meta-line' }, icon('branch', 12), `${sent.mode === 'branch' ? `${sent.branch} off ${sent.base} in ${sent.workspace_name}` : sent.workspace_name} · ${sent.agent} · sent ${when(sent.sent_at)}`),
         !isClosed(task) ? h('div', { class: 'meta-line' }, `Agent: ${workspaceStatusWords(status)}`, status?.error ? h('span', { title: status.error }, '(could not read it)') : null) : null,
         (task.workspaces?.length ?? 0) > 1 ? h('div', { class: 'meta-line' }, `Sent to the project ${task.workspaces?.length} times`) : null,
         h(
@@ -2320,7 +2390,7 @@ function projectBlock(task: Task): HTMLElement | null {
     history,
     form ? projectBox(task, form) : null,
     !form && !isClosed(task) && task.project
-      ? h('div', null, h('button', { class: 'btn sm', title: `Start a new workspace in ${task.project} with a coding agent working on this task`, onclick: () => void openToProject(task) }, icon('branch', 12), sent ? 'Send to the project again…' : 'Send to the project…'))
+      ? h('div', null, h('button', { class: 'btn sm', title: `Start a coding agent on this task in ${task.project}: in a new worktree, or on a new branch in its checkout`, onclick: () => void openToProject(task) }, icon('branch', 12), sent ? 'Send to the project again…' : 'Send to the project…'))
       : null
   )
 }
@@ -2334,7 +2404,7 @@ function projectBox(task: Task, form: ProjectSendForm): HTMLElement {
   const agent = h(
     'select',
     { class: 'select', 'aria-label': 'Agent', onchange: (e: Event) => change({ agent: (e.target as HTMLSelectElement).value as ProjectAgent }) },
-    (offer?.agents ?? ['claude', 'codex']).map((a) => h('option', { value: a }, a === 'claude' ? 'Claude Code' : a === 'codex' ? 'Codex' : a))
+    (offer?.agents ?? ['claude', 'codex']).map((a) => h('option', { value: a }, agentName(a)))
   )
   agent.value = form.agent
   const then = h(
@@ -2343,6 +2413,22 @@ function projectBox(task: Task, form: ProjectSendForm): HTMLElement {
     [['', 'Leave the status as it is'], ...state.statuses.filter((s) => !s.closed).map((s): [string, string] => [s.id, s.kind === 'hold' ? `Move to ${s.name}, waiting on the agent` : `Move to ${s.name}`])].map(([v, text]) => h('option', { value: v }, text))
   )
   then.value = form.state
+  const place = offer?.place ?? null
+  const branchWhy = place?.unavailable ?? null
+  const where = h(
+    'select',
+    { class: 'select', 'aria-label': 'Work in', onchange: (e: Event) => change({ mode: (e.target as HTMLSelectElement).value as ProjectMode }) },
+    h('option', { value: 'worktree' }, 'A new worktree'),
+    h('option', { value: 'branch', disabled: branchWhy !== null }, branchWhy ? `A new branch in its checkout (${branchWhy})` : 'A new branch in its checkout')
+  )
+  where.value = form.mode
+  const base = h(
+    'select',
+    { class: 'select', 'aria-label': 'Base branch', onchange: (e: Event) => change({ base: (e.target as HTMLSelectElement).value }) },
+    (place?.bases ?? []).map((b) => h('option', { value: b }, b))
+  )
+  base.value = form.base
+  const inPlace = form.mode === 'branch' && place !== null
   const note = h('input', {
     class: 'input wide',
     'aria-label': 'Instruction for the agent',
@@ -2368,6 +2454,10 @@ function projectBox(task: Task, form: ProjectSendForm): HTMLElement {
           h('div', { class: 'field' }, h('span', null, `◆ ${offer.project}`)),
           h('span', { class: 'label' }, 'Agent'),
           h('div', { class: 'field' }, agent),
+          h('span', { class: 'label' }, 'Work in'),
+          h('div', { class: 'field' }, where),
+          inPlace ? h('span', { class: 'label' }, 'Base') : null,
+          inPlace ? h('div', { class: 'field' }, base) : null,
           h('span', { class: 'label' }, 'Then'),
           h('div', { class: 'field' }, then)
         )
@@ -2375,12 +2465,20 @@ function projectBox(task: Task, form: ProjectSendForm): HTMLElement {
     ready ? note : null,
     ready ? h('label', { class: 'check-line' }, h('input', { type: 'checkbox', checked: form.notes, onchange: (e: Event) => change({ notes: (e.target as HTMLInputElement).checked }) }), 'Include the notes') : null,
     ready ? h('label', { class: 'check-line' }, h('input', { type: 'checkbox', checked: form.open, onchange: (e: Event) => change({ open: (e.target as HTMLInputElement).checked }) }), 'Show the workspace in Orca') : null,
-    ready ? h('div', { class: 'hint' }, `A new workspace (a branch of ${offer.project}) starts with ${form.agent === 'codex' ? 'Codex' : 'Claude Code'}, whose first prompt is the task: the title, due, priority, tags, source${form.notes ? ', notes' : ''} and your instruction.`) : null,
+    ready
+      ? h(
+          'div',
+          { class: 'hint' },
+          inPlace
+            ? `${agentName(form.agent)} starts in ${offer.project}'s checkout (${place.checkout}), told to check it has no uncommitted changes (and stop if it has), then start a new branch off ${form.base} and work there. Its first prompt is the task: the title, due, priority, tags, source${form.notes ? ', notes' : ''} and your instruction.${place.basesRead ? '' : ` Orca could not read ${offer.project}'s branches from here; the agent stops if ${form.base} is missing.`}`
+            : `A new workspace (a Git worktree and branch of ${offer.project}) starts with ${agentName(form.agent)}, whose first prompt is the task: the title, due, priority, tags, source${form.notes ? ', notes' : ''} and your instruction.`
+        )
+      : null,
     form.error ? h('div', { class: 'notice error', style: { margin: '0' } }, form.error) : null,
     h(
       'div',
       { class: 'field' },
-      h('button', { class: 'btn primary sm', disabled: form.busy || !ready, onclick: () => void sendToProject() }, icon('branch', 12), form.busy ? 'Starting…' : `Send to ${offer?.project ?? 'the project'}`),
+      h('button', { class: 'btn primary sm', disabled: form.busy || !ready, title: offer?.project ? `Send to ${offer.project}, in ${placeWords(form.mode, form.base)}` : undefined, onclick: () => void sendToProject() }, icon('branch', 12), form.busy ? 'Starting…' : `Send to ${offer?.project ?? 'the project'}`),
       h('button', { class: 'btn ghost sm', onclick: () => ((state.toProject = null), render(true)) }, 'Cancel')
     )
   )

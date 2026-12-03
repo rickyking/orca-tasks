@@ -89,6 +89,7 @@ orca-tasks take-back t-k3m9x2pa --json
 # Send to the project (see Send to the project below); nothing starts unless you run it
 orca-tasks send t-k3m9x2pa --to-project --dry-run       # the workspace name and the first prompt
 orca-tasks send t-k3m9x2pa --to-project --agent codex --note "Write a test first" --json
+orca-tasks send t-k3m9x2pa --to-project --mode branch --base dev   # in its checkout, a new branch off dev
 
 # Merge duplicates (see Merging below)
 orca-tasks merge t-k3m9x2pa t-8fh2kq7c --dry-run       # what the kept task would look like
@@ -268,38 +269,80 @@ The CLI and the plugin's worker look for `orca` on PATH (or `$ORCA_CLI`), then i
 
 ### Send to the project
 
-Besides a bot, a task can go to its **project**: Orca starts a new workspace there (a new branch
-and worktree of the project) with a coding agent, and the agent's first prompt is the task.
+Besides a bot, a task can go to its **project**: a coding agent starts there, and the agent's
+first prompt is the task. **Work in** says where:
+
+- **A new worktree** (the default): Orca starts a new workspace for the task (a new branch and Git
+  worktree of the project). Your own checkout is left as it is.
+- **A new branch in its checkout** (branch in place): no new worktree. The agent starts in the
+  project's own checkout (the workspace Orca has at the project's folder) and is told to start a
+  new branch off a **base branch**, named after the task, and to work and commit there. The base
+  is the repo's default branch (main, else master) or dev: only those that exist, locally or on
+  origin, are offered, and it starts at dev when there is one. Before anything starts, the plugin
+  reads the checkout with `git` and refuses when it has uncommitted changes to tracked files
+  (untracked files do not count), naming them; it never stashes, resets or discards anything.
+  The agent is told the same: check `git status --porcelain --untracked-files=no` first, and if it
+  prints anything, stop and report the changed files. Then `git switch <base>`, `git pull
+  --ff-only` (if that fails, say so and go on from the local base) and `git switch -c <branch>`.
+  When a branch of that name exists (locally or on origin), the plugin picks `<name>-2` (and so
+  on). While an agent is at work in the checkout (working, or waiting for your permission), the
+  panel refuses a send in place there, so that agent's branch is not switched away under it. For a project on
+  another host (SSH, a paired server) the plugin cannot run `git` there: it offers main and dev,
+  checks nothing, and the agent stops if the base is missing or the checkout is not clean. It
+  needs a workspace for the checkout in Orca: when Orca has none (only worktrees are open),
+  branch in place is not offered for that project.
+
+Work in and the base are remembered per project with the other choices, so the next send to that
+project starts there, in the details' form, the send menu and the CLI alike; each lets you change
+them for one send.
 
 - **Where**: the task's project must be one of your Orca projects, and a Git one (Orca starts
   workspaces only in Git projects). The send menu (▶ on a task, see
   [The send menu](#the-send-menu)) can also start it in any other of your Orca Git projects; the
-  task keeps its own project, and the choices are remembered for the project it went to. The workspace is named after the task: its title in a few
-  words and the start of its id (`fix-the-login-bug-2ec2`).
+  task keeps its own project, and the choices are remembered for the project it went to. The
+  workspace (or, in place, the branch) is named after the task: its title in a few words and the
+  start of its id (`fix-the-login-bug-2ec2`).
 - **Which agent**: Claude Code (`claude`, the default) or Codex (`codex`).
-- **What it gets**: your instruction, then the title, due, priority, tags, source(s) and task id,
+- **What it gets**: where to work (its new worktree, or the steps above for a branch in its
+  checkout), your instruction, then the title, due, priority, tags, source(s) and task id,
   the notes unless you leave them out, and how to read the task again (`orca-tasks get <id>`). Orca
   takes at most 4096 characters, so very long notes are cut, with a pointer to the rest.
 - **Afterwards**: moves the task to a status, In Progress unless you choose another or to leave
-  it, as for a bot (an on-hold one waits on "<agent> in <workspace>"). The task records the
-  workspace (`workspaces`, below).
+  it, as for a bot (an on-hold one waits on "<agent> in <workspace>", or "<agent> in <branch>"). The
+  task records the workspace, and for a branch in place the branch and its base (`workspaces`,
+  below).
 - **In the panel and the board**, **Send to the project…** in a task's details (shown when the task
-  has a project) opens a small form: the project, **Agent**, **Then**, an **Instruction**, **Include
-  the notes** and **Show the workspace in Orca** (off: it starts in the background). Nothing starts
+  has a project) opens a small form: the project, **Agent**, **Work in** (a new worktree, or a new
+  branch in its checkout, greyed out with the reason when the project cannot take one), **Base**
+  (for a branch in place), **Then**, an **Instruction**, **Include the notes** and **Show the
+  workspace in Orca** (off: it starts in the background; in place, it shows the checkout). Nothing starts
   until you press **Send to <project>**. The choices (not the instruction) are remembered per
-  project. Afterwards the details show the workspace, what its agent is doing (working, waiting for
+  project. Afterwards the details show the workspace (in place: `<branch> off <base> in
+  <checkout>`), what its agent is doing (working, waiting for
   your permission, done, idle, asleep, or "workspace removed"), **Open the workspace** and
   **Check**; rows and cards show the agent and its state. The worker reads it every minute with
   `workspace.list` (and when you press Check).
 - **How**: the worker calls Orca's host API `workspace.create` with the project, the name, the
-  agent and the prompt. That needs two capabilities, `workspace:create` and `agent:launch`, which
-  0.5.0 adds: Orca asks you to approve the update. Until you do, the form says what to approve and
-  sends nothing. No terminal is opened for it (a bot send needs one only because Orca's mail needs
-  a sender).
-- **CLI**: `orca-tasks send <id> --to-project [--agent claude|codex] [--note …] [--no-notes]
-  [--state … | --keep-state] [--open] [--dry-run]` runs `orca worktree create --project <project> --name <name>
-  --agent <agent> --prompt <the task> --no-parent` (`--open` adds `--activate`) and records the
-  workspace the same way.
+  agent and the prompt. In place, it finds the checkout's workspace with `workspace.list` (the one
+  at the project's folder) and starts the agent there with `agent.launch`, the prompt telling it
+  to start the branch: Orca's plugin API has no call to switch or create a branch in a workspace,
+  so the agent does that part. `git` runs in the worker (`for-each-ref`, `status`),
+  read-only. That needs two capabilities, `workspace:create` and `agent:launch`, which 0.5.0 adds
+  (branch in place, 1.1.0, needs nothing more): Orca asks you to approve the update. Until you do,
+  the form says what to approve and sends nothing. No terminal is opened for it (a bot send needs
+  one only because Orca's mail needs a sender).
+- **Status**: in place, what the details show is the checkout's workspace, so it reads what any
+  agent there is doing, not only this one.
+- **CLI**: `orca-tasks send <id> --to-project [--agent claude|codex] [--mode worktree|branch]
+  [--base <branch>] [--note …] [--no-notes] [--state … | --keep-state] [--open] [--dry-run]` runs
+  `orca worktree create --project <project> --name <name> --agent <agent> --prompt <the task>
+  --no-parent` (`--open` adds `--activate`) and records the workspace the same way. With `--mode
+  branch` it checks the checkout with `git` as the worker does, finds its workspace with `orca
+  worktree show --worktree path:<folder>` and runs `orca agent launch --agent <agent> --worktree
+  path:<folder> --prompt <the task>` (`--open` adds `--focus`). Without `--mode` and `--base`, it
+  takes what the panel last chose for the task's project (`send-prefs.json`), else a new worktree
+  and dev; the CLI does not change what is remembered. A refused send (no such base, uncommitted
+  changes) exits 2.
 
 ### Merging
 
@@ -652,12 +695,18 @@ closed. It lists:
   greyed out. They come from Orca a moment after the menu opens.
 - **Projects**: the task's own project first when it is one of your Orca Git projects, then your
   other Orca Git projects (folder projects take no workspaces; hidden ones are left out).
+- **Work in**: **A new worktree** or **A new branch in its checkout** (see
+  [Send to the project](#send-to-the-project)); it starts at what the task's project chose last,
+  and choosing keeps the menu open. For a branch in its checkout, each project is listed once per
+  base branch it has, the one it starts at first (`online-store · off dev`, `online-store · off
+  main`); a project without a checkout in Orca, or without main or dev, is greyed out with the
+  reason. The branches come from the worker a moment after the menu opens.
 - **Only move to In Progress**: the move ▶ made before, without sending.
 
 A click, or the arrows (Home, End) and Enter, sends at once with the forms' usual choices: to a
 bot's Home Chat as a handoff, with the notes unless this project's last send left them out; or to
-a project as a workspace of its own with the agent, notes and **Show the workspace in Orca**
-chosen there last (Claude Code at first). The task moves to In Progress, and the bar at the top
+a project with the agent, notes and **Show the workspace in Orca** chosen there last (Claude Code
+at first), in a new worktree or on a new branch off the base picked, as **Work in** says. The task moves to In Progress, and the bar at the top
 says "Sending…" and then what happened, or why not. Esc or a click elsewhere closes the menu, and
 the keyboard goes back to the row or card. For an instruction, a question, a status message or
 another chat, use the forms in the task's details.
@@ -1001,7 +1050,7 @@ scripts, the panel always uses `~/.orca-tasks`):
 | `state` | string | The id of its status, one of the file's `statuses`. Since 0.4.0. |
 | `state_name` | string | That status's name, kept up to date when the status is renamed. Since 0.4.0. |
 | `closed_at` | string or null | ISO 8601 in UTC when it was closed (done or cancelled); equal to `done_at` for a done task; null while open. Since 0.4.0. |
-| `workspaces` | object[] | Only on tasks sent to their project: each time, oldest first: `project`, `project_id`, `workspace_id` (the id `workspace.list` gives it), `workspace_name`, `terminal_id` (the agent's terminal, when known), `agent` (`claude` or `codex`), `sent_at`, `by`. Since 0.5.0. |
+| `workspaces` | object[] | Only on tasks sent to their project: each time, oldest first: `project`, `project_id`, `workspace_id` (the id `workspace.list` gives it), `workspace_name`, `terminal_id` (the agent's terminal, when known), `agent` (`claude` or `codex`), `sent_at`, `by`. Since 0.5.0. A branch in place (1.1.0) adds `mode` (`branch`), `branch` and `base`; its `workspace_id` and `workspace_name` are the project's own checkout. |
 | `sources` | string[] | Only on a task others were merged into: every source it holds, its own `source` first. Since 0.5.0. |
 | `merged_into`, `merged_at` | string | Only on a task merged into another: the kept task's id, and when. Such a task is cancelled. Since 0.5.0. |
 | `merged_from` | string[] | Only on a kept task: the ids merged into it. Since 0.5.0. |

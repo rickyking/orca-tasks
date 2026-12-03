@@ -8,8 +8,9 @@
 // `checkProjectSend` are what the worker accepts, with errors that name the form's field.
 // Pure functions, shared by the panel, the worker and the tests.
 
+import { BRANCH_NAME } from './project-send.ts'
 import { defaultSendStatus } from './statuses.ts'
-import { PROJECT_AGENTS, SEND_TYPES, type ProjectAgent, type SendType, type StatusDef } from './types.ts'
+import { PROJECT_AGENTS, PROJECT_MODES, SEND_TYPES, type ProjectAgent, type ProjectMode, type SendType, type StatusDef } from './types.ts'
 
 /** Where the person pressed Send. */
 export type SendSurface = 'panel' | 'board'
@@ -36,6 +37,11 @@ export interface ProjectForm {
   open: boolean
   /** Another of the person's Orca projects to start the workspace in; the task's own when left out. */
   project?: string
+  /** A new worktree, or a new branch in the project's own checkout; left out, what was chosen
+   *  last for the project (the send menu before it has read that). */
+  mode?: ProjectMode
+  /** The base branch for a branch in place ('' for the worker's choice). */
+  base: string
 }
 
 /** What `tasks.send` takes. */
@@ -62,6 +68,11 @@ export interface ProjectSendInput {
   by: SendSurface | 'cli'
   /** Present only when the workspace goes to another project than the task's own. */
   project?: string
+  /** Left out: what was chosen last for the project, else `worktree`. */
+  mode?: ProjectMode
+  /** For a branch in place: the base branch; when left out, the one remembered for the project,
+   *  else dev, else the default branch. */
+  base?: string
 }
 
 /** The form after a change, as the panel shows it: a status message cannot start a new chat (it
@@ -131,7 +142,8 @@ export function botSendInput(id: string, form: BotForm, by: SendSurface): BotSen
 export function projectSendInput(id: string, form: ProjectForm, by: SendSurface): ProjectSendInput {
   const note = form.note.trim()
   const project = form.project?.trim()
-  return { id, agent: form.agent, ...(note ? { note } : {}), notes: form.notes, state: form.state || null, open: form.open, by, ...(project ? { project } : {}) }
+  const base = form.mode === 'branch' ? form.base.trim() : ''
+  return { id, agent: form.agent, ...(note ? { note } : {}), notes: form.notes, state: form.state || null, open: form.open, by, ...(project ? { project } : {}), ...(form.mode ? { mode: form.mode } : {}), ...(base ? { base } : {}) }
 }
 
 /** The first thing in `value` that is not JSON as Orca's `z.json()` reads it (`input.note:
@@ -193,7 +205,9 @@ export const FIELD_LABELS: Record<string, string> = {
   by: 'Sent from',
   agent: 'Agent',
   open: 'Show it in Orca',
-  project: 'Project'
+  project: 'Project',
+  mode: 'Work in',
+  base: 'Base branch'
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -259,7 +273,11 @@ export function checkProjectSend(input: unknown): ProjectSendInput {
   if (!(PROJECT_AGENTS as readonly unknown[]).includes(agent)) throw new SendFieldError('Agent', `must be ${PROJECT_AGENTS.join(' or ')}, not ${JSON.stringify(raw.agent)}`)
   const n = note(raw)
   const project = text(raw, 'project', false)?.trim()
-  return { id, agent: agent as ProjectAgent, ...(n ? { note: n } : {}), notes: flag(raw, 'notes', true), state: state(raw), open: flag(raw, 'open', false), by: by(raw), ...(project ? { project } : {}) }
+  const mode = raw.mode ?? undefined
+  if (mode !== undefined && !(PROJECT_MODES as readonly unknown[]).includes(mode)) throw new SendFieldError('Work in', `must be worktree or branch, not ${JSON.stringify(raw.mode)}`)
+  const base = mode !== 'worktree' ? text(raw, 'base', false)?.trim() : undefined
+  if (base && !BRANCH_NAME.test(base)) throw new SendFieldError('Base branch', `${JSON.stringify(base)} is not a branch name`)
+  return { id, agent: agent as ProjectAgent, ...(n ? { note: n } : {}), notes: flag(raw, 'notes', true), state: state(raw), open: flag(raw, 'open', false), by: by(raw), ...(project ? { project } : {}), ...(mode ? { mode: mode as ProjectMode } : {}), ...(base ? { base } : {}) }
 }
 
 /**

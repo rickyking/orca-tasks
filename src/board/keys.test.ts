@@ -115,6 +115,7 @@ test('the shortcuts list matches the surface', () => {
   }
   assert.ok(board.includes('V') && !sidebar.includes('V'))
   assert.ok(sidebar.includes('N  or  /'))
+  assert.ok(shortcutList(true).some(([k, what]) => k.startsWith('▷') && /new worktree or a new branch/.test(what)), 'the send menu\'s Work in is under ?')
 })
 
 test('triage keys on a task: T opens the menu, S and D open it on a date row, 1 2 3 4 0 set the priority', () => {

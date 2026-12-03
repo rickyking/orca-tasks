@@ -8,8 +8,10 @@ import { checklist } from './core/checklist.ts'
 import { keeperOf, type MergeChoices } from './core/merge.ts'
 import { agentFromEnv, SuggestError, suggestMerges } from './core/suggest.ts'
 import { BATCH_SIZE, changeItem, changeRows, changeReview, emptyReview, markApplied, markRestored, mergeItem, readTriage, rememberSkipped, reviewOf, shownDay, saveTriage, suggestTriage, type MergeMode, type MergeGroup, type TriageChanges, type TriageResult } from './core/ai-triage.ts'
-import { projectPrompt, projectTarget, workspaceName } from './core/project-send.ts'
-import { createWorkspaceWithCli } from './core/workspace-cli.ts'
+import { BRANCH_NAME, projectPrompt, projectTarget, sendPlaceWords, workspaceName } from './core/project-send.ts'
+import { createWorkspaceWithCli, launchInCheckoutWithCli } from './core/workspace-cli.ts'
+import { defaultRunGit, planInPlace, type RunGit } from './core/branches.ts'
+import { prefsKey, readProjectPrefs } from './core/send-prefs.ts'
 import { formatLine, parseLine } from './core/line.ts'
 import { sortTasks, SORTS, type SortMode } from './core/order.ts'
 import { canonicalProject, groupByProject, matchOrcaProject, summarizeProjects, type OrcaProject } from './core/projects.ts'
@@ -17,9 +19,9 @@ import type { LoadedProjects } from './core/orca-projects.ts'
 import { defaultSendStatus, firstOfKind, KIND_LABELS, resolveStatus, StatusError, type StatusOp } from './core/statuses.ts'
 import { StoreError, TaskStore, type TriageItem } from './core/store.ts'
 import { activeHandoff, filterTasks, findTask, isClosed, lastChat, TaskInputError, TaskNotFoundError } from './core/tasks.ts'
-import { PRIORITIES, PROJECT_AGENTS, SEND_TYPES, type ProjectAgent, STATUS_COLORS, STATUS_KINDS, STATUSES, VIEWS, type NewTask, type SendType, type StatusColor, type StatusDef, type StatusKind, type TaskStatus, type Priority, type Task, type TaskFilter, type TaskPatch, type View } from './core/types.ts'
+import { PRIORITIES, PROJECT_AGENTS, PROJECT_MODES, SEND_TYPES, type ProjectAgent, type ProjectMode, type ProjectSend, STATUS_COLORS, STATUS_KINDS, STATUSES, VIEWS, type NewTask, type SendType, type StatusColor, type StatusDef, type StatusKind, type TaskStatus, type Priority, type Task, type TaskFilter, type TaskPatch, type View } from './core/types.ts'
 
-export const VERSION = '1.0.2'
+export const VERSION = '1.1.0'
 
 export interface CliIo {
   stdout: (text: string) => void
@@ -34,6 +36,8 @@ export interface CliIo {
   orcaProjects?: (home: string, refresh: boolean) => Promise<LoadedProjects>
   /** Runs Orca's own CLI, for `bots`, `send` and `bot-status`. */
   runOrca?: RunOrca
+  /** Runs `git` in a project's folder, for `send --to-project --mode branch`; default the real one. */
+  runGit?: RunGit
 }
 
 export const HELP = `orca-tasks ${VERSION}: the task list the Agent Tasks panel in Orca shows, for agents and scripts.
@@ -58,7 +62,8 @@ Commands
   projects                 Orca projects and the other projects tasks use, with counts
   bots [<id>]              Orca's bots (orca bot list); with an id, which one send would pick
   send <id>                Send a task to an Orca bot as a handoff, and record it on the task
-  send <id> --to-project   Start a new Orca workspace in the task's project with a coding agent
+  send <id> --to-project   Start a coding agent on the task in its project (a new worktree, or a
+                           new branch in its checkout)
                            whose first prompt is the task, and record it on the task
   merge <keep> <id...>     Merge duplicate tasks into <keep>: the others are cancelled and point
                            to it (--dry-run shows what it would do; merge --undo undoes the last)
@@ -157,9 +162,18 @@ Send (only when you run it; nothing is sent otherwise)
 
 Send to the project (send <id> --to-project)
   --agent <agent>          claude (default) | codex
+  --mode <mode>            worktree: a new Orca workspace (a Git worktree) for the task | branch:
+                           no new worktree; the agent works in the project's own checkout, on a
+                           new branch off --base, and stops if the checkout has uncommitted
+                           changes. Default: what the panel last chose for the project, else
+                           worktree
+  --base <branch>          With --mode branch: main (or the repo's default branch) or dev, one
+                           that exists. Default: the one the panel last chose, else dev when it
+                           exists, else the default branch
   --note, --no-notes, --state, --keep-state, --dry-run   As for a bot
-  --open                   Show the new workspace in Orca
-  Runs orca worktree create --project <the task's project> --agent <agent> --prompt <the task>
+  --open                   Show the new workspace (or the checkout) in Orca
+  Runs orca worktree create --project <the task's project> --agent <agent> --prompt <the task>,
+  or for a branch, orca agent launch --worktree path:<the checkout> --agent <agent> --prompt ...
 
 Merge (merge <keep> <id...>)
   The kept task keeps its title and status, and gets the others' notes (each under "Merged from
@@ -280,7 +294,7 @@ const SPECS: Record<string, OptionSpec> = {
   path: {},
   projects: { refresh: 'flag' },
   bots: {},
-  send: { to: 'value', chat: 'value', note: 'value', 'dry-run': 'flag', by: 'value', type: 'value', 'no-notes': 'flag', state: 'value', 'keep-state': 'flag', 'to-project': 'flag', agent: 'value', open: 'flag' },
+  send: { to: 'value', chat: 'value', note: 'value', 'dry-run': 'flag', by: 'value', type: 'value', 'no-notes': 'flag', state: 'value', 'keep-state': 'flag', 'to-project': 'flag', agent: 'value', open: 'flag', mode: 'value', base: 'value' },
   merge: { due: 'value', priority: 'value', created: 'value', 'dry-run': 'flag', undo: 'flag' },
   'suggest-merges': { timeout: 'value' },
   'suggest-triage': { timeout: 'value', state: 'value', limit: 'value', 'no-duplicates': 'flag' },
@@ -396,7 +410,7 @@ function describe(task: Task): string {
   if (!task.done_at && task.closed_at) meta.push(`cancelled ${task.closed_at}`)
   if (task.merged_into) meta.push(`merged into ${task.merged_into}`)
   const workspace = task.workspaces?.at(-1)
-  if (workspace && !isClosed(task)) meta.push(`in workspace ${workspace.workspace_name} (${workspace.agent})`)
+  if (workspace && !isClosed(task)) meta.push(`in ${sendPlaceWords(workspace)} (${workspace.agent})`)
   const box = task.done_at ? '[x]' : task.closed_at ? '[-]' : task.status === 'hold' ? '[~]' : '[ ]'
   return `${box} ${task.id}  ${task.title}${meta.length ? `  (${meta.join(', ')})` : ''}`
 }
@@ -408,7 +422,7 @@ function describeLong(task: Task): string {
   for (const h of task.handoffs) {
     lines.push(`    ${h.type === 'question' ? 'asked' : h.type === 'status' ? 'told' : 'sent to'} ${h.bot} (${chatWords(h.chat)}${h.chat_id ? ` ${h.chat_id}` : ''}) at ${h.sent_at}${h.returned_at ? `, taken back ${h.returned_at}` : ''}`)
   }
-  for (const w of task.workspaces ?? []) lines.push(`    sent to project ${w.project}: workspace ${w.workspace_name} (${w.workspace_id}) with ${w.agent} at ${w.sent_at}`)
+  for (const w of task.workspaces ?? []) lines.push(`    sent to project ${w.project}: ${sendPlaceWords(w)} (${w.workspace_id}) with ${w.agent} at ${w.sent_at}`)
   if (task.merged_from?.length) lines.push(`    merged from ${task.merged_from.join(', ')}`)
   if ((task.sources ?? []).length > 1) lines.push(`    sources ${(task.sources ?? []).join(', ')}`)
   if (task.notes) lines.push(...task.notes.split('\n').map((line) => `    | ${line}`))
@@ -713,7 +727,7 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
       }
       case 'send': {
         if (options['to-project']) return await sendToProject(positional, options, { store, io, out, now, known, loadOrca })
-        if (options.agent !== undefined || options.open) throw new UsageError('--agent and --open go with --to-project')
+        if (options.agent !== undefined || options.open || options.mode !== undefined || options.base !== undefined) throw new UsageError('--agent, --open, --mode and --base go with --to-project')
         if (positional.length !== 1) throw new UsageError('send takes one task id: orca-tasks send <id> [--to <bot>] [--type handoff|question|status] [--chat new|home|last|<id>]')
         const typeText = (str(options, 'type') ?? 'handoff').trim().toLowerCase()
         if (!(SEND_TYPES as readonly string[]).includes(typeText)) throw new UsageError(`--type must be one of ${SEND_TYPES.join(', ')}`)
@@ -1040,7 +1054,8 @@ function sendStatus(options: Parsed['options'], known: readonly StatusDef[]): St
   return thenState === undefined ? defaultSendStatus(known) : resolveStatus(known, thenState)
 }
 
-/** `send <id> --to-project`: a new workspace in the task's project with a coding agent. */
+/** `send <id> --to-project`: a coding agent on the task in its project, in a new workspace or
+ *  (`--mode branch`) on a new branch in the project's own checkout. */
 async function sendToProject(positional: readonly string[], options: Parsed['options'], ctx: SendContext): Promise<number> {
   if (positional.length !== 1) throw new UsageError('send --to-project takes one task id: orca-tasks send <id> --to-project [--agent claude|codex]')
   for (const name of ['to', 'chat', 'type']) if (options[name] !== undefined) throw new UsageError(`--${name} is for sending to a bot, not --to-project`)
@@ -1056,17 +1071,43 @@ async function sendToProject(positional: readonly string[], options: Parsed['opt
   const notes = !options['no-notes']
   const note = str(options, 'note')
   const cli = ctx.io.env?.ORCA_TASKS_CLI
-  if (options['dry-run']) {
-    const preview = { project: target.project.name, project_id: target.project.id, workspace_name: workspaceName(task), agent, notes, state: after?.id ?? null, prompt: projectPrompt(task, { note, notes, cli }) }
-    ctx.out({ dryRun: true, ...preview }, `Would start workspace ${preview.workspace_name} in ${preview.project} with ${agent}${after ? `, then move the task to ${after.name}` : ''}. Its first prompt:\n\n${preview.prompt}`)
-    return 0
-  }
+  const remembered = (await readProjectPrefs(ctx.store.home))[prefsKey(target.project.name)] ?? null
+  const modeText = (str(options, 'mode') ?? remembered?.mode ?? 'worktree').trim().toLowerCase()
+  if (!(PROJECT_MODES as readonly string[]).includes(modeText)) throw new UsageError('--mode must be worktree or branch')
+  const mode = modeText as ProjectMode
+  const asked = str(options, 'base')?.trim()
+  if (asked !== undefined && mode !== 'branch') throw new UsageError('--base goes with --mode branch')
+  if (asked !== undefined && !BRANCH_NAME.test(asked)) throw new UsageError(`--base: ${JSON.stringify(asked)} is not a branch name`)
+  const { project } = target
   const byText = str(options, 'by') ?? 'cli'
   if (byText !== 'cli' && byText !== 'panel' && byText !== 'board') throw new UsageError('--by must be cli, panel or board')
-  const send = await createWorkspaceWithCli(needOrca(ctx.io), { task, project: target.project, agent, note, notes, cli, by: byText, now: ctx.now, activate: Boolean(options.open) })
+  const name = workspaceName(task)
+  let send: ProjectSend
+  if (mode === 'branch') {
+    if (!project.path) throw new TaskInputError(`Orca has not said where ${project.name}'s checkout is; run orca-tasks projects --refresh, or use --mode worktree`)
+    const plan = await planInPlace(ctx.io.runGit ?? defaultRunGit(), project, name, asked, remembered?.base)
+    if ('problem' in plan) throw new TaskInputError(plan.text)
+    const { base, branch } = plan
+    const inPlace = { task, project: { name: project.name, id: project.id, path: project.path }, agent, note, notes, cli, base, branch, activate: Boolean(options.open) }
+    if (options['dry-run']) {
+      const preview = { project: project.name, project_id: project.id, mode, checkout: project.path, base, branch, agent, notes, state: after?.id ?? null, prompt: projectPrompt(task, { note, notes, cli, inPlace: { base, branch } }) }
+      ctx.out({ dryRun: true, ...preview }, `Would start ${agent} in ${project.name}'s checkout (${project.path}) on a new branch ${branch} off ${base}${after ? `, then move the task to ${after.name}` : ''}. Its first prompt:\n\n${preview.prompt}`)
+      return 0
+    }
+    send = await launchInCheckoutWithCli(needOrca(ctx.io), { ...inPlace, by: byText, now: ctx.now })
+  } else {
+    if (options['dry-run']) {
+      const preview = { project: project.name, project_id: project.id, mode, workspace_name: name, agent, notes, state: after?.id ?? null, prompt: projectPrompt(task, { note, notes, cli }) }
+      ctx.out({ dryRun: true, ...preview }, `Would start workspace ${preview.workspace_name} in ${preview.project} with ${agent}${after ? `, then move the task to ${after.name}` : ''}. Its first prompt:\n\n${preview.prompt}`)
+      return 0
+    }
+    send = await createWorkspaceWithCli(needOrca(ctx.io), { task, project, agent, note, notes, cli, by: byText, now: ctx.now, activate: Boolean(options.open) })
+  }
+  const where = send.branch ?? send.workspace_name
   let saved = await ctx.store.recordWorkspace(task.id, send)
-  if (after) saved = await ctx.store.update(task.id, { state: after.id, ...(after.kind === 'hold' ? { waiting_on: `${agent} in ${send.workspace_name}` } : {}) })
-  ctx.out({ task: saved, workspace: send }, `Started workspace ${send.workspace_name} in ${send.project} with ${agent} (${send.workspace_id})${after ? `; now ${after.name}` : ''}`)
+  if (after) saved = await ctx.store.update(task.id, { state: after.id, ...(after.kind === 'hold' ? { waiting_on: `${agent} in ${where}` } : {}) })
+  const started = send.mode === 'branch' ? `Started ${agent} in ${project.name}'s checkout (${send.workspace_name}) to work on a new branch ${send.branch} off ${send.base}` : `Started workspace ${send.workspace_name} in ${send.project} with ${agent} (${send.workspace_id})`
+  ctx.out({ task: saved, workspace: send }, `${started}${after ? `; now ${after.name}` : ''}`)
   return 0
 }
 

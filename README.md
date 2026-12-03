@@ -66,11 +66,13 @@ within a couple of seconds, and when you tick one off the bot sees that too.
 - **Send to a bot.** Hand a task to the bot of its Orca project, the main bot "Orca", or any other.
   It can go as a handoff (the bot owns the job), a question or a status message. The task keeps
   the bot's state and latest reply.
-- **Send to the project.** Start an Orca workspace of its own in the task's Git project, with Claude
-  Code or Codex. The task is the agent's first prompt.
+- **Send to the project.** Start Claude Code or Codex on the task in its Git project, with the task
+  as the agent's first prompt. **Work in** a new worktree (an Orca workspace of its own), or on a
+  new branch off main or dev in the project's own checkout, no new worktree; the agent stops and
+  reports if the checkout has uncommitted changes. Each project remembers which.
 - **Send in one click.** ▷ on a task's row or card opens a menu of your bots and projects, without
-  opening the task: pick one and the task goes to that bot's Home Chat, or to a workspace in that
-  project, and moves to In Progress.
+  opening the task: pick one and the task goes to that bot's Home Chat, or to that project in a
+  new worktree or on a new branch off a base you pick, and moves to In Progress.
 - **Merge duplicates.** Pick tasks to fold into one. Notes, sources, tags and history come along,
   and the merge can be undone. **Triage with AI** finds likely duplicates for you, and nothing
   merges until you confirm.
@@ -79,7 +81,9 @@ within a couple of seconds, and when you tick one off the bot sees that too.
 
 ![Sending a task to the project's bot from its details](docs/screenshots/send-light.png)
 
-![The send menu of ▷ on a task: its project's bot, Orca and the other bots, then its project and the other projects](docs/screenshots/send-menu-light.png)
+![The send menu of ▷ on a task: its project's bot, Orca and the other bots, then its project and the other projects, each once per base branch, and Work in: a new worktree or a new branch in its checkout](docs/screenshots/send-menu-light.png)
+
+![Send to the project from a task's details: Agent, Work in a new branch in its checkout, Base dev, Then](docs/screenshots/send-project-light.png)
 
 ![The triage menu of a card on the board: its status, priority, start and due, each one-click day written with its weekday and its key beside it](docs/screenshots/triage-board-light.png)
 
@@ -339,7 +343,7 @@ plugin has a status bar item. The capabilities it asks for:
 | `workspace:write` | Opening a project's workspace when you press its button (`workspace.open`), opening the board file (`editor.open`), and showing Orca's floating workspace for the board (`commands.run` with `floatingWorkspace.maximize`). |
 | `notifications:show` | Due and start reminders. |
 | `terminal:send`, `terminal:read` | **Send to a bot.** Orca's mail needs a sender, so the plugin opens a background terminal in the focused workspace and runs `orca-tasks send` in it (`terminal.create`). It then reads the terminal's output for errors (`terminal.read`) and closes it (`terminal.close`). This happens only when you press Send. |
-| `workspace:create`, `agent:launch` | **Send to the project.** It creates a workspace in the task's project with Claude Code or Codex, and the task as the agent's first prompt (`workspace.create`). This happens only when you press Send. |
+| `workspace:create`, `agent:launch` | **Send to the project.** It creates a workspace in the task's project with Claude Code or Codex, and the task as the agent's first prompt (`workspace.create`), or, for a branch in its checkout, starts the agent in the project's own checkout (`agent.launch`). This happens only when you press Send. |
 
 **Updating to 0.7.1 asked you to approve the plugin again**, once: it added the command **Agent
 Tasks: Open Board in the Floating Workspace** (0.7.0's **Open Full Screen** is gone). 0.8.0 to
@@ -374,7 +378,9 @@ Besides the capabilities, the worker runs two programs on your machine:
   the notes unless you leave them out) to that Orca bot, as any `orca orchestration send` does.
   The bot's agent then works with it as it works with any message.
 - **Send to the project** makes the task the first prompt of a coding agent in a workspace the
-  plugin creates, as Orca's own workspace dialog would.
+  plugin creates, as Orca's own workspace dialog would, or (a branch in its checkout) in the
+  project's own checkout. For that, the plugin runs `git` there to list the branches and check for
+  uncommitted changes; it never changes the checkout itself.
 - **The plugin's log** (`orca plugin logs rickyking.agent-tasks`, kept by Orca on your machine)
   gets nothing about navigation unless you turn on the setting **Log back and forward events**:
   then a `nav …` line for each mouse or key event that could be a back or forward gesture, with

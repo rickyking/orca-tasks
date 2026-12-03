@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { execFile } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import type { OrcaRun } from './core/bots.ts'
+import type { RunGit } from './core/branches.ts'
 import { TaskStore } from './core/store.ts'
 import { botSendInput } from './core/send-input.ts'
 import { datePatch, dayChoices } from './board/triage.ts'
@@ -52,11 +53,11 @@ const WORKSPACES = {
   truncated: false
 }
 
-async function start(options: { settings?: Record<string, boolean | string>; floatingFolder?: string | null; installCli?: boolean; home?: string; now?: () => Date; results?: Record<string, unknown>; capabilities?: string[]; suggestAgent?: { command?: string; timeoutMs?: number; env?: Record<string, string | undefined> } } = {}) {
+async function start(options: { settings?: Record<string, boolean | string>; floatingFolder?: string | null; installCli?: boolean; home?: string; now?: () => Date; results?: Record<string, unknown>; capabilities?: string[]; suggestAgent?: { command?: string; timeoutMs?: number; env?: Record<string, string | undefined> }; runGit?: RunGit } = {}) {
   const home = options.home ?? (await mkdtemp(join(tmpdir(), 'orca-tasks-worker-')))
   const simpleTodoInbox = join(home, 'simple-todo-inbox.md')
   const orcaCli = fakeOrca()
-  const handle = createWorker({ home, now: options.now ?? (() => NOW), timers: false, installCli: options.installCli ?? false, simpleTodoInbox, floatingFolder: options.floatingFolder ?? null, runOrca: orcaCli.runOrca, ...(options.suggestAgent ? { suggestAgent: options.suggestAgent } : {}) })
+  const handle = createWorker({ home, now: options.now ?? (() => NOW), timers: false, installCli: options.installCli ?? false, simpleTodoInbox, floatingFolder: options.floatingFolder ?? null, runOrca: orcaCli.runOrca, runGit: options.runGit ?? (async () => ({ code: 128, stdout: '', stderr: 'not a git repository' })), ...(options.suggestAgent ? { suggestAgent: options.suggestAgent } : {}) })
   const host = mockHost({
     ...(options.capabilities ? { capabilities: options.capabilities } : {}),
     settings: options.settings ?? {},
@@ -620,6 +621,7 @@ test('send to the project: a new workspace with the agent and the task as its pr
 
   const offer = await t.worker.request('tasks.projectOffer', { id: task.id })
   assert.deepEqual([offer.project, offer.error, offer.access, offer.agents, offer.last], ['online-store', null, null, ['claude', 'codex'], null])
+  assert.deepEqual(offer.place, { mode: 'worktree', bases: ['main', 'dev'], base: 'dev', basesRead: false, checkout: 'main', unavailable: null }, 'git cannot read it: main and dev, unchecked')
   assert.match((await t.worker.request('tasks.projectOffer', { id: loose.id })).error ?? '', /not one of your Orca projects/)
 
   const { task: sent, workspace } = await t.worker.request('tasks.sendToProject', { id: task.id, agent: 'codex', note: 'Write a test first', notes: true, state: 'in-progress', open: false, by: 'board' })
@@ -636,11 +638,124 @@ test('send to the project: a new workspace with the agent and the task as its pr
   assert.deepEqual((await t.worker.request('tasks.workspaceStatus', { id: task.id })).status, { state: 'done', unread: true, lastActivityAt: 7 })
   assert.deepEqual(await t.worker.request('tasks.openWorkspace', { id: task.id }), { opened: true, workspace: `fix-the-login-bug-${task.id.slice(2, 6)}` })
   assert.deepEqual(orcaHost.opened, ['w-new'])
-  assert.deepEqual((await t.worker.request('tasks.projectOffer', { id: task.id })).last, { agent: 'codex', notes: true, state: 'in-progress', keepState: false, open: false }, 'the choices are remembered per project')
+  assert.deepEqual((await t.worker.request('tasks.projectOffer', { id: task.id })).last, { agent: 'codex', notes: true, state: 'in-progress', keepState: false, open: false, mode: 'worktree', base: null }, 'the choices are remembered per project')
 
   await assert.rejects(t.worker.request('tasks.sendToProject', { id: loose.id }), /^Error: Project: /)
   await assert.rejects(t.worker.request('tasks.sendToProject', { id: task.id, agent: 'gemini' as never }), /^Error: Agent: must be claude or codex/)
   assert.equal(orcaHost.created.length, 1)
+  await t.stop()
+})
+
+/** `git` as a project's checkout answers it: its branches and `git status`. */
+function fakeGit(options: { heads?: string[]; remote?: string[]; originHead?: string | null; dirty?: string[] } = {}) {
+  const calls: { cwd: string; args: string[] }[] = []
+  const run: RunGit = async (cwd, args) => {
+    calls.push({ cwd, args: [...args] })
+    if (args[0] === 'for-each-ref') {
+      const head = options.originHead ? [`refs/remotes/origin/HEAD refs/remotes/origin/${options.originHead}`] : []
+      return { code: 0, stdout: [...(options.heads ?? ['main', 'dev']).map((b) => `refs/heads/${b} `), ...(options.remote ?? []).map((b) => `refs/remotes/origin/${b} `), ...head].join('\n'), stderr: '' }
+    }
+    if (args[0] === 'status') return { code: 0, stdout: (options.dirty ?? []).map((f) => ` M ${f}`).join('\n'), stderr: '' }
+    return { code: 1, stdout: '', stderr: 'unexpected' }
+  }
+  return { calls, run }
+}
+
+test('send to the project in place: the agent starts in the project\'s own checkout, told to start a new branch off the base; remembered per project', async () => {
+  const orcaHost = projectHost()
+  const launched: Record<string, unknown>[] = []
+  const git = fakeGit({ heads: ['main', 'dev'], originHead: 'main' })
+  const t = await start({ installCli: true, runGit: git.run, results: { ...orcaHost.results, 'agent.launch': (params: Record<string, unknown>) => (launched.push(params), { terminalId: 'term-in-place' }) } })
+  const { task } = await t.worker.request('tasks.add', { text: 'Fix the login bug @online-store' })
+  const branch = `fix-the-login-bug-${task.id.slice(2, 6)}`
+
+  const offer = await t.worker.request('tasks.projectOffer', { id: task.id })
+  assert.deepEqual(offer.place, { mode: 'worktree', bases: ['main', 'dev'], base: 'dev', basesRead: true, checkout: 'main', unavailable: null }, 'dev first when it exists')
+  assert.deepEqual(git.calls[0], { cwd: '/Users/me/online-store', args: ['for-each-ref', '--format=%(refname) %(symref)', 'refs/heads', 'refs/remotes/origin'] })
+
+  const { task: sent, workspace } = await t.worker.request('tasks.sendToProject', { id: task.id, agent: 'claude', notes: true, state: 'in-progress', open: true, by: 'board', mode: 'branch', base: 'main' })
+  assert.equal(orcaHost.created.length, 0, 'no new worktree')
+  assert.equal(launched.length, 1)
+  assert.deepEqual([launched[0].workspaceId, launched[0].agent], ['w-main', 'claude'], "the project's own checkout")
+  const prompt = String(launched[0].prompt)
+  assert.match(prompt, /^Your owner sent you this task from Agent Tasks \(their task list in Orca\)\. Work on it in online-store's own checkout \(this workspace\) on a new branch, not in a new worktree\./)
+  assert.match(prompt, /git status --porcelain --untracked-files=no\. If it prints anything, the checkout has uncommitted changes: stop, do not stash, reset, check out or discard anything/)
+  assert.match(prompt, new RegExp(`git switch main, then git pull --ff-only[^\n]*\n3\. git switch -c ${branch}, and do all the work and commits on ${branch}\.`))
+  assert.deepEqual(orcaHost.opened, ['w-main'], 'Show it in Orca shows the checkout')
+  assert.deepEqual([workspace.mode, workspace.branch, workspace.base, workspace.workspace_id, workspace.workspace_name, workspace.terminal_id], ['branch', branch, 'main', 'w-main', 'main', 'term-in-place'])
+  assert.deepEqual([sent.state, sent.workspaces?.length], ['in-progress', 1])
+  assert.ok(git.calls.some((c) => c.args[0] === 'status'), 'the checkout was checked for uncommitted changes first')
+  const again = await t.worker.request('tasks.projectOffer', { id: task.id })
+  assert.deepEqual([again.last?.mode, again.last?.base, again.place?.mode, again.place?.base], ['branch', 'main', 'branch', 'main'], 'the next send starts where this one was')
+
+  await assert.rejects(t.worker.request('tasks.sendToProject', { id: task.id, mode: 'branch', base: 'release' }), /^Error: Base branch: online-store has no release branch; it has main and dev/)
+  assert.equal(launched.length, 1)
+  await t.stop()
+})
+
+test('send to the project in place: a branch name taken gets -2; uncommitted changes, no checkout or no main or dev refuse it before any agent starts', async () => {
+  const launched: Record<string, unknown>[] = []
+  const results = { ...projectHost().results, 'agent.launch': (params: Record<string, unknown>) => (launched.push(params), { terminalId: 'term-in-place' }) }
+  const add = async (t: Awaited<ReturnType<typeof start>>, text: string) => (await t.worker.request('tasks.add', { text })).task
+
+  const heads = ['main', 'dev']
+  const taken = await start({ runGit: fakeGit({ heads }).run, results })
+  const task = await add(taken, 'Fix the login bug @online-store')
+  const name = `fix-the-login-bug-${task.id.slice(2, 6)}`
+  heads.push(name)
+  const { workspace } = await taken.worker.request('tasks.sendToProject', { id: task.id, mode: 'branch' })
+  assert.deepEqual([workspace.branch, workspace.base], [`${name}-2`, 'dev'], 'the base when none is asked: dev')
+  await taken.stop()
+
+  const dirty = await start({ runGit: fakeGit({ dirty: ['src/app.ts', 'README.md'] }).run, results })
+  const one = await add(dirty, 'Tidy the styles @online-store')
+  await assert.rejects(dirty.worker.request('tasks.sendToProject', { id: one.id, mode: 'branch' }), /^Error: online-store's checkout has uncommitted changes \(src\/app\.ts, README\.md\)\. Commit or stash them yourself first, or send the task in a new worktree\./)
+  assert.equal((await dirty.worker.request('tasks.list')).tasks.find((x) => x.id === one.id)?.workspaces?.length ?? 0, 0)
+  await dirty.stop()
+
+  const noMain = await start({ runGit: fakeGit({ heads: ['trunk'] }).run, results })
+  const two = await add(noMain, 'Tidy the styles @online-store')
+  assert.deepEqual((await noMain.worker.request('tasks.projectOffer', { id: two.id })).place, { mode: 'worktree', bases: [], base: '', basesRead: true, checkout: 'main', unavailable: 'online-store has no main or dev branch' })
+  await assert.rejects(noMain.worker.request('tasks.sendToProject', { id: two.id, mode: 'branch' }), /^Error: Base branch: online-store has no main or dev branch/)
+  await noMain.stop()
+
+  const elsewhere = await start({ runGit: fakeGit().run, results })
+  const three = await add(elsewhere, 'Load the sample data @data-pipeline')
+  assert.equal((await elsewhere.worker.request('tasks.projectOffer', { id: three.id })).place?.checkout, null, 'Orca lists no workspace at data-pipeline\'s folder')
+  await assert.rejects(elsewhere.worker.request('tasks.sendToProject', { id: three.id, mode: 'branch' }), /^Error: Orca has no workspace for data-pipeline's own checkout \(\/Users\/me\/data-pipeline\)/)
+  await elsewhere.stop()
+  assert.equal(launched.length, 1, 'no agent started for any of the refused ones')
+})
+
+test('send to the project in place: no mode sent takes the one chosen last; an agent at work in the checkout refuses it; the checkout is found however its path is spelled', async () => {
+  let state = 'done'
+  const launched: Record<string, unknown>[] = []
+  const results = {
+    'project.list': { projects: [{ ...PROJECTS.projects[0], path: '/Users/me/online-store/' }], truncated: false },
+    'workspace.list': () => ({ workspaces: [{ ...WORKSPACES.workspaces[1], status: { state, unread: false, terminalCount: 1, lastActivityAt: 3 } }], truncated: false }),
+    'workspace.create': () => ({ workspaceId: 'w-new' }),
+    'agent.launch': (params: Record<string, unknown>) => (launched.push(params), { terminalId: 'term-in-place' })
+  }
+  const t = await start({ runGit: fakeGit().run, results })
+  const { task } = await t.worker.request('tasks.add', { text: 'Fix the login bug @online-store' })
+  assert.equal((await t.worker.request('tasks.projectOffer', { id: task.id })).place?.checkout, 'main', 'a trailing slash on the project path')
+  await t.worker.request('tasks.sendToProject', { id: task.id, mode: 'branch', base: 'main' })
+  const { workspace } = await t.worker.request('tasks.sendToProject', { id: task.id })
+  assert.deepEqual([workspace.mode, workspace.base, launched.length], ['branch', 'main', 2], 'the menu before it knew: the mode and base chosen last')
+  state = 'working'
+  await assert.rejects(t.worker.request('tasks.sendToProject', { id: task.id, mode: 'branch' }), /^Error: An agent is at work in online-store's checkout \(main\); let it finish, or send the task in a new worktree\./)
+  assert.equal(launched.length, 2)
+  await t.stop()
+})
+
+test('the send menu asks where each Git project would work on a task', async () => {
+  const t = await start({ runGit: fakeGit({ heads: ['main'], remote: ['dev'] }).run })
+  const { task } = await t.worker.request('tasks.add', { text: 'Fix the login bug @online-store' })
+  const { places } = await t.worker.request('tasks.projectPlaces', { id: task.id })
+  assert.deepEqual(places, {
+    'online-store': { mode: 'worktree', bases: ['main', 'dev'], base: 'dev', basesRead: true, checkout: 'main', unavailable: null },
+    'data-pipeline': { mode: 'worktree', bases: ['main', 'dev'], base: 'dev', basesRead: true, checkout: null, unavailable: "Orca has no workspace for data-pipeline's own checkout" }
+  })
   await t.stop()
 })
 

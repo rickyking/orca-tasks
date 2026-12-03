@@ -376,6 +376,37 @@ const SET = (label: string, value: string | boolean) => `(() => {
   else { el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event('change')) }
 })()`
 
+test('the send-to-project form: Work in a new worktree or a new branch in the checkout, with its base; what was chosen last is where it starts', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
+  const { server, port } = await serve()
+  const browser = await Browser.open()
+  const button = (text: string) => `(() => { const b = [...document.querySelectorAll('.details button')].find((x) => x.textContent.includes(${JSON.stringify(text)})); if (!b) throw new Error('no button ' + ${JSON.stringify(text)}); b.click() })()`
+  const field = (label: string) => browser.eval<string | null>(`document.querySelector('.details [aria-label=${JSON.stringify(label)}]')?.value ?? null`)
+  const hint = () => browser.eval<string>(`document.querySelector('.details .bot-box .hint')?.textContent ?? ''`)
+  try {
+    await browser.load(`http://127.0.0.1:${port}/sidebar`, 380, 1100)
+    await browser.click(await browser.point('.row', 'Review the Q4 plan'))
+    await browser.eval(button('Send to the project…'))
+    await sleep(200)
+    // planning chose nothing yet: a new worktree, and no base to choose.
+    assert.deepEqual([await field('Work in'), await field('Base branch')], ['worktree', null])
+    assert.match(await hint(), /A new workspace \(a Git worktree and branch of planning\)/)
+    // A new branch in its checkout: the base is dev, main the other choice.
+    await browser.eval(SET('Work in', 'branch'))
+    await sleep(50)
+    assert.deepEqual([await field('Base branch'), await browser.eval(`[...document.querySelectorAll('.details [aria-label="Base branch"] option')].map((o) => o.value)`)], ['dev', ['main', 'dev']])
+    assert.match(await hint(), /starts in planning's checkout \(planning\), told to check it has no uncommitted changes \(and stop if it has\), then start a new branch off dev/)
+    await browser.eval(SET('Base branch', 'main'))
+    await browser.eval(button('Send to planning'))
+    await sleep(250)
+    assert.deepEqual((await browser.eval<Record<string, unknown>[]>(CALLS('tasks.sendToProject'))).at(-1), { id: 't-plan', agent: 'claude', notes: true, state: 'in-progress', open: false, by: 'panel', mode: 'branch', base: 'main' })
+    assert.match(await browser.eval<string>(`document.querySelector('.notice')?.textContent ?? ''`), /Started claude in planning's checkout \(planning\), to work on a new branch t-plan-ws off main\./)
+    assert.match(await browser.eval<string>(`document.querySelector('.details')?.textContent ?? ''`), /t-plan-ws off main in planning · claude/)
+  } finally {
+    await browser.close()
+    server.close()
+  }
+})
+
 test('the send form, every chat, Then, instruction and notes choice, sends what Orca takes; picking and merging', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
   const { server, port } = await serve()
   const browser = await Browser.open()
@@ -1017,6 +1048,7 @@ test('the send menu (▷): bots and projects in one click, without opening the t
   }
   const choices = () => browser.eval<string[]>(`[...document.querySelectorAll('.send-menu [data-send-to]')].map((b) => b.dataset.sendTo)`)
   const groups = () => browser.eval<string[]>(`[...document.querySelectorAll('.send-menu .menu-label')].map((x) => x.textContent)`)
+  const workIn = () => browser.eval<string[]>(`[...document.querySelectorAll('.send-menu [data-send-mode]')].map((b) => b.dataset.sendMode + ':' + b.getAttribute('aria-checked'))`)
   const focused = () => browser.eval<string | null>(`document.activeElement?.dataset.sendTo ?? (document.activeElement?.dataset.id ? 'row:' + document.activeElement.dataset.id : document.activeElement?.className ?? null)`)
   const open = () => browser.eval<boolean>(`!!document.querySelector('.send-menu')`)
   const pane = () => browser.eval<string | null>(`document.querySelector('.details .pane-title')?.value ?? null`)
@@ -1039,6 +1071,7 @@ test('the send menu (▷): bots and projects in one click, without opening the t
     assert.deepEqual(await groups(), ['Bots', 'Projects'])
     assert.deepEqual(await choices(), ['bot:Orca', 'project:planning', 'project:website', 'none'])
     assert.match(await browser.eval<string>(`document.querySelector('[data-send-to="project:planning"]').textContent`), /planningthis project/)
+    assert.deepEqual(await workIn(), ['worktree:true', 'branch:false'], 'Work in: what planning chose last, a new worktree')
     assert.equal(await focused(), 'bot:Orca', 'the keyboard starts on the first bot')
 
     // Arrows move, Esc closes and gives the keyboard back to the row; nothing was sent.
@@ -1064,11 +1097,25 @@ test('the send menu (▷): bots and projects in one click, without opening the t
     await sleep(300)
     assert.equal(await open(), false)
     assert.deepEqual((await browser.eval<unknown[]>(CALLS('tasks.projectOffer'))).at(-1), { id: 't-plan', project: 'website' })
-    assert.deepEqual((await browser.eval<unknown[]>(CALLS('tasks.sendToProject'))).at(-1), { id: 't-plan', agent: 'claude', notes: true, state: 'in-progress', open: false, by: 'panel', project: 'website' })
+    assert.deepEqual((await browser.eval<unknown[]>(CALLS('tasks.sendToProject'))).at(-1), { id: 't-plan', agent: 'claude', notes: true, state: 'in-progress', open: false, by: 'panel', project: 'website', mode: 'worktree' })
     assert.match(await notice(), /Started claude in a new workspace of website, t-plan-ws\. The task is In Progress\./)
     assert.equal((await task('t-plan')).state, 'in-progress')
     assert.equal(await pane(), null, 'still not opened')
     assert.equal(await focused(), 'row:t-plan', 'the keyboard is back on the row')
+
+    // Work in: a new branch in its checkout. Each project is listed once per base branch, the one
+    // it starts at first (dev, else main); the menu stays open. A click sends with that base.
+    await sendButton('t-pack')
+    await browser.click(await browser.point('.send-menu [data-send-mode="branch"]', '', true))
+    await sleep(100)
+    assert.equal(await open(), true, 'choosing Work in keeps the menu open')
+    assert.deepEqual(await workIn(), ['worktree:false', 'branch:true'])
+    assert.deepEqual(await choices(), ['bot:Orca', 'project:planning@dev', 'project:planning@main', 'project:website@main', 'none'])
+    assert.match(await browser.eval<string>(`document.querySelector('[data-send-to="project:planning@dev"]').textContent`), /planningoff dev/)
+    await browser.click(await browser.point('.send-menu [data-send-to="project:planning@main"]', '', true))
+    await sleep(300)
+    assert.deepEqual((await browser.eval<unknown[]>(CALLS('tasks.sendToProject'))).at(-1), { id: 't-pack', agent: 'claude', notes: true, state: 'in-progress', open: false, by: 'panel', project: 'planning', mode: 'branch', base: 'main' })
+    assert.match(await notice(), /Started claude in planning's checkout \(planning\), to work on a new branch t-pack-ws off main\./)
 
     // A click picks: a bot, to its Home Chat as a handoff, then In Progress.
     await sendButton('t-alice')
@@ -1098,13 +1145,16 @@ test('the send menu (▷): bots and projects in one click, without opening the t
     assert.equal((await task('t-alice')).state, 'in-progress')
 
     // The board's cards, from demo data: the project's bot first, then Orca; the task's project
-    // first. Dark too.
+    // first. online-store chose a branch in place last time, so Work in starts there: its bases,
+    // dev first; docs-site has only main; mobile-app has no checkout in Orca. Dark too.
     await browser.load(`${base}/board?demo&theme=dark`, 1280, 800)
     await browser.eval(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'Board').click()`)
     await sleep(200)
     await sendButton('t-round01')
     await sleep(100)
-    assert.deepEqual(await choices(), ['bot:online-store', 'bot:Orca', 'bot:docs-site', 'project:online-store', 'project:docs-site', 'project:mobile-app', 'none'])
+    assert.deepEqual(await choices(), ['bot:online-store', 'bot:Orca', 'bot:docs-site', 'project:online-store@dev', 'project:online-store@main', 'project:docs-site@main', 'project:mobile-app', 'none'])
+    assert.deepEqual(await workIn(), ['worktree:false', 'branch:true'])
+    assert.equal(await browser.eval(`document.querySelector('[data-send-to="project:mobile-app"]').disabled`), true, 'no checkout: no branch in place')
     assert.equal(await pane(), null)
     await browser.shot('board-send-menu')
     await key('Escape')
@@ -2276,6 +2326,13 @@ test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome foun
       await browser.eval(`document.querySelector('.bot-box').scrollIntoView({ block: 'end' })`)
       await sleep(100)
       await save(`send-${theme}`)
+      // Send to the project, from the details: online-store chose a branch in place last time.
+      await clickButton('.details', 'Cancel')
+      await clickButton('.details', 'Send to the project')
+      await sleep(400)
+      await browser.eval(`document.querySelector('.bot-box').scrollIntoView({ block: 'end' })`)
+      await sleep(100)
+      await save(`send-project-${theme}`)
       // The sidebar panel.
       await browser.load(`${base}/sidebar?demo&theme=${theme}`, 380, 800)
       await sleep(300)
