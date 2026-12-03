@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.9.6
+
+**⌘Z on the list and the board**
+
+Updating does not ask you to approve the plugin again: the manifest changes only its version. The
+task file keeps its format; the history is a file of its own, `list-history.json`, which 0.9.5
+leaves alone.
+
+- **One change at a time.** ⌘Z on macOS, Ctrl+Z elsewhere, takes back the last change made from a
+  task's status menu or quick triage: its status, priority, start or due day, Done or reopen
+  (also from the row's tick, the hover icons and the keys X, P, C, 1 2 3 4 0, S and D). The task
+  goes back exactly as it was. Press it again to step further back.
+- **Redo.** ⇧⌘Z, Ctrl+Shift+Z or Ctrl+Y takes it again; any new change drops what Redo had.
+- **Never over another change.** ⌘Z puts the task back through the store, under its lock, only
+  while it is as that change left it. A task changed since (by hand, an agent, another panel) is
+  left as it is, the step is dropped, and the notice says so. Only the fields the change touched
+  go back, so a drag's new place stays. A ⌘Z pressed while a change is still being saved waits
+  for it.
+- **A notice** after each undo or redo ("Undid: Priority high on "Pay the invoice"."), with Redo
+  (or Undo). The keys are listed under ? and in the README and the reference.
+- **Shared and kept.** The worker keeps the history (the last 50 each way) in
+  `list-history.json`, so the sidebar, the board and the floating workspace share it and it
+  outlasts the panel and Orca.
+- **Where it does not act.** In a text field ⌘Z is the field's own undo; in the Triage with AI
+  review it is the review's; and not over Statuses, a menu, the shortcuts or a form. Edits in the
+  details pane, drags and sends are not steps.
+- Tests: the history's rules and file, the store putting a task back only while unchanged, the
+  worker stepping back and forth with a task changed since, the keys, and in Chrome the whole of
+  it in the sidebar, after coming back and on the board.
+
 ## 0.9.5
 
 **A new icon**

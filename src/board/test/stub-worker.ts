@@ -7,6 +7,7 @@ import { mergeTasks } from '../../core/merge.ts'
 import { dropOrder } from '../../core/sections.ts'
 import { jsonProblem } from '../../core/send-input.ts'
 import { applyStatusOp, DEFAULT_STATUSES, type StatusOp } from '../../core/statuses.ts'
+import { emptyHistory, nextStep, putBack, readHistory, recorded, stepped, type ListHistory } from '../../core/list-history.ts'
 import { currentStatus, keepTriageEntry, makeTask, patchTask, restateTask, restoreEntries } from '../../core/tasks.ts'
 import { appliedPatch, emptyReview, markApplied, markRestored, patchReview, redoPatch, reviewOf, triageNote, undoPatch, withTriageNote, type ReviewPatch, type TriageItem, type TriageResult, type TriageReview } from '../../core/triage-view.ts'
 import type { LastTriage, StatusDef, Task, TaskPatch } from '../../core/types.ts'
@@ -73,14 +74,34 @@ const stamp = () => new Date(now.getTime() + (tick += 1) * 1000)
 const KEEP = new URLSearchParams(location.search).has('keep')
 const KEPT = 'agent-tasks-stub-worker'
 function keep(): void {
-  if (KEEP) sessionStorage.setItem(KEPT, JSON.stringify({ tasks, lastTriage, triageFile, triageRunning, tick }))
+  if (KEEP) sessionStorage.setItem(KEPT, JSON.stringify({ tasks, lastTriage, triageFile, triageRunning, tick, listHistory }))
 }
+/** The list's ⌘Z history, as the worker keeps it in list-history.json. */
+let listHistory: ListHistory = emptyHistory()
 if (KEEP) {
-  const kept = JSON.parse(sessionStorage.getItem(KEPT) ?? 'null') as { tasks: Task[]; lastTriage: typeof lastTriage; triageFile: TriageResult | null; triageRunning: typeof triageRunning; tick: number } | null
+  const kept = JSON.parse(sessionStorage.getItem(KEPT) ?? 'null') as { tasks: Task[]; lastTriage: typeof lastTriage; triageFile: TriageResult | null; triageRunning: typeof triageRunning; tick: number; listHistory?: unknown } | null
   if (kept) {
     tasks.splice(0, tasks.length, ...kept.tasks)
     ;({ lastTriage, triageFile, triageRunning, tick } = kept)
+    listHistory = readHistory(kept.listHistory)
   }
+}
+
+/** As the worker: a change named `undo` is kept for ⌘Z with the task before and after. */
+function keepStep(undo: string | undefined, before: Task, after: Task): void {
+  if (undo) listHistory = recorded(listHistory, { label: undo, before, after })
+}
+
+/** As the worker's tasks.stepList. */
+function stepList(way: 'undo' | 'redo', expect?: string): { label: string | null; reason: string | null } {
+  const next = nextStep(listHistory, way)
+  if (!next) return { label: null, reason: null }
+  if (expect !== undefined && expect !== next.step.label) return { label: expect, reason: 'other changes came after it' }
+  const reason = putBack(tasks, next.copy, next.expect, next.fields)
+  listHistory = stepped(listHistory, way, next.step, reason === null)
+  keep()
+  if (!reason) changed()
+  return { label: next.step.label, reason }
 }
 
 /** Waits for the run going to answer (or to be cancelled), then keeps it with its review open. */
@@ -220,19 +241,29 @@ const handlers: Record<string, (input: never) => unknown> = {
     if (input.set) uiState[input.surface] = input.set
     return { state: uiState[input.surface] ?? null }
   },
-  'tasks.update': (input: { id: string; patch: TaskPatch }) => {
+  'tasks.update': (input: { id: string; patch: TaskPatch; undo?: string }) => {
     const at = find(input.id)
+    const before = tasks[at]
     tasks[at] = patchTask(tasks[at], input.patch, stamp(), [], statuses)
+    keepStep(input.undo, before, tasks[at])
     keep()
     changed()
     return { task: tasks[at] }
   },
-  'tasks.setDone': (input: { id: string; done: boolean }) => {
+  'tasks.setDone': (input: { id: string; done: boolean; undo?: string }) => {
     const at = find(input.id)
-    tasks[at] = patchTask(tasks[at], { done_at: input.done ? now.toISOString() : null }, now, [], statuses)
+    const before = tasks[at]
+    // As the store: nothing to do (done already, or open already) writes nothing and keeps no step.
+    const closed = currentStatus(before, statuses).kind === 'done' || currentStatus(before, statuses).kind === 'cancelled'
+    if (input.done ? before.done_at : !closed) return { task: before }
+    const when = stamp()
+    tasks[at] = patchTask(tasks[at], { done_at: input.done ? when.toISOString() : null }, when, [], statuses)
+    keepStep(input.undo, before, tasks[at])
+    keep()
     changed()
     return { task: tasks[at] }
   },
+  'tasks.stepList': (input: { way: 'undo' | 'redo'; expect?: string }) => stepList(input.way, input.expect),
   // What TaskStore.move does, without the file.
   'tasks.move': (input: { id: string; state: string | null; order: string[] }) => {
     const at = find(input.id)

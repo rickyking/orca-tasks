@@ -31,6 +31,7 @@ import { botSendArgs, checkBotSend, checkProjectSend, initialChat, rememberedCha
 import { projectPrompt, projectTarget, workspaceName, workspaceStatus, type WorkspaceStatus } from './core/project-send.ts'
 import type { MergeChoices } from './core/merge.ts'
 import { agentFromEnv, dismissSuggestion, SuggestError, suggestMerges, type SuggestResult } from './core/suggest.ts'
+import { nextStep, recorded, stepped, type ListHistory } from './core/list-history.ts'
 import { appliedPatch, changeReview, emptyReview, markApplied, markRestored, readTriage, redoPatch, reviewOf, undoPatch, saveTriage, suggestTriage, TRIAGE_FILE, triageStatus, type TriageResult } from './core/ai-triage.ts'
 import { normalizeStatuses } from './core/statuses.ts'
 import { botChatStatus, botChoices, defaultBot, defaultRunOrca, findHandoffChat, listBotChats, listBots, type BotChat, type BotStatus, type RunOrca } from './core/bots.ts'
@@ -39,7 +40,7 @@ import { writeProjectsCache } from './core/orca-projects.ts'
 import { checkNavLog, NAV_LOG_PER_MINUTE, NAV_LOG_SETTING, navLine, navStartLine } from './core/nav-log.ts'
 import type { BotOffer, ProjectOffer, ProjectPrefs, SendPrefs, TaskPaths, TriageRunning } from './protocol.ts'
 
-export const VERSION = '0.9.5'
+export const VERSION = '0.9.6'
 const TICK_MS = 2_000
 const STATUS_ITEM = 'today'
 const SIMPLE_TODO_SETTING = 'takeSimpleTodoInbox'
@@ -68,7 +69,7 @@ export const BOARD_FILE = `${BOARD_TAB_NAME}${BOARD_EXTENSION}`
 
 /** The CLI's own files, copied beside the data so the installed command keeps working when the
  *  plugin's folder moves on an update. Paths are relative to this file's folder. */
-const CLI_FILES = ['cli-bin.ts', 'cli.ts', 'core/bots.ts', 'core/checklist.ts', 'core/dates.ts', 'core/line.ts', 'core/merge.ts', 'core/orca-projects.ts', 'core/order.ts', 'core/project-send.ts', 'core/projects.ts', 'core/sections.ts', 'core/statuses.ts', 'core/store.ts', 'core/suggest.ts', 'core/ai-triage.ts', 'core/triage-view.ts', 'core/tasks.ts', 'core/types.ts', 'core/workspace-cli.ts']
+const CLI_FILES = ['cli-bin.ts', 'cli.ts', 'core/bots.ts', 'core/checklist.ts', 'core/dates.ts', 'core/json-file.ts', 'core/line.ts', 'core/list-history.ts', 'core/merge.ts', 'core/orca-projects.ts', 'core/order.ts', 'core/project-send.ts', 'core/projects.ts', 'core/sections.ts', 'core/statuses.ts', 'core/store.ts', 'core/suggest.ts', 'core/ai-triage.ts', 'core/triage-view.ts', 'core/tasks.ts', 'core/types.ts', 'core/workspace-cli.ts']
 
 /** The capabilities sending a task to its project needs, as the manifest names them. */
 export const PROJECT_SEND_CAPABILITIES = ['workspace:create', 'agent:launch'] as const
@@ -434,10 +435,71 @@ export function createWorker(options: WorkerOptions = {}) {
       return { task }
     })
 
-    orca.panels.handle('tasks.update', async ({ id, patch }) => {
-      const task = await store.update(id, patch)
+    // ⌘Z on the list: a change from a task's status menu or quick triage comes with `undo` (what it
+    // is called), and is kept with the task as it was before and after (list-history.ts), one step
+    // at a time, in list-history.json for every surface. The worker holds it (read from the file
+    // once) and writes it behind each change; steps are taken in turn.
+    let listChain: Promise<unknown> = Promise.resolve()
+    let listHistory: ListHistory | null = null
+    const onListHistory = <T>(work: (history: ListHistory) => Promise<{ history: ListHistory; answer: T }>): Promise<T> => {
+      const next = listChain.then(async () => {
+        const { history, answer } = await work((listHistory ??= await store.readListHistory()))
+        if (history !== listHistory) {
+          // The worker's copy is the history; a file that cannot be written does not undo a step.
+          listHistory = history
+          await store.saveListHistory(history).catch((error: unknown) => orca.log(`list history: not saved: ${errorText(error)}`))
+        }
+        return answer
+      })
+      listChain = next.catch(() => undefined)
+      return next
+    }
+    /**
+     * Makes a change named `undo` (none: not a step) through `change`, which tells the task before
+     * and after once it is saved. Its place in the history is taken before the change starts, so a
+     * ⌘Z sent right after it waits for it; a change that fails keeps nothing. The answer does not
+     * wait for the history's file.
+     */
+    const withStep = async (label: unknown, change: (changed: (before: Task, after: Task) => void) => Promise<Task>): Promise<Task> => {
+      if (typeof label !== 'string' || !label) return change(() => undefined)
+      let saved: (step: [Task, Task] | null) => void = () => undefined
+      const step = new Promise<[Task, Task] | null>((resolve) => (saved = resolve))
+      void onListHistory(async (history) => {
+        const made = await step
+        return { history: made ? recorded(history, { label, before: made[0], after: made[1] }) : history, answer: null }
+      }).catch(() => null)
+      let made: [Task, Task] | null = null
+      try {
+        const task = await change((before, after) => (made = [before, after]))
+        saved(made)
+        return task
+      } catch (error) {
+        saved(null)
+        throw error
+      }
+    }
+
+    orca.panels.handle('tasks.update', async ({ id, patch, undo }) => {
+      const task = await withStep(undo, (changed) => store.update(id, patch, changed))
       await refresh()
       return { task }
+    })
+
+    // ⌘Z (`undo`) and ⇧⌘Z (`redo`) on the list: the step's task put back through the store, only
+    // while it is as the step left it; else the step is dropped and the answer says why.
+    // `expect`: the step the notice's button names; when another change came first, nothing is
+    // taken and the answer says so.
+    orca.panels.handle('tasks.stepList', async ({ way, expect }) => {
+      if (way !== 'undo' && way !== 'redo') throw invalid('Step: undo or redo.')
+      const answer = await onListHistory<{ label: string | null; reason: string | null }>(async (history) => {
+        const next = nextStep(history, way)
+        if (!next) return { history, answer: { label: null, reason: null } }
+        if (typeof expect === 'string' && expect !== next.step.label) return { history, answer: { label: expect, reason: 'other changes came after it' } }
+        const { reason } = await store.putBackTask(next.copy, next.expect, next.fields)
+        return { history: stepped(history, way, next.step, reason === null), answer: { label: next.step.label, reason } }
+      })
+      if (answer.label && !answer.reason) await refresh()
+      return answer
     })
 
     orca.panels.handle('tasks.move', async ({ id, state, order }) => {
@@ -486,8 +548,8 @@ export function createWorker(options: WorkerOptions = {}) {
       return { state: state && typeof state === 'object' ? state : null }
     })
 
-    orca.panels.handle('tasks.setDone', async ({ id, done }) => {
-      const task = await store.setDone(id, done)
+    orca.panels.handle('tasks.setDone', async ({ id, done, undo }) => {
+      const task = await withStep(undo, (changed) => store.setDone(id, done, undefined, changed))
       await refresh()
       return { task }
     })

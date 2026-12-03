@@ -2,7 +2,8 @@
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { execFile } from 'node:child_process'
+import { dirname, join } from 'node:path'
 import type { OrcaRun } from './core/bots.ts'
 import { TaskStore } from './core/store.ts'
 import { botSendInput } from './core/send-input.ts'
@@ -158,6 +159,20 @@ test('installs a working CLI for agents beside the data', async () => {
   const script = await readFile(paths.cli ?? '', 'utf8')
   assert.ok(script.startsWith('#!/bin/sh'))
   for (const file of ['store.ts', 'bots.ts', 'checklist.ts', 'statuses.ts']) assert.ok((await stat(join(t.home, 'cli', VERSION, 'core', file))).isFile())
+  // Every module the copied CLI imports was copied with it: it runs on its own.
+  const lib = join(t.home, 'cli', VERSION)
+  const seen = new Set<string>()
+  const walk = async (file: string): Promise<void> => {
+    if (seen.has(file)) return
+    seen.add(file)
+    const text = await readFile(file, 'utf8').catch(() => assert.fail(`the installed CLI lacks ${file.slice(lib.length + 1)}`))
+    for (const [, spec] of text.matchAll(/^import[^'"]*['"](\.{1,2}\/[^'"]+)['"]/gm)) await walk(join(dirname(file), spec))
+  }
+  await walk(join(lib, 'cli-bin.ts'))
+  assert.ok(seen.size > 10)
+  const ran = await new Promise<{ code: number; out: string }>((resolve) => execFile(paths.cli ?? '', ['list', '--json'], { env: { ...process.env, ORCA_TASKS_HOME: t.home } }, (error, out) => resolve({ code: error ? 1 : 0, out })))
+  assert.equal(ran.code, 0, 'the installed CLI runs')
+  assert.ok(Array.isArray(JSON.parse(ran.out).tasks))
   await t.stop()
 })
 
@@ -851,6 +866,51 @@ test('AI triage comes back: the run goes on without its panel, a panel that come
   assert.equal((await t.worker.request('tasks.triageState')).last?.run, followed.run, 'the cancelled run is not kept')
   await t.stop()
   await rm(agentDir, { recursive: true, force: true })
+})
+
+test('⌘Z on the list: a change from the status menu is kept with its task before and after, taken back and again one at a time, never over a task changed since, for every surface', async () => {
+  // A clock that moves, so each change has its own updated_at.
+  let tick = 0
+  const t = await start({ now: () => new Date(Date.UTC(2026, 11, 1, 10, 0, (tick += 1))) })
+  const a = (await t.worker.request('tasks.add', { text: 'Pay the hosting invoice' })).task
+  const b = (await t.worker.request('tasks.add', { text: 'Send the slides to Ana' })).task
+  const get = async (id: string) => (await t.worker.request('tasks.list')).tasks.find((x) => x.id === id)
+  await t.worker.request('tasks.update', { id: a.id, patch: { priority: 'high' }, undo: 'Priority high on "Pay the hosting invoice"' })
+  await t.worker.request('tasks.update', { id: b.id, patch: { start: '2026-12-07' }, undo: 'Start Mon 2026-12-07 on "Send the slides to Ana"' })
+  await t.worker.request('tasks.setDone', { id: a.id, done: true, undo: 'Done on "Pay the hosting invoice"' })
+  // An edit in the details (no `undo`) is not a step.
+  await t.worker.request('tasks.update', { id: b.id, patch: { tags: ['slides'] } })
+  // The last first.
+  assert.deepEqual(await t.worker.request('tasks.stepList', { way: 'undo' }), { label: 'Done on "Pay the hosting invoice"', reason: null })
+  assert.equal((await get(a.id))?.state, 'todo')
+  assert.equal((await get(a.id))?.priority, 'high', 'only that step')
+  // b changed after its step (the tags): left as it is, and the step is dropped.
+  assert.deepEqual(await t.worker.request('tasks.stepList', { way: 'undo' }), { label: 'Start Mon 2026-12-07 on "Send the slides to Ana"', reason: 'it changed since' })
+  assert.equal((await get(b.id))?.start, '2026-12-07')
+  assert.deepEqual(await t.worker.request('tasks.stepList', { way: 'undo' }), { label: 'Priority high on "Pay the hosting invoice"', reason: null })
+  assert.deepEqual(await get(a.id), a, 'exactly as it was added')
+  assert.deepEqual(await t.worker.request('tasks.stepList', { way: 'undo' }), { label: null, reason: null }, 'nothing left')
+  // ⇧⌘Z: the last taken back first.
+  assert.deepEqual(await t.worker.request('tasks.stepList', { way: 'redo' }), { label: 'Priority high on "Pay the hosting invoice"', reason: null })
+  assert.equal((await get(a.id))?.priority, 'high')
+  assert.deepEqual(await t.worker.request('tasks.stepList', { way: 'redo' }), { label: 'Done on "Pay the hosting invoice"', reason: null })
+  assert.equal((await get(a.id))?.state, 'done')
+  // The notice's button names its step: when another change came first, nothing is taken.
+  await t.worker.request('tasks.update', { id: b.id, patch: { priority: 'low' }, undo: 'Priority low on "Send the slides to Ana"' })
+  assert.deepEqual(await t.worker.request('tasks.stepList', { way: 'undo', expect: 'Done on "Pay the hosting invoice"' }), { label: 'Done on "Pay the hosting invoice"', reason: 'other changes came after it' })
+  assert.equal((await get(b.id))?.priority, 'low')
+  // A ⌘Z sent with the change still going waits for it, and takes it back.
+  const going = t.worker.request('tasks.update', { id: b.id, patch: { priority: 'urgent' }, undo: 'Priority urgent on "Send the slides to Ana"' })
+  const back = t.worker.request('tasks.stepList', { way: 'undo' })
+  await going
+  assert.deepEqual(await back, { label: 'Priority urgent on "Send the slides to Ana"', reason: null })
+  assert.equal((await get(b.id))?.priority, 'low')
+  await t.worker.request('tasks.stepList', { way: 'undo' })
+  await t.worker.request('tasks.stepList', { way: 'redo' })
+  // Kept in the tasks folder: another surface, or the worker started again, reads the same.
+  const kept = JSON.parse(await readFile(join(t.home, 'list-history.json'), 'utf8'))
+  assert.deepEqual(kept.undo.map((s: { label: string }) => s.label), ['Priority high on "Pay the hosting invoice"', 'Done on "Pay the hosting invoice"', 'Priority low on "Send the slides to Ana"'])
+  await t.stop()
 })
 
 test('⌘Z in the review: each action taken back one at a time (Accept all shown as one), redone, the history kept beside the run for every surface', async () => {

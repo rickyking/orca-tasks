@@ -192,7 +192,7 @@ const state = {
   lastTriage: null as TriageResult | null,
   /** `step`: the notice offers Undo or Redo of the review action `stepOf` names, while it is still
    *  the one that would be taken. */
-  notice: null as { text: string; error: boolean; undoMerge?: boolean; draft?: boolean; step?: 'undo' | 'redo'; stepOf?: string } | null,
+  notice: null as { text: string; error: boolean; undoMerge?: boolean; draft?: boolean; step?: 'undo' | 'redo'; stepOf?: string; listStep?: 'undo' | 'redo'; listStepOf?: string } | null,
   /** What the details pane shows now, so typing there is not redrawn under the cursor. */
   detailsKey: '',
   byProject: saved.byProject,
@@ -332,24 +332,41 @@ async function act(work: () => Promise<unknown>, done?: string): Promise<void> {
   await load()
 }
 
-function patch(task: Task, fields: TaskPatch): Promise<void> {
-  return act(() => request('tasks.update', { id: task.id, patch: fields }))
+/** What a change from the status menu or quick triage is called for ⌘Z: `Priority high on "Pay
+ *  the invoice"`. */
+function stepLabel(what: string, task: Task): string {
+  return `${what} on "${task.title}"`
 }
 
-function setDone(task: Task, done: boolean): Promise<void> {
-  return act(() => request('tasks.setDone', { id: task.id, done }))
+/** Saves a change to the task. `undo`: what it is called, when it comes from the status menu or
+ *  quick triage, so ⌘Z on the list can take it back (the worker keeps it, list-history.ts). */
+function patch(task: Task, fields: TaskPatch, undo?: string): Promise<void> {
+  if (undo) forgetStepButton()
+  return act(() => request('tasks.update', { id: task.id, patch: fields, undo }))
+}
+
+/** A new change: the notice's Undo or Redo of the list's step would not take that step any more. */
+function forgetStepButton(): void {
+  if (state.notice?.listStep) state.notice = null
+}
+
+/** Done, or reopened; `undoable` when it comes from the status menu, a key or the row's tick. */
+function setDone(task: Task, done: boolean, undoable = false): Promise<void> {
+  if (undoable) forgetStepButton()
+  return act(() => request('tasks.setDone', { id: task.id, done, undo: undoable ? stepLabel(done ? 'Done' : 'Reopen', task) : undefined }))
 }
 
 /** A change from the triage menu or its keys: shown at once, then saved through `tasks.update`
- *  like any edit in the details pane. Only fields a task carries as they are (priority, days). */
-function quickPatch(task: Task, fields: TaskPatch): Promise<void> {
+ *  like any edit in the details pane, and kept for ⌘Z as `undo`. Only fields a task carries as
+ *  they are (priority, days). */
+function quickPatch(task: Task, fields: TaskPatch, undo: string): Promise<void> {
   state.tasks = state.tasks.map((t) => (t.id === task.id ? ({ ...t, ...fields } as Task) : t))
   render(true)
-  return patch(task, fields)
+  return patch(task, fields, undo)
 }
 
 function setPriority(task: Task, priority: Priority): Promise<void> {
-  return task.priority === priority ? Promise.resolve() : quickPatch(task, { priority })
+  return task.priority === priority ? Promise.resolve() : quickPatch(task, { priority }, stepLabel(`Priority ${priority}`, task))
 }
 
 /** Sets or clears (null) the task's start or due day; a start after the due is refused here with
@@ -362,17 +379,18 @@ function setDay(task: Task, field: DateField, day: string | null): Promise<void>
     render()
     return Promise.resolve()
   }
-  return quickPatch(task, datePatch(field, day, task))
+  const what = day ? `${field === 'start' ? 'Start' : 'Due'} ${dayWithWeekday(day)}` : field === 'start' ? 'No start' : 'No due day'
+  return quickPatch(task, datePatch(field, day, task), stepLabel(what, task))
 }
 
 /** X, P and C on a task: Done or reopened; Pending or Cancelled, or back to the first open status. */
 function statusKey(task: Task, kind: 'done' | 'hold' | 'cancelled'): void {
   if (kind === 'done') {
-    void setDone(task, !isClosed(task))
+    void setDone(task, !isClosed(task), true)
     return
   }
   const to = statusKeyTarget(state.statuses, currentStatus(task, state.statuses).id, kind)
-  if (to) void moveTo(task, to.id)
+  if (to) void moveTo(task, to.id, true)
   else {
     state.notice = { text: kind === 'hold' ? 'You have no on-hold status to move it to.' : 'You have no cancelled status to move it to. Add one in Statuses.', error: false }
     render()
@@ -380,8 +398,9 @@ function statusKey(task: Task, kind: 'done' | 'hold' | 'cancelled'): void {
 }
 
 /** Moves a task to another status (the status menu or the Status field). It shows there at once,
- *  first in its section; the worker's answer and the reload confirm it. */
-async function moveTo(task: Task, target: string): Promise<void> {
+ *  first in its section; the worker's answer and the reload confirm it. `undoable`: from the
+ *  status menu, its keys or the quick actions, so ⌘Z on the list can take it back. */
+async function moveTo(task: Task, target: string, undoable = false): Promise<void> {
   const def = statusOf(target)
   if (!def || currentStatus(task, state.statuses).id === target) return
   state.tasks = state.tasks.map((t) => {
@@ -391,7 +410,7 @@ async function moveTo(task: Task, target: string): Promise<void> {
     return next
   })
   render(true)
-  await patch(task, { state: target })
+  await patch(task, { state: target }, undoable ? stepLabel(def.name, task) : undefined)
 }
 
 /** A dragged task dropped into status `target`, before the task `before` (null: at the end). */
@@ -1023,6 +1042,9 @@ function render(forceDetails = false): void {
           state.notice.step && state.notice.stepOf !== undefined && (state.notice.step === 'redo' ? state.aiTriage?.result?.review?.redo : state.aiTriage?.result?.review?.history)?.at(-1)?.label === state.notice.stepOf
             ? h('button', { class: 'btn sm', onclick: () => void stepReview(state.aiTriage as TriageView, state.notice?.step === 'redo' ? 'redo' : 'undo') }, state.notice.step === 'redo' ? 'Redo' : 'Undo', kbd(state.notice.step === 'redo' ? REDO_KEY : UNDO_KEY))
             : null,
+          state.notice.listStep && !state.aiTriage
+            ? h('button', { class: 'btn sm', onclick: () => void stepList(state.notice?.listStep === 'redo' ? 'redo' : 'undo', state.notice?.listStepOf) }, state.notice.listStep === 'redo' ? 'Redo' : 'Undo', kbd(state.notice.listStep === 'redo' ? REDO_KEY : UNDO_KEY))
+            : null,
           h('button', { class: 'btn ghost sm icon-only', 'aria-label': 'Dismiss', onclick: () => ((state.notice = null), render()) }, icon('close'))
         )
       : null,
@@ -1157,7 +1179,7 @@ function tick(task: Task): HTMLElement {
       title: closed ? 'Reopen (X)' : 'Done (X)',
       onclick: (e: Event) => {
         e.stopPropagation()
-        void setDone(task, !closed)
+        void setDone(task, !closed, true)
       }
     },
     task.done_at ? icon('check', 11) : closed ? icon('close', 11) : null
@@ -1411,7 +1433,7 @@ function triageContent(task: Task, armedField: DateField | null): HTMLElement[] 
         role: 'menuitemradio',
         'aria-checked': String(def.id === current),
         'data-choice': `status:${def.id}`,
-        onclick: stop((saved) => void moveTo(saved, def.id))
+        onclick: stop((saved) => void moveTo(saved, def.id, true))
       },
       h('span', { class: cx('dot', `c-${def.color}`) }),
       h('span', { class: 'menu-name' }, def.name),
@@ -1671,7 +1693,7 @@ function quickActions(task: Task, room: number): HTMLElement {
               'data-status': def.id,
               onclick: (e: Event) => {
                 e.stopPropagation()
-                void moveTo(task, def.id)
+                void moveTo(task, def.id, true)
               }
             },
             icon(quickIcon(def, inProgress), 14)
@@ -1714,7 +1736,7 @@ function openMoreMenu(task: Task, anchor: HTMLElement, more: readonly StatusDef[
   const open = !isClosed(task)
   const items = [
     item('Open', () => select(task.id)),
-    ...more.map((def) => item(`Move to ${def.name}`, () => void moveTo(task, def.id), h('span', { class: cx('dot', `c-${def.color}`) }))),
+    ...more.map((def) => item(`Move to ${def.name}`, () => void moveTo(task, def.id, true), h('span', { class: cx('dot', `c-${def.color}`) }))),
     open
       ? item('Send to a bot…', () => {
           select(task.id)
@@ -3148,6 +3170,23 @@ function rowChanges(view: TriageView, s: TriageSuggestion): TriageChanges {
 /** A row to apply: its changes, Done, or Delete (the store's TriageItem, for the row's task). */
 type ApplyRow = { s: TriageSuggestion } & (TriageItem extends infer T ? (T extends unknown ? Omit<T, 'id' | 'based_on'> : never) : never)
 
+/** ⌘Z (`undo`) or ⇧⌘Z (`redo`) on the list: the worker takes back the last change made from the
+ *  status menu or quick triage, or takes it again, while its task is as that change left it; the
+ *  notice says what, with the other. */
+async function stepList(way: 'undo' | 'redo', expect?: string): Promise<void> {
+  try {
+    const { label, reason } = await request('tasks.stepList', { way, expect })
+    state.notice = !label
+      ? { text: `Nothing to ${way} on the list.`, error: false }
+      : reason
+        ? { text: `Could not ${way} ${label}: ${reason}, so it is left as it is.`, error: true }
+        : { text: `${way === 'undo' ? 'Undid' : 'Redid'}: ${label}.`, error: false, listStep: way === 'undo' ? 'redo' : 'undo', listStepOf: label }
+  } catch (error) {
+    state.notice = { text: message(error), error: true }
+  }
+  await load()
+}
+
 /** What Accept all shown is called in the review's history (also with one row shown). */
 function acceptAllLabel(count: number): string {
   return `Accept all shown (${count} task${count === 1 ? '' : 's'})`
@@ -3814,6 +3853,7 @@ function run(action: KeyAction, step?: TriageStep, review?: ReviewStep): void {
     case 'undo-step':
     case 'redo-step':
       if (state.aiTriage) void stepReview(state.aiTriage, action === 'undo-step' ? 'undo' : 'redo')
+      else void stepList(action === 'undo-step' ? 'undo' : 'redo')
       break
     case 'clear-picked':
       state.picked = []

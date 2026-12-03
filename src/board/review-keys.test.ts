@@ -161,7 +161,7 @@ test('⌘Z and Ctrl+Z undo a review action, ⇧⌘Z, Ctrl+Shift+Z and Ctrl+Y red
   assert.equal(act('z', { meta: true }, { review: { ...ROWS, asking: 'undo' } }).action, 'none', 'a question waits for its answer')
   assert.equal(act('z', { meta: true }, { review: { ...ROWS, confirming: true }, confirming: true }).action, 'none')
   assert.equal(act('z', { meta: true }, { review: null }).action, 'none', 'not while the focus is in the details beside the review')
-  assert.equal(act('z', { meta: true }, { triage: false, review: null }).action, 'none', 'no review shown: the list has no ⌘Z')
+  assert.equal(act('z', { meta: true }, { triage: false, review: null }).action, 'undo-step', 'no review shown: the list\'s own ⌘Z (since 0.9.6)')
   assert.ok(reviewShortcutList().some(([k]) => k.startsWith('⌘Z')) && reviewShortcutList().some(([k]) => k.startsWith('⇧⌘Z')), 'listed under ?')
 })
 
@@ -170,4 +170,17 @@ test('the undo chord reads the letter typed (QWERTZ, AZERTY), and waits under th
   assert.equal(act('z', { ctrl: true, code: 'KeyY' }).action, 'undo-step', 'QWERTZ: Ctrl+Z undoes')
   assert.equal(act('w', { ctrl: true, code: 'KeyZ' }).action, 'none', 'AZERTY: Ctrl+W is not an undo')
   for (const on of [{ help: true }, { form: 'merge' as const }, { suggestions: true }]) assert.equal(act('z', { meta: true }, on).action, 'none', JSON.stringify(on))
+})
+
+test('⌘Z on the list and the board: the status menu\'s changes, never in a field, not over Statuses or a review', () => {
+  const list = { triage: false, review: null }
+  assert.equal(act('z', { meta: true, target: 'task' }, list).action, 'undo-step')
+  assert.equal(act('z', { ctrl: true, target: 'page' }, list).action, 'undo-step')
+  assert.equal(act('z', { meta: true, shift: true }, list).action, 'redo-step')
+  assert.equal(act('y', { ctrl: true }, list).action, 'redo-step')
+  for (const field of ['box', 'details', 'form', 'other'] as const) assert.equal(act('z', { meta: true, target: 'field', field }, list).action, 'none', `in a ${field} field: its text undo`)
+  assert.equal(act('z', { meta: true }, { ...list, settings: true }).action, 'none', 'not over Statuses')
+  assert.equal(act('z', { meta: true }, { ...list, menu: true }).action, 'none', 'not over a menu')
+  assert.equal(act('z', { meta: true }, { triage: true, review: null }).action, 'none', 'a review shown but not taking the keys: neither undo')
+  assert.ok(shortcutList(false).some(([k, what]) => k.startsWith('⌘Z') && /status menu/.test(what)), 'listed under ?')
 })

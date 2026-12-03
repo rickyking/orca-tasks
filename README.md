@@ -424,7 +424,9 @@ You can change them in Settings → **Shortcuts**, group **Plugins**. In the pan
 J/K or the arrows move, Enter opens, X or Space ticks, P puts on hold, C cancels, T opens the
 triage menu, 1 2 3 4 0 set the priority, S or D then 1 2 3 M W set the start or due day, N adds, Esc
 closes, Cmd+[ goes back (closes what is on top, then the view before), Cmd+] goes forward, and ?
-lists them all. The Triage with AI review has keys of its own (see [Triage with AI](#triage-with-ai)).
+lists them all. ⌘Z (Ctrl+Z) takes back the last change made from a task's status menu or quick
+triage (status, priority, start, due, Done), one at a time, and ⇧⌘Z (Ctrl+Shift+Z, Ctrl+Y) redoes
+it. The Triage with AI review has keys of its own (see [Triage with AI](#triage-with-ai)).
 See [Shortcuts](docs/reference.md#shortcuts).
 
 **Tip: a mouse's back button.** Orca does not pass the mouse's back and forward buttons (buttons 4
