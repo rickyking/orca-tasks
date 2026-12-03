@@ -106,7 +106,8 @@ class Browser {
     const chrome = spawn(chromePath as string, ['--headless=new', '--disable-gpu', '--no-sandbox', '--no-first-run', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore', detached: true })
     const browser = new Browser(chrome, profile)
     let target: { webSocketDebuggerUrl?: string; type?: string }[] = []
-    for (let i = 0; i < 100; i += 1) {
+    // A first start on a fresh machine (CI) can take a while.
+    for (let i = 0; i < 300; i += 1) {
       try {
         target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as typeof target
         if (target.some((t) => t.type === 'page')) break
@@ -116,7 +117,11 @@ class Browser {
       await sleep(100)
     }
     const url = target.find((t) => t.type === 'page')?.webSocketDebuggerUrl
-    if (!url) throw new Error('Chrome did not open a page')
+    if (!url) {
+      // Not left running: a live child process would hold the test run open.
+      await browser.close()
+      throw new Error('Chrome did not open a page')
+    }
     browser.ws = new WebSocket(url)
     await new Promise((resolve, reject) => {
       browser.ws.onopen = resolve
@@ -234,7 +239,7 @@ class Browser {
   }
 
   async close(): Promise<void> {
-    this.ws.close()
+    this.ws?.close()
     try {
       if (this.chrome.pid) process.kill(-this.chrome.pid, 'SIGKILL')
     } catch {
