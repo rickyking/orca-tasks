@@ -1314,14 +1314,14 @@ let pressing = false
 window.addEventListener('pointerdown', (e) => (pressing = !!(e.target as Element | null)?.closest?.('.triage-menu')), true)
 window.addEventListener('pointerup', () => setTimeout(() => (pressing = false), 0), true)
 
-/** A key shown beside a menu entry or a button, to learn it there: a letter in capitals, a named
- *  key (Esc, Enter) as written. */
 /** A button's tooltip with its key, as its chip shows it: in a narrow review the chips show on the
  *  focused row only, so the tooltip names the key. */
 function withKey(title: string, key: string): string {
   return `${title} (${key.length === 1 ? key.toUpperCase() : key})`
 }
 
+/** A key shown beside a menu entry or a button, to learn it there: a letter in capitals, a named
+ *  key (Esc, Enter) as written. */
 function kbd(key: string): HTMLElement {
   return h('kbd', { class: 'key', 'aria-hidden': 'true' }, key.length === 1 ? key.toUpperCase() : key)
 }

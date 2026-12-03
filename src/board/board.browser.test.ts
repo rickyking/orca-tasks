@@ -257,9 +257,13 @@ const rectOf = (browser: Browser, selector: string) =>
   browser.eval<{ top: number; bottom: number; left: number; right: number; height: number }>(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height } })()`)
 /** The page never scrolls sideways. */
 const noSidewaysScroll = (browser: Browser) => browser.eval<boolean>(`document.documentElement.scrollWidth <= window.innerWidth && document.body.scrollWidth <= window.innerWidth`)
-/** Waits (up to 5 s) until `expression` is true in the page. */
+/** Waits (up to 5 s) until `expression` is true in the page; fails naming it otherwise. */
 async function until(browser: Browser, expression: string): Promise<void> {
-  for (let i = 0; i < 100 && !(await browser.eval<boolean>(expression)); i += 1) await sleep(50)
+  for (let i = 0; i < 100; i += 1) {
+    if (await browser.eval<boolean>(expression)) return
+    await sleep(50)
+  }
+  throw new Error(`still not true after 5 s: ${expression}`)
 }
 const CALLS = (name: string) => `window.__calls.filter((c) => c.name === ${JSON.stringify(name)}).map((c) => c.input)`
 
@@ -821,6 +825,9 @@ test('the Triage with AI review at every width: no sideways scroll, the title on
     // One run per surface, looked at in each width (the review lays itself out by its own width).
     for (const [page, widths] of [['sidebar', [300, 380, 420]], ['board', [760, 1280]]] as const) {
       await browser.load(`${base}/${page}?demo`, widths[0], 900)
+      // A long source on a duplicate is cut short, never the row wider.
+      await browser.eval(`window.orca.plugin.request('tasks.update', { id: 't-tlsdup01', patch: { source: 'https://tracker.example.com/online-store/issues/412-renew-the-shop-certificate-before-it-expires' } })`)
+      await sleep(100)
       await browser.eval(`document.querySelector('.triage-ai').click()`)
       await until(browser, `!!document.querySelector('.triage-row[data-id="t-audit001"] .triage-actions')`)
       await browser.eval(`[...document.querySelectorAll('.triage-row[data-id="t-audit001"] button')].find((b) => b.firstChild.textContent.trim() === 'Accept').click()`)
@@ -843,6 +850,8 @@ test('the Triage with AI review at every width: no sideways scroll, the title on
         const summary = await rectOf(browser, '.triage-summary')
         const all = await rectOf(browser, '.triage-bar .btn')
         assert.ok(all.right <= width && (all.left >= summary.right - 1 || all.top >= summary.bottom - 2), `${at}: Accept all shown beside the summary or under it`)
+        const source = await browser.eval<{ cut: boolean; right: number; row: number }>(`(() => { const e = [...document.querySelectorAll('.merge-tasks .hint')].find((x) => x.textContent.startsWith('https://')); return { cut: e.scrollWidth > e.clientWidth, right: e.getBoundingClientRect().right, row: e.closest('.triage-row').getBoundingClientRect().right } })()`)
+        assert.ok(source.right <= source.row && (width > 420 || source.cut), `${at}: the long source cut short inside its row`)
       }
     }
   } finally {

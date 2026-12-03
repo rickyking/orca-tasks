@@ -1657,7 +1657,7 @@ html.adaptive .column {
   }
   /* The keys' chips only on the row the keys act on; the others keep one line of buttons (each
      button's tooltip names its key, and ? lists them all). */
-  .triage-row:not(.focused) .triage-actions .key {
+  .triage-row:not(.focused) > .triage-actions .key {
     display: none;
   }
 }
@@ -1930,7 +1930,8 @@ html.adaptive .column {
 }
 .merge-tasks {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  /* The second column shrinks to the row's width: a long source is cut short, never the row wider. */
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: 2px 10px;
   margin: 4px 0;
   font-size: 12px;
