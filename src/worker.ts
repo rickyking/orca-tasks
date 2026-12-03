@@ -41,9 +41,11 @@ import { writeProjectsCache } from './core/orca-projects.ts'
 import { checkNavLog, NAV_LOG_PER_MINUTE, NAV_LOG_SETTING, navLine, navStartLine } from './core/nav-log.ts'
 import type { BotOffer, ProjectOffer, ProjectPrefs, SendPrefs, TaskPaths, TriageRunning } from './protocol.ts'
 
-export const VERSION = '1.0.1'
+export const VERSION = '1.0.2'
 const TICK_MS = 2_000
 const STATUS_ITEM = 'today'
+/** The status bar tooltip's last line, as in the manifest: what a click on the item does. */
+export const STATUS_HINT = 'Click to show or hide the sidebar'
 const SIMPLE_TODO_SETTING = 'takeSimpleTodoInbox'
 /** How often Orca's project list is asked for again (it also is when the panel asks). */
 const PROJECTS_MS = 60_000
@@ -362,7 +364,8 @@ export function createWorker(options: WorkerOptions = {}) {
       const todayCount = counts.dueToday + counts.overdue
       const tooltip = [
         `Agent Tasks: ${counts.open} open, ${counts.high} high priority, ${counts.overdue} overdue`,
-        `${todayCount} due today or overdue${counts.startToday ? `, ${counts.startToday} to start today` : ''}${counts.hold ? `, ${counts.hold} on hold` : ''}${counts.withBot ? `, ${counts.withBot} with a bot` : ''}`
+        `${todayCount} due today or overdue${counts.startToday ? `, ${counts.startToday} to start today` : ''}${counts.hold ? `, ${counts.hold} on hold` : ''}${counts.withBot ? `, ${counts.withBot} with a bot` : ''}`,
+        STATUS_HINT
       ].join('\n')
       await orca.host
         .call('statusBar.update', {
