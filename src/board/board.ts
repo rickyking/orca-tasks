@@ -33,7 +33,7 @@ import type { BotOffer, ProjectOffer, ProjectPlace, TaskPaths } from '../protoco
 import { cx, h, icon, mountInto } from './dom.ts'
 import { autoScroll, ghostOf, insertionIndex, moveIndex, pointerDrag } from './drag.ts'
 import type { TriageItem } from '../core/triage-view.ts'
-import { appliedPatch, BATCH_SIZE, changeItem, changeRows, isSettled, isWaiting, markRestored, mergeApplies, mergeItem, mergePick, patchReview, priorityLabel, reviewOf, reviewRows, rowApplies, rowWaiting, shownDay, skipPatch, stampsOf, startStatus, stillApplies, waitingRows, type ChangeAct, type ChangeRow, type MergeMode, type MergePick, type ReviewPatch, type ReviewRow, type MergeGroup, type TriageChanges, type TriageResult, type TriageReview, type TriageRowState, type TriageSuggestion } from '../core/triage-view.ts'
+import { appliedPatch, BATCH_SIZE, changeItem, changeRows, isSettled, isWaiting, markRestored, mergeApplies, mergeItem, mergePick, patchReview, priorityLabel, reviewOf, reviewRows, rowApplies, rowWaiting, shownDay, skipPatch, stampsOf, progressProblem, stillApplies, waitingRows, type ChangeAct, type ChangeRow, type MergeMode, type MergePick, type ReviewPatch, type ReviewRow, type MergeGroup, type TriageChanges, type TriageResult, type TriageReview, type TriageRowState, type TriageSuggestion } from '../core/triage-view.ts'
 import { backAction, forwardAction, MOUSE_NAV_EVENTS, MouseNav, ViewHistory, type View } from './history.ts'
 import { keyTarget as statusKeyTarget, QUICK_ROOM, quickIcon, quickStatuses } from './quick.ts'
 import { keyAction, moveCursor, shortcutList, type FieldPlace, type KeyAction, type KeyScreen, type KeyTarget } from './keys.ts'
@@ -3548,12 +3548,10 @@ function triageRow(view: TriageView, s: TriageSuggestion, first: boolean): HTMLE
   )
 }
 
-/** Whether a row offers In Progress: there is an In Progress status and its task is open and not
- *  in it already. */
+/** Whether a row offers In Progress: its task can move there (progressProblem). */
 function canStart(s: TriageSuggestion): boolean {
-  const target = startStatus(state.statuses)
-  const task = state.tasks.find((t) => t.id === s.id)
-  return Boolean(target && task && !isClosed(task) && task.state !== target.id)
+  const task = taskById(s.id)
+  return Boolean(task && !progressProblem(task, state.statuses))
 }
 
 /** A row of the review shown asks "Delete …?" and still can be deleted (it waits, its tasks are

@@ -6,8 +6,8 @@
 
 import { dayWithWeekday, isDay } from './dates.ts'
 import { defaultSendStatus } from './statuses.ts'
-import { PRIORITY_RANK } from './tasks.ts'
-import { PRIORITIES, type Priority, type StatusDef } from './types.ts'
+import { currentStatus, isClosed, PRIORITY_RANK } from './tasks.ts'
+import { PRIORITIES, type Priority, type StatusDef, type Task } from './types.ts'
 
 /** The changes a suggestion makes when accepted. Days are `YYYY-MM-DD`. */
 export interface TriageChanges {
@@ -161,6 +161,15 @@ export type ChangeAct = { changes: TriageChanges } | { done: true } | { progress
 export function startStatus(statuses: readonly StatusDef[]): StatusDef | null {
   const target = defaultSendStatus(statuses)
   return target?.kind === 'open' ? target : null
+}
+
+/** Why the review's In Progress cannot move `task` (no such status, closed, in it already), or
+ *  null: the button shows only then, and applying it checks the same. */
+export function progressProblem(task: Task, statuses: readonly StatusDef[]): string | null {
+  const target = startStatus(statuses)
+  if (!target) return 'there is no In Progress status'
+  if (isClosed(task)) return 'it is closed already'
+  return currentStatus(task, statuses).id === target.id ? `it is in ${target.name} already` : null
 }
 
 /** The item applying a suggestion's row (the board and the CLI build them alike). */

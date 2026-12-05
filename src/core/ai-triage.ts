@@ -31,10 +31,10 @@
 import { readJson, writeJson } from './json-file.ts'
 import { join } from 'node:path'
 import { addDays, dayTime, dayWithWeekday, isDay, localDay } from './dates.ts'
-import { defaultSendStatus, findStatus, firstOfKind, resolveStatus } from './statuses.ts'
+import { findStatus, firstOfKind, resolveStatus } from './statuses.ts'
 import { agentNotes, AGENT_NAME, confidenceOf, dismissSuggestion, jsonIn, runAgent, SuggestError, suggestMerges, type AgentOptions } from './suggest.ts'
 import { activeHandoff, currentStatus, isClosed, lastWorkspace, sourcesOf, startsLater } from './tasks.ts'
-import { BATCH_SIZE, mergeKey, patchReview, reviewOf, reviewOrder, stampsOf, type ReviewPatch, type MergeGroup, type TriageChanges, type TriageResult, type TriageReview, type TriageSuggestion } from './triage-view.ts'
+import { BATCH_SIZE, mergeKey, patchReview, reviewOf, reviewOrder, stampsOf, startStatus, type ReviewPatch, type MergeGroup, type TriageChanges, type TriageResult, type TriageReview, type TriageSuggestion } from './triage-view.ts'
 
 export * from './triage-view.ts'
 import { PRIORITIES, type Priority, type StatusDef, type Task } from './types.ts'
@@ -111,8 +111,8 @@ function sentTo(t: Task): string[] {
  *  task picks it (defaultSendStatus), and only for the first open status's tasks (To Do). Null
  *  when there is none (deleted, or on hold) or the status is another. */
 export function progressStatus(statuses: readonly StatusDef[], status: StatusDef): StatusDef | null {
-  const target = defaultSendStatus(statuses)
-  return status.id === firstOfKind(statuses, 'open').id && target?.kind === 'open' && target.id !== status.id ? target : null
+  const target = startStatus(statuses)
+  return target && status.id === firstOfKind(statuses, 'open').id && target.id !== status.id ? target : null
 }
 
 /** The open tasks of the other statuses, as workload: those with a start or due first. */

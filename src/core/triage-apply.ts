@@ -6,8 +6,8 @@ import { mergeTasks, type MergePlan } from './merge.ts'
 import type { OrcaProject } from './projects.ts'
 import { normalizeStatuses } from './statuses.ts'
 import { isClosed, keepTriageEntry, patchTask, restoreEntries, TaskInputError } from './tasks.ts'
-import { changesProblem, itemTasks, startStatus, triageNote, withTriageNote, type MergeItem, type MergeOutcome, type TriageItem } from './triage-view.ts'
-import type { LastTriage, Task, TaskFile } from './types.ts'
+import { changesProblem, itemTasks, progressProblem, startStatus, triageNote, withTriageNote, type MergeItem, type MergeOutcome, type TriageItem } from './triage-view.ts'
+import type { LastTriage, StatusDef, Task, TaskFile } from './types.ts'
 
 type Entry = LastTriage['entries'][number]
 
@@ -74,14 +74,13 @@ export function applyTriageItems(file: TaskFile, run: string, items: readonly Tr
       out.done.push(next)
     } else if (item.progress) {
       // As the status menu moves it: an open or held task to In Progress; undo puts it back.
-      const target = startStatus(statuses)
-      const problem = !target ? 'there is no In Progress status' : isClosed(task) ? 'it is closed already' : task.state === target.id ? `it is in ${target.name} already` : null
-      if (problem || !target) {
-        skip(item.id, problem ?? '')
+      const problem = progressProblem(task, statuses)
+      if (problem) {
+        skip(item.id, problem)
         continue
       }
       const when = now()
-      next = patchTask(task, { state: target.id }, when, [], statuses)
+      next = patchTask(task, { state: (startStatus(statuses) as StatusDef).id }, when, [], statuses)
       out.started.push(next)
     } else {
       const problem = changesProblem(item.changes, statuses)
