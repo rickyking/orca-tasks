@@ -204,6 +204,11 @@ test('In Progress: offered for To Do only, with why; dropped without why, for a 
         { id: t.cleanup.id, status: 'To Do', reason: 'Already there' }
       ]
     })
+    // A later start the checks drop (after the due day) still says the work is not under way.
+    const dueSoon = tasks.map((task) => (task.id === t.invoice.id ? { ...task, due: '2026-12-02' } : task))
+    const late = parseTriage(JSON.stringify({ suggestions: [{ id: t.invoice.id, status: 'In Progress', progress_reason: 'Due very close', start: '2026-12-04' }] }), triageInputs(dueSoon, 'todo'), ctx(dueSoon))
+    assert.deepEqual(late.suggestions, [])
+    assert.match(late.warnings.join('\n'), /moving to In Progress while it starts Fri 2026-12-04, after the run date/)
     const { suggestions, warnings } = parseTriage(answer, batch, ctx(tasks))
     assert.deepEqual(suggestions.map((s) => [s.id, s.changes, s.progress_reason]), [
       [t.report.id, { state: inProgress.id }, 'The checklist shows 2 of 5 steps done'],

@@ -309,9 +309,11 @@ export function parseTriage(output: string, batch: readonly TriageInput[], ctx: 
       } else if (def.kind === 'done' || def.kind === 'cancelled') close = { state: def.id, name: def.name, kind: def.kind }
       else if (progressStatus(ctx.statuses, current)?.id === def.id) {
         const why = line(s.progress_reason, 140)
-        const start = changes.start ?? task.start
+        // The start the answer named counts even when it was dropped above (after the due day):
+        // an answer that wants the work later does not also want it under way now.
+        const later = [start || null, changes.start ?? task.start].find((day) => startsLater({ start: day }, ctx.runDate))
         if (!why) drop(`moving to ${def.name} needs why work is under way (progress_reason); dropped.`)
-        else if (startsLater({ start }, ctx.runDate)) drop(`moving to ${def.name} while it starts ${dayWithWeekday(start as string)}, after the run date; dropped.`)
+        else if (later) drop(`moving to ${def.name} while it starts ${dayWithWeekday(later)}, after the run date; dropped.`)
         else {
           changes.state = def.id
           progressReason = why
