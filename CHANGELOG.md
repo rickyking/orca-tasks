@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.2.0
+
+**Triage with AI can suggest moving a To Do task to In Progress**
+
+Updating does not ask you to approve the plugin again: the manifest changes only its version.
+The task file keeps its format.
+
+- **A move to In Progress**, with one short line saying why, when work on a To Do task looks
+  under way or should be now: its start day has come, it is with a bot or a coding agent, its
+  notes or checklist show work begun, or it is due within 2 working days and plainly next. The
+  prompt asks for it only with one of these, and leaves it out when in doubt.
+- **The checks** drop it without the why, for a task whose start (as it is or as suggested) comes
+  after the run date, and from any status other than the first open one (To Do).
+- **In the review** it is a change row, `Status To Do → In Progress` with the why beside it, with
+  Accept, Edit (a **Move to In Progress** checkbox), Skip, Done, Delete, ⌘Z and Redo as for a move
+  to Pending. **Accept all shown** takes it, as it takes a move to Pending: it is a status change
+  that keeps the task open, not a close.
+- **The CLI**: `suggest-triage` prints `status To Do → In Progress (why)`, and its JSON has
+  `progress_reason` on the suggestion; `apply-triage <id>` and `--all` apply it. A run kept by an
+  earlier version reads as before (no `progress_reason`).
+- **What Claude Code gets** adds, per task to triage, the bot it is handed to now (not taken back)
+  and the coding agent it was last sent to its project with (`sent_to`: each name with the day it
+  was sent; a project send has no "taken back", so the day lets Claude Code weigh it), and the
+  name of In Progress: the status a send moves a task to (named In Progress, or the one that
+  started as it), so another open status you added is never suggested. The
+  README's Privacy section and the reference list them.
+- Tests: the prompt offers it only for To Do; the checks; the row and its note; apply and undo;
+  the CLI's text, JSON and `--all`; a run kept without `progress_reason`; the review in the
+  browser (the row, the editor's checkbox, Accept all shown, ⌘Z).
+
 ## 1.1.2
 
 **The CLI refuses a branch in place where an agent is at work, as the panel does**

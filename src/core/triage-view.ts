@@ -13,8 +13,9 @@ export interface TriageChanges {
   priority?: Priority
   start?: string
   due?: string
-  /** A status id: a hold status (with `waiting_on`) in a suggestion; a done or cancelled one only
-   *  when the person confirmed the close flag. */
+  /** A status id: in a suggestion, an open one after the first (In Progress, since 1.2.0) or a
+   *  hold status (with `waiting_on`); a done or cancelled one only when the person confirmed the
+   *  close flag. */
   state?: string
   waiting_on?: string
   project?: string
@@ -39,6 +40,9 @@ export interface TriageSuggestion {
   changes: TriageChanges
   /** The words of the task's own title, notes or source the due day comes from. */
   due_from: string | null
+  /** Why work on it looks under way, when it suggests In Progress. Missing in runs kept before
+   *  1.2.0. */
+  progress_reason?: string | null
   /** Done or cancelled: shown for the person to confirm, never applied with the rest. */
   close: { state: string; name: string; kind: 'done' | 'cancelled' } | null
   /** Why the task looks safe to delete (an empty test task, one its own text calls obsolete):
@@ -450,7 +454,7 @@ export interface ChangeRow {
   label: 'Priority' | 'Start' | 'Due' | 'Status' | 'Project'
   before: string
   after: string
-  /** Where a due day comes from, or what a hold status waits on. */
+  /** Where a due day comes from, what a hold status waits on, or why work looks under way. */
   note: string | null
 }
 
@@ -460,7 +464,11 @@ export function changeRows(s: TriageSuggestion, changes: TriageChanges, statusNa
   if (changes.priority) rows.push({ label: 'Priority', before: priorityLabel(s.before.priority), after: priorityLabel(changes.priority), note: null })
   if (changes.start) rows.push({ label: 'Start', before: shownDay(s.before.start), after: shownDay(changes.start), note: null })
   if (changes.due) rows.push({ label: 'Due', before: shownDay(s.before.due), after: shownDay(changes.due), note: changes.due === s.changes.due && s.due_from ? `from "${s.due_from}"` : null })
-  if (changes.state) rows.push({ label: 'Status', before: s.before.state_name, after: statusName(changes.state), note: changes.waiting_on ? `waiting on ${changes.waiting_on}` : null })
+  if (changes.state) {
+    // What it waits on, else why work looks under way (unless the edit picked another status).
+    const why = changes.state === s.changes.state ? s.progress_reason : null
+    rows.push({ label: 'Status', before: s.before.state_name, after: statusName(changes.state), note: changes.waiting_on ? `waiting on ${changes.waiting_on}` : (why ?? null) })
+  }
   if (changes.project) rows.push({ label: 'Project', before: s.before.project ?? '—', after: changes.project, note: null })
   return rows
 }

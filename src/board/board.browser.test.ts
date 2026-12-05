@@ -1852,6 +1852,53 @@ test('Triage with AI comes back: a run going when the panel is left shows again 
   }
 })
 
+test('In Progress in the triage review: a Status row with why, Edit can leave the move out, Accept all shown takes it, ⌘Z puts the task back in To Do', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
+  const { server, port } = await serve()
+  const browser = await Browser.open()
+  const base = `http://127.0.0.1:${port}`
+  const row = (id: string) => browser.eval<string>(`document.querySelector('.triage-row[data-id="${id}"]')?.textContent ?? ''`)
+  const press = (label: string) => browser.eval(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.getAttribute('aria-label') === ${JSON.stringify(label)} || x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error('no button ' + ${JSON.stringify(label)}); b.click() })()`)
+  const key = async (name: string, mods = 0) => {
+    const code = name.length === 1 ? `Key${name.toUpperCase()}` : name
+    const text = name.length === 1 && !(mods & 6) ? name : null
+    await browser.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key: name, code, windowsVirtualKeyCode: name.length === 1 ? name.toUpperCase().charCodeAt(0) : 13, modifiers: mods, ...(text ? { text } : {}) })
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code, modifiers: mods })
+    await sleep(200)
+  }
+  const stateOf = (id: string) => browser.eval<string>(`window.__tasks.find((t) => t.id === '${id}').state`)
+  const applied = () => browser.eval<{ items: { id: string; changes?: Record<string, string> }[] }[]>(CALLS('tasks.applyTriage'))
+  try {
+    await browser.load(`${base}/sidebar`, 420, 1000)
+    await browser.eval(`window.__triagePlan = { 't-alice': { changes: { start: '2026-11-24', state: 'in-progress' }, progress_reason: 'Its start day has come and the reply is half written.', reason: 'Work on it is under way.', confidence: 0.8 } }`)
+    await press('Triage with AI')
+    await sleep(500)
+    const lines = () => browser.eval<string[]>(`[...document.querySelectorAll('.triage-row[data-id="t-alice"] .change')].map((c) => c.textContent)`)
+    assert.deepEqual(await lines(), ['Start—→Tue 2026-11-24', 'StatusTo Do→In ProgressIts start day has come and the reply is half written.'])
+    assert.match(await row('t-alice'), /Work on it is under way\./)
+    // Edit: the move is a checkbox, on as suggested; off, the row keeps the rest.
+    await browser.eval(`document.querySelector('.triage-row[data-id="t-alice"]').focus()`)
+    await key('e')
+    const box = `[...document.querySelectorAll('.triage-row[data-id="t-alice"] .check-line')].find((l) => l.textContent === 'Move to In Progress').querySelector('input')`
+    assert.equal(await browser.eval(`${box}.checked`), true)
+    await browser.eval(`(() => { const b = ${box}; b.checked = false; b.dispatchEvent(new Event('change')) })()`)
+    await key('Escape')
+    // Accept all shown takes it with the other change rows, in one write.
+    await press('Accept all shown')
+    await sleep(200)
+    const all = (await applied()).at(-1)?.items ?? []
+    assert.deepEqual(all.find((i) => i.id === 't-alice')?.changes, { start: '2026-11-24', state: 'in-progress' }, 'Esc left the editor without its edit')
+    assert.equal(await stateOf('t-alice'), 'in-progress')
+    assert.match(await row('t-alice'), /✓ Accepted/)
+    // ⌘Z: back in To Do, the row waits again.
+    await key('z', 4)
+    assert.equal(await stateOf('t-alice'), 'todo')
+    assert.doesNotMatch(await row('t-alice'), /✓ Accepted/)
+  } finally {
+    await browser.close()
+    server.close()
+  }
+})
+
 test('Delete in the triage review: asks once in the row, Keep it and Esc keep the task, Accept all shown never deletes, undo puts the task back in its place, and a deleted row comes back as deleted', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
   const { server, port } = await serve()
   const browser = await Browser.open()

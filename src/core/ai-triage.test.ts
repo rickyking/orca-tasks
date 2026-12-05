@@ -10,7 +10,7 @@ import { TaskStore } from './store.ts'
 import { DEFAULT_STATUSES } from './statuses.ts'
 import { stubAgent } from './test/stub-agent.ts'
 import { AGENT_ARGS, runAgent, SuggestError } from './suggest.ts'
-import { changeItem, dayLoad, emptyReview, markApplied, markRestored, mergeApplies, mergeItem, mergeKey, patchReview, stampsOf, quotedFrom, NOTE_PREFIX, parseTriage, readDay, readTriage, reviewOrder, saveTriage, suggestTriage, triageInputs, triageNote, triagePrompt, withTriageNote, workloadTasks, type MergeMode, type TriageItem, type TriageSuggestion } from './ai-triage.ts'
+import { changeItem, changeRows, dayLoad, emptyReview, markApplied, markRestored, mergeApplies, mergeItem, mergeKey, patchReview, stampsOf, quotedFrom, NOTE_PREFIX, parseTriage, progressStatus, readDay, readTriage, reviewOrder, saveTriage, suggestTriage, triageInputs, triageNote, triagePrompt, withTriageNote, workloadTasks, type MergeMode, type TriageItem, type TriageSuggestion } from './ai-triage.ts'
 import type { Task } from './types.ts'
 
 const statuses = DEFAULT_STATUSES.map((s) => ({ ...s }))
@@ -58,7 +58,7 @@ test('the prompt holds only the listed fields: To Do tasks in full, other open t
     const tasks = (await t.store.read()).tasks
     const inputs = triageInputs(tasks, 'todo')
     assert.deepEqual(inputs.map((i) => i.id), [t.report.id, t.invoice.id, t.review.id, t.cleanup.id], 'only To Do, in created order')
-    assert.deepEqual(Object.keys(inputs[0]).sort(), ['created', 'due', 'id', 'notes', 'priority', 'project', 'sources', 'start', 'tags', 'title'])
+    assert.deepEqual(Object.keys(inputs[0]).sort(), ['created', 'due', 'id', 'notes', 'priority', 'project', 'sent_to', 'sources', 'start', 'tags', 'title'])
     const workload = workloadTasks(tasks, 'todo')
     assert.deepEqual(workload, [{ title: 'Refactor the importer', priority: 'high', start: '2026-12-02', due: null }], 'other open tasks only, closed ones left out')
     const prompt = triagePrompt(inputs, { runDate: '2026-12-01', status: statuses[0], statuses, projects: PROJECTS, workload })
@@ -165,6 +165,77 @@ test('a bad answer: unknown ids, statuses and projects, past or relative days, a
     ]) assert.match(all, expected)
     assert.throws(() => parseTriage('I would make the report high priority.', batch, ctx(tasks)), (e: unknown) => e instanceof SuggestError && e.code === 'bad_json')
     assert.throws(() => parseTriage('{"groups":[]}', batch, ctx(tasks)), (e: unknown) => e instanceof SuggestError && e.code === 'bad_json')
+  } finally {
+    await t.stop()
+  }
+})
+
+test('In Progress: offered for To Do only, with why; dropped without why, for a task starting after the run date, or from another status', async () => {
+  const t = await setup()
+  try {
+    const tasks = (await t.store.read()).tasks
+    const [todo, inProgress, pending] = statuses
+    assert.equal(progressStatus(statuses, todo)?.name, 'In Progress')
+    assert.equal(progressStatus(statuses, pending), null, 'only the first open status gets it')
+    // Another open status is not In Progress; In Progress renamed is still the one.
+    const custom = [todo, { ...inProgress, name: 'Doing' }, { id: 'review', name: 'Review', color: 'gray', kind: 'open', closed: false } as const, ...statuses.slice(2)]
+    assert.equal(progressStatus(custom, todo)?.name, 'Doing')
+    assert.equal(progressStatus(custom.filter((s) => s.id !== inProgress.id), todo), null, 'none when In Progress is gone')
+    // A task handed to a bot and sent to a project: the agent sees who, by name only.
+    const handoff = (bot: string, type: string, returned_at: string | null = null) => ({ bot, type, sent_at: '2026-11-30T12:00:00.000Z', returned_at })
+    const withSends = (handoffs: object[]) => tasks.map((task) => (task.id === t.report.id ? ({ ...task, handoffs, workspaces: [{ agent: 'codex', sent_at: '2026-11-27T12:00:00.000Z' }, { agent: 'claude', sent_at: '2026-11-30T12:00:00.000Z' }] } as unknown as Task) : task))
+    const inputs = triageInputs(withSends([handoff('Bea', 'handoff'), handoff('Ada', 'handoff'), handoff('Ada', 'status')]), 'todo')
+    assert.deepEqual(inputs[0].sent_to, ['bot Ada, Mon 2026-11-30', 'coding agent claude, Mon 2026-11-30'], 'the bot it is with, and the last project send, each with its day')
+    assert.deepEqual(triageInputs(withSends([handoff('Ada', 'handoff', '2026-11-30T10:00:00.000Z')]), 'todo')[0].sent_to, ['coding agent claude, Mon 2026-11-30'], 'a task taken back is not with the bot')
+    assert.deepEqual(triageInputs(withSends([handoff('Ada', 'handoff'), handoff('Bea', 'question')]), 'todo')[0].sent_to, ['coding agent claude, Mon 2026-11-30'], 'a question is not work handed over')
+    assert.deepEqual(inputs[1].sent_to, [])
+    const prompt = triagePrompt(inputs, { runDate: '2026-12-01', status: todo, statuses, projects: [], workload: [] })
+    assert.match(prompt, /- status: "In Progress" when work on the task is under way or should be now, with progress_reason/)
+    assert.match(prompt, /"progress_reason":null/)
+    const held = triagePrompt([], { runDate: '2026-12-01', status: pending, statuses, projects: [], workload: [] })
+    assert.ok(!held.includes('progress_reason'), 'not offered when triaging another status')
+
+    const batch = triageInputs(tasks, 'todo')
+    const answer = JSON.stringify({
+      suggestions: [
+        { id: t.report.id, status: 'In Progress', progress_reason: 'The checklist shows 2 of 5 steps done', reason: 'Work has begun', confidence: 0.8 },
+        { id: t.invoice.id, status: 'in progress', reason: 'No why given' },
+        { id: t.review.id, status: 'In Progress', progress_reason: 'Due very close', start: '2026-12-03', reason: 'x' },
+        { id: t.cleanup.id, status: 'To Do', reason: 'Already there' }
+      ]
+    })
+    // A later start the checks drop (after the due day) still says the work is not under way.
+    const dueSoon = tasks.map((task) => (task.id === t.invoice.id ? { ...task, due: '2026-12-02' } : task))
+    const late = parseTriage(JSON.stringify({ suggestions: [{ id: t.invoice.id, status: 'In Progress', progress_reason: 'Due very close', start: '2026-12-04' }] }), triageInputs(dueSoon, 'todo'), ctx(dueSoon))
+    assert.deepEqual(late.suggestions, [])
+    assert.match(late.warnings.join('\n'), /moving to In Progress while it starts Fri 2026-12-04, after the run date/)
+    const { suggestions, warnings } = parseTriage(answer, batch, ctx(tasks))
+    assert.deepEqual(suggestions.map((s) => [s.id, s.changes, s.progress_reason]), [
+      [t.report.id, { state: inProgress.id }, 'The checklist shows 2 of 5 steps done'],
+      [t.review.id, { start: '2026-12-03' }, null]
+    ])
+    const all = warnings.join('\n')
+    assert.match(all, /moving to In Progress needs why work is under way \(progress_reason\)/)
+    assert.match(all, /moving to In Progress while it starts Thu 2026-12-03, after the run date/)
+    // The row: Status To Do → In Progress, with why; an edit that drops the move shows no status.
+    const s = suggestions[0]
+    const name = (id: string) => statuses.find((d) => d.id === id)?.name ?? id
+    assert.deepEqual(changeRows(s, s.changes, name), [{ label: 'Status', before: 'To Do', after: 'In Progress', note: 'The checklist shows 2 of 5 steps done' }])
+    // A run kept before 1.2.0 has no progress_reason: read as none.
+    const { progress_reason: _, ...old } = s
+    assert.equal(changeRows(old, old.changes, name)[0].note, null)
+
+    // From Pending, In Progress is not offered: dropped.
+    await t.store.update(t.review.id, { waiting_on: 'Sam' })
+    const heldTasks = (await t.store.read()).tasks
+    const fromHold = parseTriage(JSON.stringify({ suggestions: [{ id: t.review.id, status: 'In Progress', progress_reason: 'Sam answered' }] }), triageInputs(heldTasks, 'pending'), ctx(heldTasks))
+    assert.deepEqual(fromHold.suggestions, [])
+    assert.match(fromHold.warnings.join('\n'), /moving to In Progress is not something triage suggests/)
+
+    // Applied as an edit: the task moves, with the line in its notes.
+    const applied = await t.store.applyTriage('run-p', [changeItem(s, { changes: s.changes })], '2026-12-01')
+    assert.deepEqual(applied.applied.map((x) => [x.id, x.state, x.waiting_on]), [[t.report.id, inProgress.id, null]])
+    assert.match(applied.applied[0].notes, /AI triage Tue 2026-12-01: status In Progress$/)
   } finally {
     await t.stop()
   }

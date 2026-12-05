@@ -44,7 +44,7 @@ import type { BotOffer, ProjectOffer, ProjectPlace, SendPrefs, TaskPaths, Triage
 import { prefsKey, readPrefsFile, readProjectPrefs, writePrefsFile, writeProjectPrefs, type ProjectPrefs } from './core/send-prefs.ts'
 import { branchUnavailable, chooseBase, defaultRunGit, planInPlace, readBases, type RunGit } from './core/branches.ts'
 
-export const VERSION = '1.1.2'
+export const VERSION = '1.2.0'
 const TICK_MS = 2_000
 const STATUS_ITEM = 'today'
 /** The panel the status bar item shows (`contributes.panels`). */

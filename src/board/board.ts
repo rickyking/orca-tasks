@@ -2959,7 +2959,7 @@ function renderAiButton(): void {
   els.aiButton.className = cx('btn sm triage-ai', SIDEBAR && 'icon-only', state.aiTriage && 'on', waiting > 0 && 'waiting')
   els.aiButton.title = waiting
     ? `Triage with AI: ${waiting} suggestion${waiting === 1 ? '' : 's'} of the last run still wait for you.`
-    : `Triage with AI: ask Claude Code which open tasks look like duplicates, and what to set (priority, start, due) on the ${def.name} tasks. Nothing changes until you accept.`
+    : `Triage with AI: ask Claude Code which open tasks look like duplicates, and what to set (priority, start, due, status) on the ${def.name} tasks. Nothing changes until you accept.`
   els.aiButton.setAttribute('aria-label', waiting ? `Triage with AI: review, ${waiting} waiting` : 'Triage with AI')
   mountInto(els.aiButton, icon('sparkles', 13), SIDEBAR ? (waiting ? h('span', { class: 'triage-count' }, String(waiting)) : null) : label)
 }

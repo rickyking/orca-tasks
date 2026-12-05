@@ -21,7 +21,7 @@ import { StoreError, TaskStore, type TriageItem } from './core/store.ts'
 import { activeHandoff, filterTasks, findTask, isClosed, lastChat, TaskConflictError, TaskInputError, TaskNotFoundError } from './core/tasks.ts'
 import { PRIORITIES, PROJECT_AGENTS, PROJECT_MODES, SEND_TYPES, type ProjectAgent, type ProjectMode, type ProjectSend, STATUS_COLORS, STATUS_KINDS, STATUSES, VIEWS, type NewTask, type SendType, type StatusColor, type StatusDef, type StatusKind, type TaskStatus, type Priority, type Task, type TaskFilter, type TaskPatch, type View } from './core/types.ts'
 
-export const VERSION = '1.1.2'
+export const VERSION = '1.2.0'
 
 export interface CliIo {
   stdout: (text: string) => void
@@ -207,12 +207,15 @@ Triage with AI (suggest-triage, apply-triage; tidy and apply-tidy are the same c
   Claude Code gets, and only gets: for the duplicates, the open tasks' (at most 300) id, title,
   notes (first 1000 characters), sources, tags, project, due day and status; for the changes, the
   run date with its weekday and a calendar of the days after it; per task in the status: id,
-  title, notes, sources, tags, project, priority, start, due and created time; per other open
-  task: title, priority, start and due; how many open tasks start or are due on each day; the
-  project names; the names of the hold, done and cancelled statuses. It runs as claude --print,
+  title, notes, sources, tags, project, priority, start, due, created time, and the bot it is
+  handed to and the coding agent last sent to its project, by name with the day sent; per other open task: title, priority, start and due; how
+  many open tasks start or are due on each day; the project names; the names of the hold, done
+  and cancelled statuses, and of In Progress (the status a send moves a task to) when To Do is
+  triaged. A move to In Progress comes with why work looks under way. It runs as claude --print,
   with no tools, no MCP servers and no saved session. Its answer is checked: unknown ids,
-  statuses or projects, a day in the past or not exact, a start after the due, and a due day
-  without the task's own words for it are dropped with a warning. Applied changes go through the
+  statuses or projects, a day in the past or not exact, a start after the due, a due day
+  without the task's own words for it, and a move to In Progress without why or for a task that
+  starts after the run date are dropped with a warning. Applied changes go through the
   same path as edit, and each task gets a line in its notes: "AI triage <day>: priority high,
   start Wed 2026-12-02"; merges go through the same path as merge. A duplicate group skipped in
   the panel is not suggested again. The last run is kept in triage-suggestions.json beside the
