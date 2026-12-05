@@ -1927,6 +1927,7 @@ test('In Progress on a triage row: the button and I move the task there at once,
     assert.equal(await stateOf('t-alice'), 'in-progress')
     assert.match(await row('t-alice'), /✓ In Progress/)
     assert.deepEqual(await buttons('t-alice'), [])
+    assert.equal(await browser.eval(`getComputedStyle(document.querySelector('.triage-row[data-id="t-alice"] .changes')).opacity`), '0.5', 'its suggested changes dimmed: not applied')
     assert.equal(await browser.eval(`window.__tasks.find((t) => t.id === 't-alice').notes`), '', 'no AI triage line')
     // ⌘Z: back in To Do, the notice names it, the row waits again.
     await key('z', 4)
