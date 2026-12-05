@@ -773,6 +773,35 @@ test('suggest-triage prints checked suggestions and changes nothing; apply-triag
   }
 })
 
+test('suggest-triage prints a move to In Progress with why; apply-triage --all takes it with the other changes; a run kept without progress_reason still applies', async () => {
+  const t = await setup(new Date(2026, 11, 1, 10))
+  try {
+    const started = (await t.cli('add', 'Port the parser', '--notes', '- [x] read the spec\n- [ ] write the tests', '--json')).json.task
+    const other = (await t.cli('add', 'Pay the hosting invoice', '--json')).json.task
+    const answer = JSON.stringify({ suggestions: [{ id: started.id, status: 'In Progress', progress_reason: 'Its checklist has a step ticked', reason: 'Work has begun', confidence: 0.8 }, { id: other.id, priority: 'low', reason: 'Small', confidence: 0.6 }] })
+    Object.assign(t.env, { ORCA_TASKS_SUGGEST_AGENT: await stubAgent(t.home), STUB_MODE: 'echo', STUB_ANSWER: answer, PATH: process.env.PATH ?? '' })
+    const text = await t.cli('suggest-triage')
+    assert.equal(text.code, 0, text.stderr)
+    assert.match(text.stdout, /status To Do → In Progress \(Its checklist has a step ticked\)/)
+    const json = await t.cli('suggest-triage', '--json')
+    assert.deepEqual(json.json.suggestions.find((s: any) => s.id === started.id).progress_reason, 'Its checklist has a step ticked')
+    const all = await t.cli('apply-triage', '--all', '--json')
+    assert.deepEqual(all.json.applied.map((x: any) => [x.id, x.state]).sort(), [[started.id, 'in-progress'], [other.id, 'todo']].sort())
+    assert.match(all.json.applied.find((x: any) => x.id === started.id).notes, /AI triage Tue 2026-12-01: status In Progress$/)
+    assert.equal((await t.cli('apply-triage', '--undo')).code, 0)
+    // As an earlier version kept it: no progress_reason on the suggestion.
+    const file = join(t.home, 'triage-suggestions.json')
+    const kept = JSON.parse(await readFile(file, 'utf8'))
+    for (const s of kept.suggestions) delete s.progress_reason
+    delete kept.review
+    await writeFile(file, JSON.stringify(kept), 'utf8')
+    const again = await t.cli('apply-triage', started.id, '--json')
+    assert.deepEqual(again.json.applied.map((x: any) => [x.id, x.state]), [[started.id, 'in-progress']])
+  } finally {
+    await t.done()
+  }
+})
+
 test('apply-triage --done: only with ids, never with --all, --delete or --confirm-close; the flag for Done names it; --undo reopens the task', async () => {
   const t = await setup(new Date(2026, 11, 1, 10))
   try {

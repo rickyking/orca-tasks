@@ -182,9 +182,10 @@ function duplicateGroups(): MergeGroup[] {
     .map(([ids, reason, confidence]) => ({ key: mergeKey(ids[0]), ids, keep: ids[0], reason, confidence, based_on: Object.fromEntries(ids.map((id) => [id, tasks.find((t) => t.id === id)?.updated_at ?? ''])) }))
 }
 
-/** What Claude Code would suggest for the To Do tasks: made up here, in the shape the worker answers. */
+/** What Claude Code would suggest for the To Do tasks: made up here, in the shape the worker answers.
+ *  A test may replace a task's suggestion (`window.__triagePlan`, by task id). */
 function triageSuggestions(state: string) {
-  const plan: Record<string, Record<string, unknown>> = DEMO
+  const base: Record<string, Record<string, unknown>> = DEMO
     ? {
         't-audit001': { changes: { priority: 'low', start: '2026-11-30' }, reason: 'Reading with no deadline; Mon 2026-11-30 has room.', confidence: 0.74 },
         't-guide001': { changes: { priority: 'medium', start: '2026-11-26', state: 'pending', waiting_on: 'the SSO screenshots' }, reason: 'The bot finished a draft; it waits on the SSO screenshots before review.', confidence: 0.66 },
@@ -199,12 +200,13 @@ function triageSuggestions(state: string) {
         't-memo': { changes: { start: '2026-11-25' }, reason: 'Due Wed 2026-11-25.', confidence: 0.8 },
         't-plan': { changes: { priority: 'low' }, close: { state: 'cancelled', name: 'Cancelled', kind: 'cancelled' }, delete_reason: 'Another plan replaced it.', reason: 'The plan was replaced.', confidence: 0.6 }
       }
+  const plan = { ...base, ...((w.__triagePlan as Record<string, Record<string, unknown>> | undefined) ?? {}) }
   return tasks
     .filter((t) => t.state === state && plan[t.id])
     .map((t) => {
       const p = plan[t.id]
       const def = currentStatus(t, statuses)
-      return { id: t.id, title: t.title, before: { priority: t.priority, start: t.start ?? null, due: t.due, state: def.id, state_name: def.name, waiting_on: t.waiting_on, project: t.project }, changes: p.changes, due_from: p.due_from ?? null, close: p.close ?? null, delete_reason: p.delete_reason ?? null, duplicates: [], reason: p.reason, confidence: p.confidence, based_on: t.updated_at }
+      return { id: t.id, title: t.title, before: { priority: t.priority, start: t.start ?? null, due: t.due, state: def.id, state_name: def.name, waiting_on: t.waiting_on, project: t.project }, changes: p.changes, due_from: p.due_from ?? null, progress_reason: p.progress_reason ?? null, close: p.close ?? null, delete_reason: p.delete_reason ?? null, duplicates: [], reason: p.reason, confidence: p.confidence, based_on: t.updated_at }
     })
 }
 const listeners = new Map<string, ((payload: unknown) => void)[]>()

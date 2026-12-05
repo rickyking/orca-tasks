@@ -138,7 +138,7 @@ export function afterAct(order: readonly string[], waiting: readonly string[], f
 export function reviewShortcutList(): [string, string][] {
   return [
     ['↑ ↓  or  J K', 'Move between the rows still to decide (Home, End: the first, the last waiting row)'],
-    ['A', 'Accept the row; on a duplicate row, merge its tasks into the one to keep'],
+    ['A', 'Accept the row (its priority, start, due, project, or a move to In Progress or on hold); on a duplicate row, merge its tasks into the one to keep'],
     ['E', 'Edit the row; in the editor 1 2 3 4 0 set the priority, S or D then 1 2 3 M W the start or due (P picks a day, 0 leaves it as it is), Enter accepts, Esc cancels. On a duplicate row: the task to keep, its due day and priority'],
     ['S', 'Skip the row, or restore a skipped one (a duplicate group skipped is not suggested again)'],
     ['X', 'Mark the task done; on a duplicate row, merge, then mark the kept task done'],

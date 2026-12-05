@@ -131,10 +131,15 @@ taken; **Cancel** stops it. Since 1.0.0 it also finds the duplicates Suggest mer
   own.
 - **What a change can be**: the priority; the planned start day, spread by priority and by the
   work already planned; the due day, only when the task's own text gives one (the row says which
-  words); a move to Pending, with what it waits on; the project, only one of yours. **Done** is a
+  words); a move to In Progress, with why work looks under way (its start day has come, it was
+  sent to a bot or a coding agent, its notes or checklist show work begun, or it is due within 2
+  working days and plainly next; since 1.2.0); a move to Pending, with what it waits on; the
+  project, only one of yours. A move is a change like the others: **Accept**, **Edit** (a
+  checkbox), **Accept all shown** and ⌘Z take it. **Done** is a
   flag pointing at the row's **Done**; **Cancelled** is a flag with its own **Mark Cancelled**.
-- **Checked**: unknown tasks, statuses or projects, days in the past, a start after the due, and a
-  due day the task's text does not give are dropped, and the review says what was dropped. If one
+- **Checked**: unknown tasks, statuses or projects, days in the past, a start after the due, a
+  due day the task's text does not give, and a move to In Progress without why or for a task that
+  starts after the run date are dropped, and the review says what was dropped. If one
   of the two questions gets no usable answer, the other's rows still show, with a warning.
 - **Leave and come back**: the run goes on while the panel is hidden, and the review comes back as
   you left it while rows still wait. After **Close**, the button offers them: **Review (N
@@ -370,10 +375,11 @@ Besides the capabilities, the worker runs two programs on your machine:
   id, title, notes (the first 1,000 characters), sources, tags, project, due day and status. For
   the changes it gives only: the run date with its weekday and a calendar of the 42 days from it;
   for each task in To Do (or the status you name), its id, title, notes (the first 1,000
-  characters), sources, tags, project, priority, start day, due day and created time; for the
+  characters), sources, tags, project, priority, start day, due day, created time and the names
+  of the bots and coding agents it was sent to; for the
   other open tasks, their title, priority, start and due day (as workload); how many open tasks
   start or are due on each day; your project names; and the names of your hold, done and
-  cancelled statuses. **Claude Code sends that prompt to Anthropic's API** under your own Claude
+  cancelled statuses, and of your open statuses after To Do (In Progress) when To Do is triaged. **Claude Code sends that prompt to Anthropic's API** under your own Claude
   Code sign-in and settings, as it does any prompt you give it. Nothing is sent until you press
   **Triage with AI** or run `orca-tasks suggest-triage` (or `suggest-merges`). Without Claude Code it says
   so and does nothing.

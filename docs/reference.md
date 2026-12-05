@@ -411,8 +411,9 @@ work (see CLI below).
     group (or the other way round), and both apply. The review keeps each task's stamp after its
     own changes (`review.bases`) for that.
 - **A change row** shows its task's changes as before → after, every day with its weekday (`Due
-  Tue 2026-12-01 → Thu 2026-12-03 from "before the Thursday call"`), a one-line reason and a
-  confidence, and:
+  Tue 2026-12-01 → Thu 2026-12-03 from "before the Thursday call"`; `Status To Do → In Progress`
+  with why work looks under way; `Status To Do → Pending` with what it waits on), a one-line reason
+  and a confidence, and:
   - **Accept** applies that row; **Edit** opens the priority, start and due fields (and checkboxes
     to keep the status or project change), then **Accept as edited**; **Skip** greys it
     (**Restore** brings it back); **Done** moves the task to Done at once, as `orca-tasks done`
@@ -453,13 +454,20 @@ work (see CLI below).
   priority and the work already planned, Monday to Friday unless the task says otherwise); `due`,
   only when the task's own title, notes or source state or imply a deadline, with the words it
   comes from (`due_from`): words found in the task, at least 6 characters, that say when (a
-  number, a weekday, a month, or a word such as by, before, due, until); a move to a hold status
-  (Pending) with `waiting_on`; `project`, only one of your projects (`orca-tasks projects`, hidden
+  number, a weekday, a month, or a word such as by, before, due, until); a move to In Progress
+  (since 1.2.0; any open status after the first, offered only when the first, To Do, is
+  triaged) with `progress_reason`, one short line saying why work looks under way: its start day
+  is on or before the run date, it was sent to a bot or a coding agent (`sent_to`), its notes,
+  checklist or sources show work begun, or its due day is within 2 working days of the run date
+  and it is plainly next; never for a task with none of these; a move to a hold status (Pending)
+  with `waiting_on`; `project`, only one of your projects (`orca-tasks projects`, hidden
   ones left out).
 - **The checks**: an unknown task id, status or project; a day that is not an exact date
   (`YYYY-MM-DD`, or with its weekday as `Wed 2026-12-02`, which must be right) or is before the run
   date; a start after the due day; a due day whose `due_from` is not the task's own words that say
-  when; a move to Pending without what it waits on; a move to another open status. Each is dropped
+  when; a move to Pending without what it waits on; a move to In Progress without
+  `progress_reason`, or for a task whose start (as it is, or as suggested) comes after the run
+  date; a move to another open status (or to In Progress from a status other than To Do). Each is dropped
   with a warning, the rest of that task's suggestion stays. A duplicate group keeps only ids of the
   open tasks Claude Code was given, two or more to a group, each task in one group (the surer
   one); a group skipped or dismissed before is left out.
@@ -538,9 +546,11 @@ work (see CLI below).
   - for the changes (one run per 40 tasks): the run date with its weekday; a calendar of the 42
     days from it, each with its weekday; for each task in the status, its `id`, `title`, `notes`
     (the first 1000 characters), `sources`, `tags`, `project`, `priority`, `start`, `due` (with its
-    time) and `created`; for the other open tasks (at most 150), their `title`, `priority`, `start`
+    time), `created` and `sent_to` (the names of the bots it was handed to and the coding agents
+    sent to its project, such as `bot Ada` or `coding agent claude`; since 1.2.0); for the other open tasks (at most 150), their `title`, `priority`, `start`
     and `due`; how many open tasks (the status's other tasks included) start and are due on each
-    of those days; your project names; the names of your hold, done and cancelled statuses.
+    of those days; your project names; the names of your hold, done and cancelled statuses, and
+    of your open statuses after the first (In Progress) when the first is triaged.
 
   Claude Code sends the prompt to Anthropic's API under your own sign-in, as any prompt you give
   it. Without Claude Code the review says to install it (`npm install -g
@@ -1115,6 +1125,12 @@ undone already, or could not be applied); its Undo last triage puts back the who
 included (`src/compat.test.ts` checks this with the last 0.9 tag's own code). Change lines
 written in notes start `AI triage` (1.0.0 wrote `AI tidy-up`; such a line at the end of the notes
 is replaced the same way).
+
+**1.2.0** adds no schema to `tasks.json`: a move to In Progress is a `state` in a suggestion's
+`changes`, as a move to Pending has been, so `last_triage`, undo and the review's history keep it
+as any other change. A suggestion in `triage-suggestions.json` gains `progress_reason` (why work
+looks under way; missing in runs kept before 1.2.0, read as none). Earlier versions read a 1.2.0
+run and apply its In Progress rows as status changes.
 
 `revision` goes up by one on every write, so a reader can tell cheaply whether anything changed.
 Fields this version does not know, on the file or on a task, are kept when it writes.

@@ -3,8 +3,9 @@
 //   merges used before 1.0.0), as groups with the task to keep. Groups the person skipped in the
 //   run before, or dismissed before 1.0.0, are not suggested again (merge-dismissed.json).
 // - Changes: for the tasks in one status (To Do unless another is named), a priority, a planned
-//   start day, a due day (only one the task's own text gives), a move to a hold status (with what it
-//   waits on), a project, or a flag to close or delete it.
+//   start day, a due day (only one the task's own text gives), a move to In Progress (with why work
+//   is under way, since 1.2.0) or to a hold status (with what it waits on), a project, or a flag to
+//   close or delete it.
 // Nothing is changed here: the person accepts suggestions and merges groups (the panel's review,
 // or `orca-tasks apply-triage`), and the store applies them as an edit or a merge would
 // (store.applyTriage); a task is deleted only when the person presses Delete (or passes --delete).
@@ -15,14 +16,16 @@
 // short), sources, tags, project, due day and status. The changes prompt holds only:
 // - the run date, with its weekday, and a calendar of the days after it (each with its weekday);
 // - for each task to triage: id, title, notes (cut short), sources, tags, project, priority, start,
-//   due and created time;
+//   due, created time, and the names of the bots and coding agents it was sent to;
 // - for the other open tasks (other statuses): title, priority, start and due, as workload;
 // - how many open tasks start or are due on each day (worked out from the fields above);
-// - the person's projects (names) and the names of their hold, done and cancelled statuses.
+// - the person's projects (names) and the names of their hold, done and cancelled statuses, and of
+//   the open statuses after the first (In Progress) when the first is triaged.
 //
 // Its answer is checked strictly: unknown task ids, statuses or projects, a start after the due,
-// a day before the run date, a day that is not an exact date, and a due day without a quote from
-// the task's own text are dropped with a warning; a reply that is not the JSON asked for is an
+// a day before the run date, a day that is not an exact date, a due day without a quote from
+// the task's own text, and a move to In Progress without why or for a task that starts after the
+// run date are dropped with a warning; a reply that is not the JSON asked for is an
 // error. The last run is kept in `<home>/triage-suggestions.json` for `apply-triage`.
 
 import { readJson, writeJson } from './json-file.ts'
@@ -48,6 +51,9 @@ export interface TriageInput {
   start: string | null
   due: string | null
   created: string
+  /** The bots it was handed to and the coding agents it was sent to a project with, by name
+   *  (`bot Ada`, `coding agent claude`): a sign work on it may be under way. Since 1.2.0. */
+  sent_to: string[]
 }
 
 /** What the agent is told about another open task, for the workload: only these fields. */
@@ -83,8 +89,22 @@ export function triageInputs(tasks: readonly Task[], state: string): TriageInput
       priority: t.priority,
       start: t.start ?? null,
       due: t.due ? dayTime(t.due, t.due_time) : null,
-      created: t.created_at
+      created: t.created_at,
+      sent_to: sentTo(t)
     }))
+}
+
+/** Who a task was sent to for the work: each bot it was handed to and each coding agent sent to its
+ *  project, once each, by name. */
+function sentTo(t: Task): string[] {
+  const names = [...t.handoffs.filter((h) => h.type === 'handoff').map((h) => `bot ${h.bot}`), ...(t.workspaces ?? []).map((w) => `coding agent ${w.agent}`)]
+  return [...new Set(names)]
+}
+
+/** The statuses triage may move a task to when work on it is under way: the open ones other than
+ *  the first (In Progress), and only for the first open status's tasks (To Do). */
+export function progressStatuses(statuses: readonly StatusDef[], status: StatusDef): StatusDef[] {
+  return status.id === firstOfKind(statuses, 'open').id ? statuses.filter((s) => s.kind === 'open' && s.id !== status.id) : []
 }
 
 /** The open tasks of the other statuses, as workload: those with a start or due first. */
@@ -130,6 +150,7 @@ export function triagePrompt(batch: readonly TriageInput[], ctx: PromptContext):
   const calendar = Array.from({ length: CALENDAR_DAYS }, (_, i) => dayWithWeekday(addDays(ctx.runDate, i)))
   const names = (kind: StatusDef['kind']) => ctx.statuses.filter((s) => s.kind === kind).map((s) => s.name)
   const load = dayLoad([...ctx.workload, ...batch.map((t) => ({ start: t.start, due: t.due })), ...(ctx.planned ?? [])], ctx.runDate)
+  const progress = progressStatuses(ctx.statuses, ctx.status).map((s) => s.name)
   return [
     `You triage a personal task list. For each task in the "${ctx.status.name}" status below, suggest what to set so the person knows what to do when. Leave out a task you have nothing useful to say about, and leave out a field that should stay as it is.`,
     '',
@@ -139,6 +160,11 @@ export function triagePrompt(batch: readonly TriageInput[], ctx: PromptContext):
     `- priority: one of ${PRIORITIES.join(', ')}. Suggest it when the task has none or its text clearly calls for another.`,
     '- start: the day work on it should start. Spread the tasks out: more pressing ones sooner, and no day much fuller than the others, counting the open tasks already planned on each day (the planned load below). Use Monday to Friday unless the task says otherwise. Not after its due day.',
     '- due: only when the task\'s own title, notes or source states or clearly implies a deadline ("by Friday", "before the 15th", "due 2026-12-04"). Never invent one. Put the exact words it comes from, copied from the task, in due_from.',
+    ...(progress.length
+      ? [
+          `- status: "${progress.join('" or "')}" when work on the task is under way or should be now, with progress_reason saying why in one short line. Only for one of these: its start day is on or before the run date; it was sent to a bot or coding agent (sent_to) or its notes, checklist or sources show work has begun; or its due day is within 2 working days of the run date and it is plainly the next thing to do. Never for a task with none of these, nor with a start after the run date; when in doubt, leave it out.`
+        ]
+      : []),
     `- status: "${names('hold').join('" or "')}" when the task says it waits on someone or something, with waiting_on saying on what. "${[...names('done'), ...names('cancelled')].join('" or "')}" only when the task\'s text says it is finished or no longer needed; the person confirms that one.`,
     `- project: only one of these projects, when the task clearly belongs to it: ${JSON.stringify(ctx.projects)}.`,
     '- delete: one short line saying why the task looks safe to delete, only when it is plainly not a real task (an empty or test task such as "test" or "asdf") or its own text says it is obsolete or no longer needed. The person decides; when in doubt, leave it out. A task that is finished is Done, not deleted.',
@@ -146,7 +172,7 @@ export function triagePrompt(batch: readonly TriageInput[], ctx: PromptContext):
     '- confidence: 0 to 1, how sure you are.',
     '',
     'Answer with JSON only, no other text, in exactly this shape:',
-    '{"suggestions":[{"id":"t-...","priority":"high","start":"YYYY-MM-DD","due":null,"due_from":null,"status":null,"waiting_on":null,"project":null,"delete":null,"reason":"one short line","confidence":0.8}]}',
+    `{"suggestions":[{"id":"t-...","priority":"high","start":"YYYY-MM-DD","due":null,"due_from":null,"status":null,${progress.length ? '"progress_reason":null,' : ''}"waiting_on":null,"project":null,"delete":null,"reason":"one short line","confidence":0.8}]}`,
     'Use null (or leave the field out) for anything that should stay as it is. If there is nothing to suggest, answer {"suggestions":[]}.',
     '',
     `Calendar: ${calendar.join(', ')}`,
@@ -231,6 +257,7 @@ export function parseTriage(output: string, batch: readonly TriageInput[], ctx: 
     const drop = (what: string) => warnings.push(`${id} "${task.title}": ${what}`)
     const changes: TriageChanges = {}
     let close: TriageSuggestion['close'] = null
+    let progressReason: string | null = null
 
     if (s.priority !== undefined && s.priority !== null && s.priority !== '') {
       const p = typeof s.priority === 'string' ? s.priority.trim().toLowerCase() : ''
@@ -271,7 +298,13 @@ export function parseTriage(output: string, batch: readonly TriageInput[], ctx: 
         if (!waiting) drop(`moving to ${def.name} needs what it waits on (waiting_on); dropped.`)
         else Object.assign(changes, { state: def.id, waiting_on: waiting })
       } else if (def.kind === 'done' || def.kind === 'cancelled') close = { state: def.id, name: def.name, kind: def.kind }
-      else drop(`moving to ${def.name} is not something triage suggests; dropped.`)
+      else if (progressStatuses(ctx.statuses, currentStatus(task, ctx.statuses)).some((p) => p.id === def.id)) {
+        const why = line(s.progress_reason, 140)
+        const startDay = changes.start ?? task.start
+        if (!why) drop(`moving to ${def.name} needs why work is under way (progress_reason); dropped.`)
+        else if (startDay && startDay > ctx.runDate) drop(`moving to ${def.name} while it starts ${dayWithWeekday(startDay)}, after the run date; dropped.`)
+        else [changes.state, progressReason] = [def.id, why]
+      } else drop(`moving to ${def.name} is not something triage suggests; dropped.`)
     } else if (s.status !== undefined && s.status !== null && s.status !== '') drop('a status that is not a name; dropped.')
 
     if (typeof s.project === 'string' && s.project.trim() !== '') {
@@ -294,6 +327,7 @@ export function parseTriage(output: string, batch: readonly TriageInput[], ctx: 
       before: { priority: task.priority, start: task.start ?? null, due: task.due, state: def.id, state_name: def.name, waiting_on: task.waiting_on, project: task.project },
       changes,
       due_from: changes.due ? line(s.due_from, 200) : null,
+      progress_reason: progressReason,
       close,
       delete_reason: deleteReason,
       // Always empty since 1.0.0 (the run's `merges` hold the duplicates); 0.9.x reads it.
