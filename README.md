@@ -379,7 +379,7 @@ Besides the capabilities, the worker runs two programs on your machine:
   of the bots and coding agents it was sent to; for the
   other open tasks, their title, priority, start and due day (as workload); how many open tasks
   start or are due on each day; your project names; and the names of your hold, done and
-  cancelled statuses, and of your open statuses after To Do (In Progress) when To Do is triaged. **Claude Code sends that prompt to Anthropic's API** under your own Claude
+  cancelled statuses, and of In Progress when To Do is triaged. **Claude Code sends that prompt to Anthropic's API** under your own Claude
   Code sign-in and settings, as it does any prompt you give it. Nothing is sent until you press
   **Triage with AI** or run `orca-tasks suggest-triage` (or `suggest-merges`). Without Claude Code it says
   so and does nothing.

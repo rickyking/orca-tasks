@@ -20,8 +20,10 @@ The task file keeps its format.
 - **The CLI**: `suggest-triage` prints `status To Do → In Progress (why)`, and its JSON has
   `progress_reason` on the suggestion; `apply-triage <id>` and `--all` apply it. A run kept by an
   earlier version reads as before (no `progress_reason`).
-- **What Claude Code gets** adds, per task to triage, the names of the bots it was handed to and
-  the coding agents sent to its project (`sent_to`, names only), and the name of In Progress. The
+- **What Claude Code gets** adds, per task to triage, the names of the bots it was handed to (and
+  not taken back from) and the coding agents sent to its project (`sent_to`, names only), and the
+  name of In Progress: the status a send moves a task to (named In Progress, or the one that
+  started as it), so another open status you added is never suggested. The
   README's Privacy section and the reference list them.
 - Tests: the prompt offers it only for To Do; the checks; the row and its note; apply and undo;
   the CLI's text, JSON and `--all`; a run kept without `progress_reason`; the review in the

@@ -464,7 +464,11 @@ export function changeRows(s: TriageSuggestion, changes: TriageChanges, statusNa
   if (changes.priority) rows.push({ label: 'Priority', before: priorityLabel(s.before.priority), after: priorityLabel(changes.priority), note: null })
   if (changes.start) rows.push({ label: 'Start', before: shownDay(s.before.start), after: shownDay(changes.start), note: null })
   if (changes.due) rows.push({ label: 'Due', before: shownDay(s.before.due), after: shownDay(changes.due), note: changes.due === s.changes.due && s.due_from ? `from "${s.due_from}"` : null })
-  if (changes.state) rows.push({ label: 'Status', before: s.before.state_name, after: statusName(changes.state), note: changes.waiting_on ? `waiting on ${changes.waiting_on}` : changes.state === s.changes.state && s.progress_reason ? s.progress_reason : null })
+  if (changes.state) {
+    // What it waits on, else why work looks under way (unless the edit picked another status).
+    const why = changes.state === s.changes.state ? s.progress_reason : null
+    rows.push({ label: 'Status', before: s.before.state_name, after: statusName(changes.state), note: changes.waiting_on ? `waiting on ${changes.waiting_on}` : (why ?? null) })
+  }
   if (changes.project) rows.push({ label: 'Project', before: s.before.project ?? '—', after: changes.project, note: null })
   return rows
 }

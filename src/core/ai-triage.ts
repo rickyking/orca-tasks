@@ -20,7 +20,7 @@
 // - for the other open tasks (other statuses): title, priority, start and due, as workload;
 // - how many open tasks start or are due on each day (worked out from the fields above);
 // - the person's projects (names) and the names of their hold, done and cancelled statuses, and of
-//   the open statuses after the first (In Progress) when the first is triaged.
+//   In Progress (the status a send picks) when the first open status is triaged.
 //
 // Its answer is checked strictly: unknown task ids, statuses or projects, a start after the due,
 // a day before the run date, a day that is not an exact date, a due day without a quote from
@@ -31,9 +31,9 @@
 import { readJson, writeJson } from './json-file.ts'
 import { join } from 'node:path'
 import { addDays, dayTime, dayWithWeekday, isDay } from './dates.ts'
-import { findStatus, firstOfKind, resolveStatus } from './statuses.ts'
+import { defaultSendStatus, findStatus, firstOfKind, resolveStatus } from './statuses.ts'
 import { agentNotes, AGENT_NAME, confidenceOf, dismissSuggestion, jsonIn, runAgent, SuggestError, suggestMerges, type AgentOptions } from './suggest.ts'
-import { currentStatus, isClosed, sourcesOf } from './tasks.ts'
+import { currentStatus, isClosed, sourcesOf, startsLater } from './tasks.ts'
 import { BATCH_SIZE, mergeKey, patchReview, reviewOf, reviewOrder, stampsOf, type ReviewPatch, type MergeGroup, type TriageChanges, type TriageResult, type TriageReview, type TriageSuggestion } from './triage-view.ts'
 
 export * from './triage-view.ts'
@@ -94,17 +94,19 @@ export function triageInputs(tasks: readonly Task[], state: string): TriageInput
     }))
 }
 
-/** Who a task was sent to for the work: each bot it was handed to and each coding agent sent to its
- *  project, once each, by name. */
+/** Who a task was sent to for the work: each bot it was handed to (not taken back) and each coding
+ *  agent sent to its project, once each, by name. */
 function sentTo(t: Task): string[] {
-  const names = [...t.handoffs.filter((h) => h.type === 'handoff').map((h) => `bot ${h.bot}`), ...(t.workspaces ?? []).map((w) => `coding agent ${w.agent}`)]
+  const names = [...t.handoffs.filter((h) => h.type === 'handoff' && !h.returned_at).map((h) => `bot ${h.bot}`), ...(t.workspaces ?? []).map((w) => `coding agent ${w.agent}`)]
   return [...new Set(names)]
 }
 
-/** The statuses triage may move a task to when work on it is under way: the open ones other than
- *  the first (In Progress), and only for the first open status's tasks (To Do). */
-export function progressStatuses(statuses: readonly StatusDef[], status: StatusDef): StatusDef[] {
-  return status.id === firstOfKind(statuses, 'open').id ? statuses.filter((s) => s.kind === 'open' && s.id !== status.id) : []
+/** The status triage may move a task to when work on it is under way: In Progress, as sending a
+ *  task picks it (defaultSendStatus), and only for the first open status's tasks (To Do). Null
+ *  when there is none (deleted, or on hold) or the status is another. */
+export function progressStatus(statuses: readonly StatusDef[], status: StatusDef): StatusDef | null {
+  const target = defaultSendStatus(statuses)
+  return status.id === firstOfKind(statuses, 'open').id && target?.kind === 'open' && target.id !== status.id ? target : null
 }
 
 /** The open tasks of the other statuses, as workload: those with a start or due first. */
@@ -150,7 +152,7 @@ export function triagePrompt(batch: readonly TriageInput[], ctx: PromptContext):
   const calendar = Array.from({ length: CALENDAR_DAYS }, (_, i) => dayWithWeekday(addDays(ctx.runDate, i)))
   const names = (kind: StatusDef['kind']) => ctx.statuses.filter((s) => s.kind === kind).map((s) => s.name)
   const load = dayLoad([...ctx.workload, ...batch.map((t) => ({ start: t.start, due: t.due })), ...(ctx.planned ?? [])], ctx.runDate)
-  const progress = progressStatuses(ctx.statuses, ctx.status).map((s) => s.name)
+  const progress = progressStatus(ctx.statuses, ctx.status)
   return [
     `You triage a personal task list. For each task in the "${ctx.status.name}" status below, suggest what to set so the person knows what to do when. Leave out a task you have nothing useful to say about, and leave out a field that should stay as it is.`,
     '',
@@ -160,9 +162,9 @@ export function triagePrompt(batch: readonly TriageInput[], ctx: PromptContext):
     `- priority: one of ${PRIORITIES.join(', ')}. Suggest it when the task has none or its text clearly calls for another.`,
     '- start: the day work on it should start. Spread the tasks out: more pressing ones sooner, and no day much fuller than the others, counting the open tasks already planned on each day (the planned load below). Use Monday to Friday unless the task says otherwise. Not after its due day.',
     '- due: only when the task\'s own title, notes or source states or clearly implies a deadline ("by Friday", "before the 15th", "due 2026-12-04"). Never invent one. Put the exact words it comes from, copied from the task, in due_from.',
-    ...(progress.length
+    ...(progress
       ? [
-          `- status: "${progress.join('" or "')}" when work on the task is under way or should be now, with progress_reason saying why in one short line. Only for one of these: its start day is on or before the run date; it was sent to a bot or coding agent (sent_to) or its notes, checklist or sources show work has begun; or its due day is within 2 working days of the run date and it is plainly the next thing to do. Never for a task with none of these, nor with a start after the run date; when in doubt, leave it out.`
+          `- status: "${progress.name}" when work on the task is under way or should be now, with progress_reason saying why in one short line. Only for one of these: its start day is on or before the run date; it was sent to a bot or coding agent (sent_to) or its notes, checklist or sources show work has begun; or its due day is within 2 working days of the run date and it is plainly the next thing to do. Never for a task with none of these, nor with a start after the run date; when in doubt, leave it out.`
         ]
       : []),
     `- status: "${names('hold').join('" or "')}" when the task says it waits on someone or something, with waiting_on saying on what. "${[...names('done'), ...names('cancelled')].join('" or "')}" only when the task\'s text says it is finished or no longer needed; the person confirms that one.`,
@@ -172,7 +174,7 @@ export function triagePrompt(batch: readonly TriageInput[], ctx: PromptContext):
     '- confidence: 0 to 1, how sure you are.',
     '',
     'Answer with JSON only, no other text, in exactly this shape:',
-    `{"suggestions":[{"id":"t-...","priority":"high","start":"YYYY-MM-DD","due":null,"due_from":null,"status":null,${progress.length ? '"progress_reason":null,' : ''}"waiting_on":null,"project":null,"delete":null,"reason":"one short line","confidence":0.8}]}`,
+    `{"suggestions":[{"id":"t-...","priority":"high","start":"YYYY-MM-DD","due":null,"due_from":null,"status":null,${progress ? '"progress_reason":null,' : ''}"waiting_on":null,"project":null,"delete":null,"reason":"one short line","confidence":0.8}]}`,
     'Use null (or leave the field out) for anything that should stay as it is. If there is nothing to suggest, answer {"suggestions":[]}.',
     '',
     `Calendar: ${calendar.join(', ')}`,
@@ -255,6 +257,7 @@ export function parseTriage(output: string, batch: readonly TriageInput[], ctx: 
     }
     seen.add(id)
     const drop = (what: string) => warnings.push(`${id} "${task.title}": ${what}`)
+    const from = currentStatus(task, ctx.statuses)
     const changes: TriageChanges = {}
     let close: TriageSuggestion['close'] = null
     let progressReason: string | null = null
@@ -298,12 +301,15 @@ export function parseTriage(output: string, batch: readonly TriageInput[], ctx: 
         if (!waiting) drop(`moving to ${def.name} needs what it waits on (waiting_on); dropped.`)
         else Object.assign(changes, { state: def.id, waiting_on: waiting })
       } else if (def.kind === 'done' || def.kind === 'cancelled') close = { state: def.id, name: def.name, kind: def.kind }
-      else if (progressStatuses(ctx.statuses, currentStatus(task, ctx.statuses)).some((p) => p.id === def.id)) {
+      else if (progressStatus(ctx.statuses, from)?.id === def.id) {
         const why = line(s.progress_reason, 140)
-        const startDay = changes.start ?? task.start
+        const start = changes.start ?? task.start
         if (!why) drop(`moving to ${def.name} needs why work is under way (progress_reason); dropped.`)
-        else if (startDay && startDay > ctx.runDate) drop(`moving to ${def.name} while it starts ${dayWithWeekday(startDay)}, after the run date; dropped.`)
-        else [changes.state, progressReason] = [def.id, why]
+        else if (startsLater({ start }, ctx.runDate)) drop(`moving to ${def.name} while it starts ${dayWithWeekday(start as string)}, after the run date; dropped.`)
+        else {
+          changes.state = def.id
+          progressReason = why
+        }
       } else drop(`moving to ${def.name} is not something triage suggests; dropped.`)
     } else if (s.status !== undefined && s.status !== null && s.status !== '') drop('a status that is not a name; dropped.')
 
@@ -320,11 +326,10 @@ export function parseTriage(output: string, batch: readonly TriageInput[], ctx: 
     else if (s.delete !== undefined && s.delete !== null && s.delete !== false && s.delete !== '') drop('a delete flag that is not a reason; dropped.')
 
     if (Object.keys(changes).length === 0 && !close && !deleteReason) continue
-    const def = currentStatus(task, ctx.statuses)
     suggestions.push({
       id,
       title: task.title,
-      before: { priority: task.priority, start: task.start ?? null, due: task.due, state: def.id, state_name: def.name, waiting_on: task.waiting_on, project: task.project },
+      before: { priority: task.priority, start: task.start ?? null, due: task.due, state: from.id, state_name: from.name, waiting_on: task.waiting_on, project: task.project },
       changes,
       due_from: changes.due ? line(s.due_from, 200) : null,
       progress_reason: progressReason,

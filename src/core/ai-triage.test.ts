@@ -10,7 +10,7 @@ import { TaskStore } from './store.ts'
 import { DEFAULT_STATUSES } from './statuses.ts'
 import { stubAgent } from './test/stub-agent.ts'
 import { AGENT_ARGS, runAgent, SuggestError } from './suggest.ts'
-import { changeItem, changeRows, dayLoad, emptyReview, markApplied, markRestored, mergeApplies, mergeItem, mergeKey, patchReview, stampsOf, quotedFrom, NOTE_PREFIX, parseTriage, progressStatuses, readDay, readTriage, reviewOrder, saveTriage, suggestTriage, triageInputs, triageNote, triagePrompt, withTriageNote, workloadTasks, type MergeMode, type TriageItem, type TriageSuggestion } from './ai-triage.ts'
+import { changeItem, changeRows, dayLoad, emptyReview, markApplied, markRestored, mergeApplies, mergeItem, mergeKey, patchReview, stampsOf, quotedFrom, NOTE_PREFIX, parseTriage, progressStatus, readDay, readTriage, reviewOrder, saveTriage, suggestTriage, triageInputs, triageNote, triagePrompt, withTriageNote, workloadTasks, type MergeMode, type TriageItem, type TriageSuggestion } from './ai-triage.ts'
 import type { Task } from './types.ts'
 
 const statuses = DEFAULT_STATUSES.map((s) => ({ ...s }))
@@ -175,12 +175,16 @@ test('In Progress: offered for To Do only, with why; dropped without why, for a 
   try {
     const tasks = (await t.store.read()).tasks
     const [todo, inProgress, pending] = statuses
-    assert.deepEqual(progressStatuses(statuses, todo).map((s) => s.name), ['In Progress'])
-    assert.deepEqual(progressStatuses(statuses, pending), [], 'only the first open status gets it')
+    assert.equal(progressStatus(statuses, todo)?.name, 'In Progress')
+    assert.equal(progressStatus(statuses, pending), null, 'only the first open status gets it')
+    // Another open status is not In Progress; In Progress renamed is still the one.
+    const custom = [todo, { ...inProgress, name: 'Doing' }, { id: 'review', name: 'Review', color: 'gray', kind: 'open', closed: false } as const, ...statuses.slice(2)]
+    assert.equal(progressStatus(custom, todo)?.name, 'Doing')
+    assert.equal(progressStatus(custom.filter((s) => s.id !== inProgress.id), todo), null, 'none when In Progress is gone')
     // A task handed to a bot and sent to a project: the agent sees who, by name only.
-    const sent = tasks.map((task) => (task.id === t.report.id ? ({ ...task, handoffs: [{ bot: 'Ada', type: 'handoff' }, { bot: 'Ada', type: 'handoff' }, { bot: 'Bea', type: 'question' }], workspaces: [{ agent: 'claude' }] } as unknown as Task) : task))
+    const sent = tasks.map((task) => (task.id === t.report.id ? ({ ...task, handoffs: [{ bot: 'Ada', type: 'handoff' }, { bot: 'Ada', type: 'handoff' }, { bot: 'Bea', type: 'question' }, { bot: 'Cy', type: 'handoff', returned_at: '2026-11-30T09:00:00.000Z' }], workspaces: [{ agent: 'claude' }] } as unknown as Task) : task))
     const inputs = triageInputs(sent, 'todo')
-    assert.deepEqual(inputs[0].sent_to, ['bot Ada', 'coding agent claude'], 'once each; a question is not work handed over')
+    assert.deepEqual(inputs[0].sent_to, ['bot Ada', 'coding agent claude'], 'once each; a question or a task taken back is not work handed over')
     assert.deepEqual(inputs[1].sent_to, [])
     const prompt = triagePrompt(inputs, { runDate: '2026-12-01', status: todo, statuses, projects: [], workload: [] })
     assert.match(prompt, /- status: "In Progress" when work on the task is under way or should be now, with progress_reason/)

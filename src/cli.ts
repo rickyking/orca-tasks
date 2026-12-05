@@ -210,7 +210,7 @@ Triage with AI (suggest-triage, apply-triage; tidy and apply-tidy are the same c
   title, notes, sources, tags, project, priority, start, due, created time and the names of the
   bots and coding agents it was sent to; per other open task: title, priority, start and due; how
   many open tasks start or are due on each day; the project names; the names of the hold, done
-  and cancelled statuses, and of In Progress (the open statuses after To Do) when To Do is
+  and cancelled statuses, and of In Progress (the status a send moves a task to) when To Do is
   triaged. A move to In Progress comes with why work looks under way. It runs as claude --print,
   with no tools, no MCP servers and no saved session. Its answer is checked: unknown ids,
   statuses or projects, a day in the past or not exact, a start after the due, a due day
