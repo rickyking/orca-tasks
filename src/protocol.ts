@@ -197,7 +197,7 @@ declare module 'orca' {
     'tasks.applyTriage': {
       /** `label`: the action as the review's history names it, for ⌘Z (none from the CLI). */
       input: { run: string; runDate: string; items: TriageItem[]; label?: string }
-      output: { applied: Task[]; done: Task[]; deleted: Task[]; merges: (MergeOutcome & { keeper: Task })[]; skipped: { id: string; reason: string }[] }
+      output: { applied: Task[]; done: Task[]; started: Task[]; deleted: Task[]; merges: (MergeOutcome & { keeper: Task })[]; skipped: { id: string; reason: string }[] }
     }
     /** ⌘Z in the review: takes back the last action of the run's history (its tasks put back as
      *  they were, its rows as they were); answers it, the tasks kept (changed since), and the

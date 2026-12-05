@@ -25,6 +25,7 @@ test('review keys: move, accept, edit, skip, done, delete, the whole run', () =>
   assert.deepEqual(key('e'), { kind: 'edit' })
   assert.deepEqual(key('s'), { kind: 'skip' })
   assert.deepEqual(key('x'), { kind: 'done' })
+  assert.deepEqual(key('i'), { kind: 'progress' })
   assert.deepEqual(key('Delete'), { kind: 'delete' })
   assert.deepEqual(key('Backspace'), { kind: 'delete' })
   assert.deepEqual(key('A', {}, true), { kind: 'run', question: 'accept-all' }, 'Shift+A: Accept all shown')
@@ -32,7 +33,7 @@ test('review keys: move, accept, edit, skip, done, delete, the whole run', () =>
   for (const k of ['E', 'S', 'X', 'U']) assert.equal(key(k, {}, true), null, `Shift+${k} is not ${k}`)
   // Before a row has the ring, the row keys are left to the panel (X, S for the task open beside
   // the review); moving and the whole run's keys still work.
-  for (const k of ['a', 'e', 's', 'x', 'Delete', 'Backspace']) assert.equal(key(k, { focused: false }), null, `${k} with no row focused`)
+  for (const k of ['a', 'e', 's', 'x', 'i', 'Delete', 'Backspace']) assert.equal(key(k, { focused: false }), null, `${k} with no row focused`)
   assert.deepEqual(key('j', { focused: false }), { kind: 'move', to: 'next' })
   assert.deepEqual(key('u', { focused: false }), { kind: 'run', question: 'undo' })
   assert.deepEqual(key('A', { focused: false }, true), { kind: 'run', question: 'accept-all' })

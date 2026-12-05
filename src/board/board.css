@@ -1989,7 +1989,11 @@ html.adaptive .column {
 .triage-keys {
   margin: 0 0 6px;
 }
-/* A row marked done: its suggestion was not applied. */
-.triage-row.done .changes {
+.triage-actions .start-task:hover {
+  color: var(--blue);
+}
+/* A row marked done or moved to In Progress: its suggestion was not applied. */
+.triage-row.done .changes,
+.triage-row.started .changes {
   opacity: 0.5;
 }

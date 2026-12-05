@@ -10,6 +10,7 @@
 //   E               edit it
 //   S               skip it, or restore a skipped one
 //   X               mark its task done (as the status menu's X)
+//   I               move its task to In Progress
 //   Delete ⌫        ask "Delete …?"; again (or Enter) deletes, Esc keeps it
 //   Shift+A         Accept all shown, after a confirm (Shift+A again or Enter)
 //   U               Undo last triage, after a confirm (U again or Enter)
@@ -45,6 +46,7 @@ export type ReviewStep =
   | { kind: 'edit' }
   | { kind: 'skip' }
   | { kind: 'done' }
+  | { kind: 'progress' }
   /** Ask "Delete …?" on the focused row, or delete when a row already asks. */
   | { kind: 'delete' }
   /** Enter: yes to the question shown (the row's Delete, or the whole run's). */
@@ -99,6 +101,8 @@ export function reviewKey(key: string, shift: boolean, review: ReviewScreen): Re
       return { kind: 'skip' }
     case 'x':
       return { kind: 'done' }
+    case 'i':
+      return { kind: 'progress' }
     case 'Delete':
     case 'Backspace':
       return { kind: 'delete' }
@@ -142,10 +146,11 @@ export function reviewShortcutList(): [string, string][] {
     ['E', 'Edit the row; in the editor 1 2 3 4 0 set the priority, S or D then 1 2 3 M W the start or due (P picks a day, 0 leaves it as it is), Enter accepts, Esc cancels. On a duplicate row: the task to keep, its due day and priority'],
     ['S', 'Skip the row, or restore a skipped one (a duplicate group skipped is not suggested again)'],
     ['X', 'Mark the task done; on a duplicate row, merge, then mark the kept task done'],
+    ['I', 'Move the task to In Progress (not on a duplicate row, nor when it is In Progress already)'],
     ['Delete  or  ⌫', 'Delete the task (on a duplicate row, the other copies, without merging): asks once in the row; again or Enter deletes, Esc keeps it'],
     ['Shift+A', 'Accept all shown, after a confirm (Shift+A again or Enter)'],
     ['U', 'Undo last triage, after a confirm (U again or Enter)'],
-    ['⌘Z  or  Ctrl+Z', 'Undo the last action in the review (accept, edit accepted, merge, skip or restore, done, delete; Accept all shown is one), one at a time'],
+    ['⌘Z  or  Ctrl+Z', 'Undo the last action in the review (accept, edit accepted, merge, skip or restore, done, In Progress, delete; Accept all shown is one), one at a time'],
     ['⇧⌘Z  or  Ctrl+Shift+Z, Ctrl+Y', 'Redo what ⌘Z took back'],
     ['Esc', 'Answer No, leave the editor, or close the review']
   ]

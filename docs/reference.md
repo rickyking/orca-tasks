@@ -417,7 +417,10 @@ work (see CLI below).
   - **Accept** applies that row; **Edit** opens the priority, start and due fields (and checkboxes
     to keep the status or project change), then **Accept as edited**; **Skip** greys it
     (**Restore** brings it back); **Done** moves the task to Done at once, as `orca-tasks done`
-    does (no line in its notes), and shows the row as ✓ Done; **Delete** asks once, in the row
+    does (no line in its notes), and shows the row as ✓ Done; **In Progress** (since 1.2.2) moves
+    the task to In Progress at once, as its status menu would (off hold too; no line in its notes;
+    whatever the row suggests), and shows the row as ✓ In Progress; it is left out when there is no
+    In Progress status or the task is in it already, and never shown on a duplicate row; **Delete** asks once, in the row
     ("Delete …? Undo last triage puts it back.", with **Delete task** and **Keep it**; Esc keeps
     it too), then deletes the task as `orca-tasks rm` does and shows the row as Deleted.
   - A **Done** suggestion is a flag pointing at the row's **Done**; a **Cancelled** one is a flag
@@ -428,9 +431,11 @@ work (see CLI below).
   - An accepted row turns green; a row that could not be applied says why (the task changed after
     the suggestion, or its start would come after its due).
 - **Accept all shown** applies every change row still waiting (not skipped, not being edited), in
-  one write. It never merges, marks a task done or deletes one: duplicates are merged one row at a
+  one write. It never merges, marks a task done or deletes one, and moves a task to In Progress only when
+  its row suggests it: duplicates are merged one row at a
   time.
-- **Undo last triage** puts back every task accepted, merged, marked done or deleted from the
+- **Undo last triage** puts back every task accepted, merged, marked done, moved to In Progress
+  or deleted from the
   run, in one step (a task marked done goes back to the status it had; a deleted task comes back
   exactly as it was, id, fields, notes and history, at its place in the list); a task changed
   since stays as it is and the notice says so. The file's `last_triage` keeps each task as it was
@@ -497,10 +502,11 @@ work (see CLI below).
   | --- | --- |
   | ↓ ↑ or J K | Move a ring between the rows still to decide (waiting, skipped, being edited), never onto a decided or changed one; the rows never move. The duplicates come first |
   | Home, End | The first, the last waiting row |
-  | A | Accept the row with the ring (on a duplicate row: Merge); before a row has it, A, E, S, X and Delete are left to the panel. The ring moves to the next waiting row (as after S, X and Delete) |
+  | A | Accept the row with the ring (on a duplicate row: Merge); before a row has it, A, E, S, X, I and Delete are left to the panel. The ring moves to the next waiting row (as after S, X, I and Delete) |
   | E | Edit it. In a change row's editor: 1 2 3 4 0 the priority (urgent, high, medium, low, none); S or D, then 1 2 3 M W the start or due day (1, 2 or 3 days after the run date, the Monday after it, one week after it; the row lists each date), P the date picker, 0 no change to that day (it stays as it is). In a duplicate row's editor: its three choices. Enter or A accepts as edited, Esc unmarks the date row, then cancels the edit. The arrows and J K wait until then |
   | S | Skip it, or restore a skipped one |
   | X | Mark the task done (as the status menu's X); on a duplicate row, merge, then mark the kept task done |
+  | I | Move the task to In Progress (since 1.2.2), as the row's **In Progress** does; nothing on a duplicate row or a task in In Progress already |
   | Delete or Backspace (⌫) | Ask "Delete …?" in the row; Delete, Backspace or Enter again deletes (on a duplicate row, the other copies), Esc keeps it |
   | Shift+A | **Accept all shown**, after a question in the review (Shift+A again or Enter: yes; Esc: no) |
   | U | **Undo last triage**, after a question (U again or Enter: yes; Esc: no) |
@@ -1133,6 +1139,12 @@ is replaced the same way).
 as any other change. A suggestion in `triage-suggestions.json` gains `progress_reason` (why work
 looks under way; missing in runs kept before 1.2.0, read as none). Earlier versions read a 1.2.0
 run and apply its In Progress rows as status changes.
+
+**1.2.2** adds no schema to `tasks.json` either: a task moved with the review's **In Progress** is
+kept in `last_triage` as any other change of the run. In `triage-suggestions.json` its row is
+`started`, and its history step's item is `{ "id", "based_on", "progress": true }`. 1.2.0 and
+1.2.1 read such a run: they count a `started` row as no longer waiting (left out of the counts and
+of Accept all shown), though they show it without a mark; their ⌘Z puts the task back, and their Redo of that step leaves it as it is.
 
 `revision` goes up by one on every write, so a reader can tell cheaply whether anything changed.
 Fields this version does not know, on the file or on a task, are kept when it writes.

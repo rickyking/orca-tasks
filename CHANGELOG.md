@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.2
+
+**An In Progress button on each change row of the Triage with AI review**
+
+Updating does not ask you to approve the plugin again: the manifest changes only its version.
+The task file keeps its format.
+
+- **In Progress**, beside Done, moves the row's task to In Progress at once, as its status menu
+  would (a task on hold comes off hold), whatever the row suggests. Like Done it adds no line to
+  the task's notes, marks the row **✓ In Progress**, and is one step for ⌘Z, which names it in the
+  notice (`Undid: In Progress on "…"`), with Redo; **Undo last triage** puts it back too.
+- **The key is I**, on the row with the ring, as the button shows and **?** lists.
+- It is not on duplicate rows, and is left out when the task is in In Progress already or there
+  is no In Progress status (the one a send moves a task to). **Accept all shown** never presses it.
+- Tests: the store's apply (off hold, no notes line, a second press or a closed task skipped,
+  undo); the I key; the button, the row's mark, ⌘Z and its notice in the browser, and none on a
+  duplicate row. The review screenshots show the new button.
+
 ## 1.2.0
 
 **Triage with AI can suggest moving a To Do task to In Progress**

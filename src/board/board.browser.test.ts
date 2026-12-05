@@ -1899,6 +1899,52 @@ test('In Progress in the triage review: a Status row with why, Edit can leave th
   }
 })
 
+test('In Progress on a triage row: the button and I move the task there at once, the row shows it, ⌘Z puts it back with a notice; never on a duplicate row', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
+  const { server, port } = await serve()
+  const browser = await Browser.open()
+  const base = `http://127.0.0.1:${port}`
+  const row = (id: string) => browser.eval<string>(`document.querySelector('.triage-row[data-id="${id}"]')?.textContent ?? ''`)
+  const buttons = (id: string) => browser.eval<string[]>(`[...document.querySelectorAll('.triage-row[data-id="${id}"] .triage-actions button')].map((b) => b.textContent)`)
+  const press = (label: string) => browser.eval(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.getAttribute('aria-label') === ${JSON.stringify(label)} || x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error('no button ' + ${JSON.stringify(label)}); b.click() })()`)
+  const key = async (name: string, mods = 0) => {
+    const code = name.length === 1 ? `Key${name.toUpperCase()}` : name
+    const text = name.length === 1 && !(mods & 6) ? name : null
+    await browser.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key: name, code, windowsVirtualKeyCode: name.length === 1 ? name.toUpperCase().charCodeAt(0) : 13, modifiers: mods, ...(text ? { text } : {}) })
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code, modifiers: mods })
+    await sleep(200)
+  }
+  const stateOf = (id: string) => browser.eval<string>(`window.__tasks.find((t) => t.id === '${id}').state`)
+  try {
+    await browser.load(`${base}/sidebar`, 420, 1000)
+    await browser.eval(`window.__merges = true`)
+    await press('Triage with AI')
+    await sleep(500)
+    assert.deepEqual(await buttons('t-alice'), ['AcceptA', 'EditE', 'SkipS', 'DoneX', 'In ProgressI', 'Delete⌫'])
+    assert.ok(!(await buttons('merge:t-memo')).some((b) => b.startsWith('In Progress')), 'not on a duplicate row')
+    // The button: the task moves at once, the row says so and has nothing left to press.
+    await browser.eval(`[...document.querySelectorAll('.triage-row[data-id="t-alice"] button')].find((b) => b.textContent.startsWith('In Progress')).click()`)
+    await sleep(300)
+    assert.equal(await stateOf('t-alice'), 'in-progress')
+    assert.match(await row('t-alice'), /✓ In Progress/)
+    assert.deepEqual(await buttons('t-alice'), [])
+    assert.equal(await browser.eval(`getComputedStyle(document.querySelector('.triage-row[data-id="t-alice"] .changes')).opacity`), '0.5', 'its suggested changes dimmed: not applied')
+    assert.equal(await browser.eval(`window.__tasks.find((t) => t.id === 't-alice').notes`), '', 'no AI triage line')
+    // ⌘Z: back in To Do, the notice names it, the row waits again.
+    await key('z', 4)
+    assert.equal(await stateOf('t-alice'), 'todo')
+    assert.match(await browser.eval<string>(`document.querySelector('.notice').textContent`), /Undid: In Progress on "Reply to Alice"/)
+    assert.doesNotMatch(await row('t-alice'), /✓ In Progress/)
+    // I on the focused row does the same.
+    await browser.eval(`document.querySelector('.triage-row[data-id="t-plan"]').focus()`)
+    await key('i')
+    assert.equal(await stateOf('t-plan'), 'in-progress')
+    assert.match(await row('t-plan'), /✓ In Progress/)
+  } finally {
+    await browser.close()
+    server.close()
+  }
+})
+
 test('Delete in the triage review: asks once in the row, Keep it and Esc keep the task, Accept all shown never deletes, undo puts the task back in its place, and a deleted row comes back as deleted', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
   const { server, port } = await serve()
   const browser = await Browser.open()
@@ -1989,7 +2035,7 @@ test('the Triage with AI review by keys: move past decided rows, accept, edit wi
     await browser.eval(`document.querySelector('.triage-ai').click()`)
     await sleep(600)
     // Each key shows beside its button; with no row focused, a line says how to start.
-    assert.deepEqual(await keysOn('.triage-row[data-id="t-alice"] .triage-actions kbd'), ['A', 'E', 'S', 'X', '⌫'])
+    assert.deepEqual(await keysOn('.triage-row[data-id="t-alice"] .triage-actions kbd'), ['A', 'E', 'S', 'X', 'I', '⌫'])
     assert.deepEqual(await keysOn('.triage-head kbd'), ['Esc'], 'Close; Undo last triage shows U once there is something to undo')
     assert.deepEqual(await keysOn('.triage-bar kbd'), ['⇧A'])
     assert.match(await browser.eval<string>(`document.querySelector('.triage-keys')?.textContent ?? ''`), /↓ or J picks a row/)
