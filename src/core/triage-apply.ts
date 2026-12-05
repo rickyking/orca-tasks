@@ -6,7 +6,7 @@ import { mergeTasks, type MergePlan } from './merge.ts'
 import type { OrcaProject } from './projects.ts'
 import { normalizeStatuses } from './statuses.ts'
 import { isClosed, keepTriageEntry, patchTask, restoreEntries, TaskInputError } from './tasks.ts'
-import { changesProblem, itemTasks, triageNote, withTriageNote, type MergeItem, type MergeOutcome, type TriageItem } from './triage-view.ts'
+import { changesProblem, itemTasks, startStatus, triageNote, withTriageNote, type MergeItem, type MergeOutcome, type TriageItem } from './triage-view.ts'
 import type { LastTriage, Task, TaskFile } from './types.ts'
 
 type Entry = LastTriage['entries'][number]
@@ -14,6 +14,8 @@ type Entry = LastTriage['entries'][number]
 export interface ApplyResult {
   applied: Task[]
   done: Task[]
+  /** Moved to In Progress (the review's In Progress). Since 1.2.2. */
+  started: Task[]
   deleted: Task[]
   merges: (MergeOutcome & { keeper: Task })[]
   skipped: { id: string; reason: string }[]
@@ -22,7 +24,8 @@ export interface ApplyResult {
 /**
  * Applies items of the run `run` to `file`: each change as an edit would (patchTask), with a line
  * in the task's notes saying what it changed; a `done` item marks its task done as `orca-tasks
- * done` does; a `delete` item deletes it as `orca-tasks rm` does; a `merge` item merges a
+ * done` does; a `progress` item moves it to In Progress as its status menu would (no line in
+ * its notes); a `delete` item deletes it as `orca-tasks rm` does; a `merge` item merges a
  * duplicate group as `orca-tasks merge` does (then marks the kept task done, or instead deletes
  * the others, as its mode says). A task that is gone, changed after the suggestion (`based_on`), or
  * whose change does not fit (a start after its due) is skipped with the reason; the rest apply.
@@ -31,7 +34,7 @@ export interface ApplyResult {
  */
 export function applyTriageItems(file: TaskFile, run: string, items: readonly TriageItem[], runDate: string, now: () => Date, orca: readonly OrcaProject[]): ApplyResult & { changed: boolean } {
   const statuses = file.statuses ?? normalizeStatuses(undefined)
-  const out: ApplyResult = { applied: [], done: [], deleted: [], merges: [], skipped: [] }
+  const out: ApplyResult = { applied: [], done: [], started: [], deleted: [], merges: [], skipped: [] }
   const entries = file.last_triage?.run === run ? [...file.last_triage.entries] : []
   const skip = (id: string, reason: string) => out.skipped.push({ id, reason })
   for (const item of items) {
@@ -69,6 +72,17 @@ export function applyTriageItems(file: TaskFile, run: string, items: readonly Tr
       const when = now()
       next = patchTask(task, { done_at: when.toISOString() }, when, [], statuses)
       out.done.push(next)
+    } else if (item.progress) {
+      // As the status menu moves it: an open or held task to In Progress; undo puts it back.
+      const target = startStatus(statuses)
+      const problem = !target ? 'there is no In Progress status' : isClosed(task) ? 'it is closed already' : task.state === target.id ? `it is in ${target.name} already` : null
+      if (problem || !target) {
+        skip(item.id, problem ?? '')
+        continue
+      }
+      const when = now()
+      next = patchTask(task, { state: target.id }, when, [], statuses)
+      out.started.push(next)
     } else {
       const problem = changesProblem(item.changes, statuses)
       if (problem) {
@@ -87,7 +101,7 @@ export function applyTriageItems(file: TaskFile, run: string, items: readonly Tr
     file.tasks[index] = next
     keepTriageEntry(entries, { id: task.id, at: next.updated_at, before: task })
   }
-  const changed = out.applied.length + out.done.length + out.deleted.length + out.merges.length > 0
+  const changed = out.applied.length + out.done.length + out.started.length + out.deleted.length + out.merges.length > 0
   if (changed) file.last_triage = { run, entries }
   return { ...out, changed }
 }

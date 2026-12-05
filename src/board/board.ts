@@ -33,7 +33,7 @@ import type { BotOffer, ProjectOffer, ProjectPlace, TaskPaths } from '../protoco
 import { cx, h, icon, mountInto } from './dom.ts'
 import { autoScroll, ghostOf, insertionIndex, moveIndex, pointerDrag } from './drag.ts'
 import type { TriageItem } from '../core/triage-view.ts'
-import { appliedPatch, BATCH_SIZE, changeItem, changeRows, isSettled, isWaiting, markRestored, mergeApplies, mergeItem, mergePick, patchReview, priorityLabel, reviewOf, reviewRows, rowApplies, rowWaiting, shownDay, skipPatch, stampsOf, stillApplies, waitingRows, type ChangeAct, type ChangeRow, type MergeMode, type MergePick, type ReviewPatch, type ReviewRow, type MergeGroup, type TriageChanges, type TriageResult, type TriageReview, type TriageRowState, type TriageSuggestion } from '../core/triage-view.ts'
+import { appliedPatch, BATCH_SIZE, changeItem, changeRows, isSettled, isWaiting, markRestored, mergeApplies, mergeItem, mergePick, patchReview, priorityLabel, reviewOf, reviewRows, rowApplies, rowWaiting, shownDay, skipPatch, stampsOf, startStatus, stillApplies, waitingRows, type ChangeAct, type ChangeRow, type MergeMode, type MergePick, type ReviewPatch, type ReviewRow, type MergeGroup, type TriageChanges, type TriageResult, type TriageReview, type TriageRowState, type TriageSuggestion } from '../core/triage-view.ts'
 import { backAction, forwardAction, MOUSE_NAV_EVENTS, MouseNav, ViewHistory, type View } from './history.ts'
 import { keyTarget as statusKeyTarget, QUICK_ROOM, quickIcon, quickStatuses } from './quick.ts'
 import { keyAction, moveCursor, shortcutList, type FieldPlace, type KeyAction, type KeyScreen, type KeyTarget } from './keys.ts'
@@ -3235,6 +3235,8 @@ function applyLabel(view: TriageView, row: ApplyRow): string {
     ? 'Delete'
     : 'done' in row
       ? 'Done'
+      : 'progress' in row
+        ? 'In Progress'
       : row.changes.state && row.s.close?.state === row.changes.state
         ? `Mark ${row.s.close.name}`
         : reviewIn(view).edits[row.s.id]
@@ -3498,7 +3500,7 @@ function triageRow(view: TriageView, s: TriageSuggestion, first: boolean): HTMLE
   const editing = rowState === 'editing' && !stale
   const closeDef = s.close ? state.statuses.find((d) => d.id === s.close?.state) : null
   const failed = review.failed[s.id]
-  const badge = rowBadge(rowState, stale, failed, { deleted: ['deleted', 'Deleted'], accepted: ['ok', '✓ Accepted'], done: ['ok', '✓ Done'], skipped: ['', 'Skipped'] })
+  const badge = rowBadge(rowState, stale, failed, { deleted: ['deleted', 'Deleted'], accepted: ['ok', '✓ Accepted'], done: ['ok', '✓ Done'], started: ['ok', '✓ In Progress'], skipped: ['', 'Skipped'] })
   const focused = view.focus ? view.focus === s.id : first
   return h(
     'li',
@@ -3540,9 +3542,18 @@ function triageRow(view: TriageView, s: TriageSuggestion, first: boolean): HTMLE
             ? h('button', { title: withKey('Restore', 's'), class: 'btn ghost sm', disabled: view.working, onclick: () => skipRow(view, s.id, false, `"${s.title}"`) }, 'Restore', kbd('s'))
             : h('button', { title: withKey('Skip', 's'), class: 'btn ghost sm', disabled: view.working, onclick: () => actOn(view, s, () => skipRow(view, s.id, true, `"${s.title}"`)) }, 'Skip', kbd('s')),
           h('button', { class: 'btn ghost sm done-task', disabled: view.working, title: withKey('Mark the task done; Undo last triage reopens it', 'x'), onclick: () => actOn(view, s, () => void acceptTriage(view, [{ s, done: true }])) }, 'Done', kbd('x')),
+          canStart(s) ? h('button', { class: 'btn ghost sm start-task', disabled: view.working, title: withKey('Move the task to In Progress; Undo last triage puts it back', 'i'), onclick: () => actOn(view, s, () => void acceptTriage(view, [{ s, progress: true }])) }, 'In Progress', kbd('i')) : null,
           h('button', { class: 'btn ghost sm delete-task', disabled: view.working, title: withKey('Delete the task: asks once; Undo last triage puts it back', '⌫'), onclick: () => askDelete(view, s.id) }, 'Delete', kbd('⌫'))
         )
   )
+}
+
+/** Whether a row offers In Progress: there is an In Progress status and its task is open and not
+ *  in it already. */
+function canStart(s: TriageSuggestion): boolean {
+  const target = startStatus(state.statuses)
+  const task = state.tasks.find((t) => t.id === s.id)
+  return Boolean(target && task && !isClosed(task) && task.state !== target.id)
 }
 
 /** A row of the review shown asks "Delete …?" and still can be deleted (it waits, its tasks are
@@ -3642,6 +3653,9 @@ function reviewStep(view: TriageView, step: ReviewStep): void {
       return
     case 'done':
       return actOn(view, s, () => void acceptTriage(view, [{ s, done: true }]))
+    case 'progress':
+      if (canStart(s)) actOn(view, s, () => void acceptTriage(view, [{ s, progress: true }]))
+      return
     case 'delete':
       return askDelete(view, s.id)
     case 'change':
@@ -3740,7 +3754,7 @@ function renderTriageReview(view: TriageView): HTMLElement {
       null,
       h('div', { class: 'triage-bar' }, h('span', { class: 'triage-summary' }, summary), h('button', { class: 'btn primary sm', title: 'Every change row still waiting; never a merge, a done or a delete', disabled: shown.length === 0 || view.working, onclick: () => void acceptTriage(view, shown, acceptAllLabel(shown.length)) }, `Accept all shown (${shown.length})`, kbd('⇧A'))),
       runQuestion(view, shown.length),
-      rows && !view.focus ? h('div', { class: 'hint triage-keys' }, 'Keys: ↓ or J picks a row, then A accept (on a duplicate row, merge), E edit, S skip, X done, ⌫ delete. ? lists them all.') : null,
+      rows && !view.focus ? h('div', { class: 'hint triage-keys' }, 'Keys: ↓ or J picks a row, then A accept (on a duplicate row, merge), E edit, S skip, X done, I In Progress, ⌫ delete. ? lists them all.') : null,
       merges.length
         ? [
             h('div', { class: 'triage-section' }, 'Duplicates', h('span', { class: 'hint' }, 'among the open tasks · Merge folds the others into the one kept')),

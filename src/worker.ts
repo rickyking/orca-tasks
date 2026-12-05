@@ -44,7 +44,7 @@ import type { BotOffer, ProjectOffer, ProjectPlace, SendPrefs, TaskPaths, Triage
 import { prefsKey, readPrefsFile, readProjectPrefs, writePrefsFile, writeProjectPrefs, type ProjectPrefs } from './core/send-prefs.ts'
 import { branchUnavailable, chooseBase, defaultRunGit, planInPlace, readBases, type RunGit } from './core/branches.ts'
 
-export const VERSION = '1.2.0'
+export const VERSION = '1.2.2'
 const TICK_MS = 2_000
 const STATUS_ITEM = 'today'
 /** The panel the status bar item shows (`contributes.panels`). */
@@ -996,11 +996,11 @@ export function createWorker(options: WorkerOptions = {}) {
       // The changes themselves are checked by the store, under the lock.
       if (items.some((item) => !item || typeof item.id !== 'string')) throw invalid('Apply: a suggestion without a task.')
       const result = await store.applyTriage(run, items, runDate)
-      // The review follows: applied rows accepted, done ones done, deleted ones deleted, refused ones
-      // waiting with why.
+      // The review follows: applied rows accepted, done ones done, started ones in In Progress,
+      // deleted ones deleted, refused ones waiting with why.
       // An apply from the review (it has a label) is one action of its history, for ⌘Z.
       await onTriageFile(() => changeReview(home, run, (review) => appliedPatch(review, result, items, typeof label === 'string' ? label : undefined))).catch(() => null)
-      orca.log(`triage: applied ${result.applied.length}${result.merges.length ? `, merged ${result.merges.length}` : ''}${result.done.length ? `, done ${result.done.length}` : ''}${result.deleted.length ? `, deleted ${result.deleted.length}` : ''}${result.skipped.length ? `, skipped ${result.skipped.length}` : ''}`)
+      orca.log(`triage: applied ${result.applied.length}${result.merges.length ? `, merged ${result.merges.length}` : ''}${result.done.length ? `, done ${result.done.length}` : ''}${result.started.length ? `, in progress ${result.started.length}` : ''}${result.deleted.length ? `, deleted ${result.deleted.length}` : ''}${result.skipped.length ? `, skipped ${result.skipped.length}` : ''}`)
       await refresh(true)
       return result
     })

@@ -469,6 +469,32 @@ test('undo puts several deleted tasks back in their places, also one changed bef
   }
 })
 
+test('In Progress in a triage run: the task moves there as its status menu would, no line in the notes, the row started; again, closed or without the status: skipped; undo puts it back', async () => {
+  const t = await setup()
+  try {
+    await t.store.update(t.review.id, { waiting_on: 'Bob' })
+    const before = (await t.store.read()).tasks
+    t.tick()
+    const result = await t.store.applyTriage('run-1', [{ id: t.report.id, progress: true }, { id: t.review.id, progress: true }], '2026-12-01')
+    assert.deepEqual([result.started.map((x) => x.id), result.applied, result.done, result.deleted], [[t.report.id, t.review.id], [], [], []])
+    for (const task of result.started) {
+      assert.deepEqual([task.state, task.waiting_on], ['in-progress', null], 'in In Progress, off hold')
+      assert.equal(task.notes, before.find((x) => x.id === task.id)?.notes, 'no AI triage line: the person did it')
+    }
+    const marks = markApplied(emptyReview(true), result)
+    assert.deepEqual(marks.rows, { [t.report.id]: 'started', [t.review.id]: 'started' })
+    assert.deepEqual(marks.bases, Object.fromEntries(result.started.map((x) => [x.id, x.updated_at])))
+    // Again, on a task in In Progress already, or closed: skipped, nothing written.
+    const again = await t.store.applyTriage('run-1', [{ id: t.report.id, progress: true }, { id: t.closed.id, progress: true }], '2026-12-01')
+    assert.deepEqual([again.started, again.skipped.map((x) => x.reason)], [[], ['it is in In Progress already', 'it is closed already']])
+    const undo = await t.store.undoTriage()
+    assert.deepEqual(undo.restored.map((x) => x.id).sort(), [t.report.id, t.review.id].sort())
+    assert.deepEqual((await t.store.read()).tasks, before, 'back as they were: the held one on hold again')
+  } finally {
+    await t.stop()
+  }
+})
+
 test('done in a triage run: as orca-tasks done marks it, no line in the notes, undone with the run\'s other changes back to the status it had', async () => {
   const t = await setup()
   try {

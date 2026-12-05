@@ -5,6 +5,7 @@
 // its answer are in ai-triage.ts.
 
 import { dayWithWeekday, isDay } from './dates.ts'
+import { defaultSendStatus } from './statuses.ts'
 import { PRIORITY_RANK } from './tasks.ts'
 import { PRIORITIES, type Priority, type StatusDef } from './types.ts'
 
@@ -114,8 +115,9 @@ export function mergeKey(keep: string): string {
 }
 
 /** One row of the review: waiting for the person (the default), accepted, skipped, being edited,
- *  deleted, or marked done (its task moved to Done from the review). */
-export type TriageRowState = 'pending' | 'accepted' | 'skipped' | 'editing' | 'deleted' | 'done'
+ *  deleted, marked done (its task moved to Done from the review), or started (its task moved to
+ *  In Progress from the review, since 1.2.2). */
+export type TriageRowState = 'pending' | 'accepted' | 'skipped' | 'editing' | 'deleted' | 'done' | 'started'
 
 /** The person's decisions on a run's suggestions. */
 export interface TriageReview {
@@ -140,18 +142,26 @@ export interface TriageReview {
   redo?: ReviewAction[]
 }
 
-/** One task to change in the file: a suggestion's changes, Done, or Delete; or (since 1.0.0) a
- *  duplicate group to merge, whose `id` is its row's key. */
+/** One task to change in the file: a suggestion's changes, Done, In Progress (since 1.2.2), or
+ *  Delete; or (since 1.0.0) a duplicate group to merge, whose `id` is its row's key. */
 export type TriageItem =
   | ({ id: string; based_on?: string | null; merge?: never } & (
-      | { changes: TriageChanges; done?: never; delete?: never }
-      | { done: true; changes?: never; delete?: never }
-      | { delete: true; changes?: never; done?: never }
+      | { changes: TriageChanges; done?: never; progress?: never; delete?: never }
+      | { done: true; changes?: never; progress?: never; delete?: never }
+      | { progress: true; changes?: never; done?: never; delete?: never }
+      | { delete: true; changes?: never; done?: never; progress?: never }
     ))
-  | { id: string; merge: MergeItem; based_on?: never; changes?: never; done?: never; delete?: never }
+  | { id: string; merge: MergeItem; based_on?: never; changes?: never; done?: never; progress?: never; delete?: never }
 
-/** What applying a suggestion's row does: its changes, Done, or Delete. */
-export type ChangeAct = { changes: TriageChanges } | { done: true } | { delete: true }
+/** What applying a suggestion's row does: its changes, Done, In Progress, or Delete. */
+export type ChangeAct = { changes: TriageChanges } | { done: true } | { progress: true } | { delete: true }
+
+/** The status the review's In Progress moves a task to: In Progress as a send picks it
+ *  (defaultSendStatus), while it is open and not on hold; null when there is none. */
+export function startStatus(statuses: readonly StatusDef[]): StatusDef | null {
+  const target = defaultSendStatus(statuses)
+  return target?.kind === 'open' ? target : null
+}
 
 /** The item applying a suggestion's row (the board and the CLI build them alike). */
 export function changeItem(s: TriageSuggestion, act: ChangeAct, review?: TriageReview): TriageItem {
@@ -283,10 +293,10 @@ export function redoPatch(review: TriageReview, action: ReviewAction, marks: Rev
   return { rows, failed: marks.failed, bases: marks.bases, history: taken ? [...(review.history ?? []), action] : (review.history ?? []), redo: (review.redo ?? []).slice(0, -1) }
 }
 
-/** Whether a row is settled: its task was changed (accepted), marked done or deleted from the
- *  review. */
+/** Whether a row is settled: its task was changed (accepted), marked done, moved to In Progress
+ *  or deleted from the review. */
 export function isSettled(row: TriageRowState | undefined): boolean {
-  return row === 'accepted' || row === 'deleted' || row === 'done'
+  return row === 'accepted' || row === 'deleted' || row === 'done' || row === 'started'
 }
 
 /** What an apply did to duplicate rows (by key): merged (accepted), merged and done, or the others
@@ -295,16 +305,17 @@ export type MergeOutcome = { id: string; row: 'accepted' | 'done' | 'deleted' }
 
 /** The patch for an apply: applied rows accepted, done ones done, deleted ones deleted (each
  *  loses its failure), refused ones waiting with why, unless already settled (a second press). */
-export function markApplied(review: TriageReview, result: { applied: readonly { id: string; updated_at?: string }[]; done: readonly { id: string; updated_at?: string }[]; deleted: readonly { id: string }[]; merges?: readonly (MergeOutcome & { keeper?: { id: string; updated_at: string } })[]; skipped?: readonly { id: string; reason: string }[] }): ReviewPatch {
+export function markApplied(review: TriageReview, result: { applied: readonly { id: string; updated_at?: string }[]; done: readonly { id: string; updated_at?: string }[]; started?: readonly { id: string; updated_at?: string }[]; deleted: readonly { id: string }[]; merges?: readonly (MergeOutcome & { keeper?: { id: string; updated_at: string } })[]; skipped?: readonly { id: string; reason: string }[] }): ReviewPatch {
   const rows: Record<string, TriageRowState> = {}
   const failed: Record<string, string | null> = {}
   for (const t of result.applied) [rows[t.id], failed[t.id]] = ['accepted', null]
   for (const t of result.done) [rows[t.id], failed[t.id]] = ['done', null]
+  for (const t of result.started ?? []) [rows[t.id], failed[t.id]] = ['started', null]
   for (const t of result.deleted) [rows[t.id], failed[t.id]] = ['deleted', null]
   for (const m of result.merges ?? []) [rows[m.id], failed[m.id]] = [m.row, null]
   // The tasks it changed: the run's other rows for them apply against their stamps after it.
   const bases: Record<string, string> = {}
-  for (const t of [...result.applied, ...result.done, ...(result.merges ?? []).flatMap((m) => (m.keeper ? [m.keeper] : []))]) if (t.updated_at) bases[t.id] = t.updated_at
+  for (const t of [...result.applied, ...result.done, ...(result.started ?? []), ...(result.merges ?? []).flatMap((m) => (m.keeper ? [m.keeper] : []))]) if (t.updated_at) bases[t.id] = t.updated_at
   for (const k of result.skipped ?? []) if (!isSettled(review.rows[k.id])) [rows[k.id], failed[k.id]] = ['pending', k.reason]
   return { rows, failed, bases }
 }

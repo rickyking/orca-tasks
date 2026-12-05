@@ -113,16 +113,18 @@ taken; **Cancel** stops it. Since 1.0.0 it also finds the duplicates Suggest mer
   - **Done** merges them, then marks the kept task done.
   - **Delete** asks once, then deletes the other copies without merging.
 - **A change row** shows its task's changes as before → after (`Start — → Wed 2026-12-02`), a
-  one-line reason and a confidence, with **Accept**, **Edit**, **Skip**, **Done** and **Delete**.
-  **Done** moves the task to Done at once, as `orca-tasks done` does; **Delete** asks once, then
+  one-line reason and a confidence, with **Accept**, **Edit**, **Skip**, **Done**, **In
+  Progress** and **Delete**. **Done** moves the task to Done at once, as `orca-tasks done` does;
+  **In Progress** (since 1.2.2) moves it to In Progress at once, as its status menu would, whatever
+  the row suggests, and is left out when the task is in In Progress already; **Delete** asks once, then
   deletes the task as `orca-tasks rm` does. Claude Code may flag a task as **Looks safe to
   delete** (an empty test task, one its own text calls obsolete); only your press deletes it.
 - **Accept all shown** takes every change row still waiting, in one write. It never merges, marks
-  done or deletes: duplicates are merged one row at a time. Rows stay where they are when acted
-  on. **Undo last triage** puts back everything accepted, merged, marked done and deleted from
+  done or deletes, and moves a task to In Progress only when its row suggests it: duplicates are merged one row at a time. Rows stay where they are when acted
+  on. **Undo last triage** puts back everything accepted, merged, marked done, moved to In Progress and deleted from
   the run, in one step.
 - **⌘Z (Ctrl+Z) undoes one action at a time**: a merge, an accept, an edit accepted, a skip or
-  restore, Done or a delete (a deleted task comes back with its id, fields, notes and place), and
+  restore, Done, In Progress or a delete (a deleted task comes back with its id, fields, notes and place), and
   **Accept all shown** as one. A merge comes back whole: both tasks as they were, or, when one of
   them changed since, neither. The row waits again and a notice says what was undone, with
   **Redo** (⇧⌘Z, Ctrl+Shift+Z or Ctrl+Y). **Undo** and **Redo** also sit at the top of the review.
@@ -155,6 +157,7 @@ taken; **Cancel** stops it. Since 1.0.0 it also finds the duplicates Suggest mer
   | E | Edit it; in a change row's editor 1 2 3 4 0 set the priority, S or D then 1 2 3 M W the start or due day (P picks a day, 0 leaves the day as it is); in a duplicate row's, the task to keep, the due day and the priority. Enter accepts, Esc cancels. The ring stays on the editor until then |
   | S | Skip it, or restore a skipped one |
   | X | Mark the task done; on a duplicate row, merge, then mark the kept task done |
+  | I | Move the task to In Progress (not on a duplicate row, nor when it is in In Progress already) |
   | Delete or ⌫ | Delete the task (on a duplicate row, the other copies): asks once in the row; again or Enter deletes, Esc keeps it |
   | Shift+A | Accept all shown, after a confirm (Shift+A again or Enter) |
   | U | Undo last triage, after a confirm (U again or Enter) |
@@ -168,7 +171,7 @@ taken; **Cancel** stops it. Since 1.0.0 it also finds the duplicates Suggest mer
 
 ![The review: two duplicate rows first, then the changes as before → after, one merged, one accepted, one marked done, one skipped, and the focused row's editor waiting for a due day](docs/screenshots/ai-triage-review-light.png)
 
-*The review: the duplicates first, then the changes, each with Accept (Merge), Edit, Skip, Done and Delete and their keys; Accept all shown and Undo last triage at the top.*
+*The review: the duplicates first, then the changes, each with Accept (Merge), Edit, Skip, Done, In Progress (a change row) and Delete and their keys; Accept all shown and Undo last triage at the top.*
 
 ![A run in progress shown again after leaving the panel and coming back](docs/screenshots/ai-triage-running-dark.png)
 
