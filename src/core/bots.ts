@@ -10,6 +10,7 @@
 // person presses Send or runs `orca-tasks send`.
 
 import { execFile } from 'node:child_process'
+import { PLUGIN_NAME } from './board-place.ts'
 import { activeHandoff } from './tasks.ts'
 import type { Handoff, SendType, Task } from './types.ts'
 
@@ -186,9 +187,9 @@ export interface BodyOptions {
 }
 
 const OPENING: Record<SendType, string> = {
-  handoff: 'Your owner sent you this task from Agent Tasks (their task list in Orca). It is yours to do.',
-  question: 'Your owner has a question about this task from Agent Tasks (their task list in Orca). Answer it; do not take the task on unless they ask you to.',
-  status: 'For your information, from Agent Tasks (your owner\'s task list in Orca). Nothing to do and no reply needed.'
+  handoff: `Your owner sent you this task from ${PLUGIN_NAME} (their task list in Orca). It is yours to do.`,
+  question: `Your owner has a question about this task from ${PLUGIN_NAME} (their task list in Orca). Answer it; do not take the task on unless they ask you to.`,
+  status: `For your information, from ${PLUGIN_NAME} (your owner's task list in Orca). Nothing to do and no reply needed.`
 }
 
 /** The body of a message about a task: what the person asks, everything the task says, and how
@@ -209,7 +210,7 @@ export function handoffBody(task: Task, options: BodyOptions = {}): string {
   if (options.notes !== false && task.notes.trim() !== '') lines.push('', 'Notes:', task.notes.trim())
   const cli = options.cli ?? 'orca-tasks'
   const reread = `To read the task again: ${cli} get ${task.id} --json`
-  const answer = 'in your reply here, in this chat: Agent Tasks reads it from this chat, and the terminal that sent this closes right away, so do not answer it by mail.'
+  const answer = `in your reply here, in this chat: ${PLUGIN_NAME} reads it from this chat, and the terminal that sent this closes right away, so do not answer it by mail.`
   if (type === 'handoff') lines.push('', `When you have finished, say what you did ${answer} Your owner ticks the task off. ${reread}`)
   else if (type === 'question') lines.push('', `Answer ${answer} ${reread}`)
   else lines.push('', reread)

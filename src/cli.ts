@@ -8,6 +8,7 @@ import { checklist } from './core/checklist.ts'
 import { keeperOf, type MergeChoices } from './core/merge.ts'
 import { agentFromEnv, SuggestError, suggestMerges } from './core/suggest.ts'
 import { BATCH_SIZE, changeItem, changeRows, changeReview, emptyReview, markApplied, markRestored, mergeItem, readTriage, rememberSkipped, reviewOf, shownDay, saveTriage, suggestTriage, type MergeMode, type MergeGroup, type TriageChanges, type TriageResult } from './core/ai-triage.ts'
+import { PLUGIN_NAME } from './core/board-place.ts'
 import { BRANCH_NAME, projectPrompt, projectTarget, sendPlaceWords, workspaceName } from './core/project-send.ts'
 import { createWorkspaceWithCli, launchInCheckoutWithCli } from './core/workspace-cli.ts'
 import { defaultRunGit, planInPlace, type RunGit } from './core/branches.ts'
@@ -21,7 +22,7 @@ import { StoreError, TaskStore, type TriageItem } from './core/store.ts'
 import { activeHandoff, filterTasks, findTask, isClosed, lastChat, TaskConflictError, TaskInputError, TaskNotFoundError } from './core/tasks.ts'
 import { PRIORITIES, PROJECT_AGENTS, PROJECT_MODES, SEND_TYPES, type ProjectAgent, type ProjectMode, type ProjectSend, STATUS_COLORS, STATUS_KINDS, STATUSES, VIEWS, type NewTask, type SendType, type StatusColor, type StatusDef, type StatusKind, type TaskStatus, type Priority, type Task, type TaskFilter, type TaskPatch, type View } from './core/types.ts'
 
-export const VERSION = '1.2.2'
+export const VERSION = '1.2.3'
 
 export interface CliIo {
   stdout: (text: string) => void
@@ -40,7 +41,7 @@ export interface CliIo {
   runGit?: RunGit
 }
 
-export const HELP = `orca-tasks ${VERSION}: the task list the Agent Tasks panel in Orca shows, for agents and scripts.
+export const HELP = `orca-tasks ${VERSION}: the task list the ${PLUGIN_NAME} panel in Orca shows, for agents and scripts.
 
 Usage: orca-tasks <command> [arguments] [options]
 

@@ -9,13 +9,13 @@
 //   when they do not fit, the board scrolls sideways inside itself, never the page.
 // - The toolbar is one row from ONE_ROW_MIN wide (since 1.0.0), else two: List | Board, quick add,
 //   Triage with AI and ⋯ on the first, search, the filters and the counts on the second. The
-//   "Agent Tasks" title shows from TITLE_MIN wide.
+//   "Handoff Board" title shows from TITLE_MIN wide.
 
 /** Narrower than this, the details are stacked under the list or the board. */
 export const DOCK_MIN = 900
 /** From this wide, the toolbar is one row. */
 export const ONE_ROW_MIN = 1100
-/** From this wide, the toolbar starts with the "Agent Tasks" title. */
+/** From this wide, the toolbar starts with the "Handoff Board" title. */
 export const TITLE_MIN = 1440
 export const DETAILS_MIN = 340
 export const DETAILS_MAX = 480

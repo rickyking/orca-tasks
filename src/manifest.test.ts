@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { VERSION as CLI_VERSION } from './cli.ts'
+import { PLUGIN_NAME } from './core/board-place.ts'
 import { STATUS_HINT, VERSION as WORKER_VERSION } from './worker.ts'
 
 type Command = { id: string; title: string; action?: string; when?: string }
@@ -63,7 +64,7 @@ test('the shortcuts are the sidebar toggle and the board, on Mod+Shift+U and Mod
   assert.equal(commands.find((c) => c.id === 'agent-tasks.openBoard')?.action, undefined, 'the board command runs in the worker')
 })
 
-test('a click on the status bar item shows the Agent Tasks panel, as its tooltip says', () => {
+test('a click on the status bar item shows the Handoff Board panel, as its tooltip says', () => {
   const items: { id: string; command?: string; tooltip?: string }[] = manifest.contributes.statusBarItems
   assert.deepEqual(items.map((item) => [item.id, item.command]), [['today', 'agent-tasks.showPanel']])
   assert.equal(commands.find((c) => c.id === 'agent-tasks.showPanel')?.action, undefined, 'the worker runs it')
@@ -95,6 +96,12 @@ test('the README lists every shortcut, as macOS and as Windows/Linux keys', asyn
   }
 })
 
+test('the plugin is called the same everywhere a person sees it: the code, the panel, the editor, the + menu and each command', () => {
+  const { panels, customEditors, newFiles } = manifest.contributes
+  assert.deepEqual([PLUGIN_NAME, panels[0].title, customEditors[0].title, newFiles[0].title], [manifest.name, manifest.name, manifest.name, `Open ${manifest.name}`])
+  for (const c of commands) assert.ok(c.title.startsWith(`${manifest.name}: `), c.title)
+})
+
 test('the version is the same in the manifest, package.json, the CLI and the worker', async () => {
   const pkg = JSON.parse(await readFile(file('package.json'), 'utf8'))
   assert.deepEqual([pkg.version, CLI_VERSION, WORKER_VERSION], [manifest.version, manifest.version, manifest.version])
@@ -102,14 +109,14 @@ test('the version is the same in the manifest, package.json, the CLI and the wor
   assert.match(changelog, new RegExp(`^## ${manifest.version.replaceAll('.', '\\.')}$`, 'm'))
 })
 
-test('the sidebar icon, the plugin icon and the flyer draw the manifest\'s panel icon path', async () => {
+test('the sidebar icon, the plugin icon and the listing page draw the manifest\'s panel icon path', async () => {
   const icon = manifest.contributes.panels[0].icon
   assert.equal(icon.mode, 'stroke')
-  const flyer = await readFile(file('docs/flyer/flyer.html'), 'utf8')
+  const listing = await readFile(file('docs/listing/listing.html'), 'utf8')
   const copies = {
     'assets/sidebar-icon.svg': await readFile(file('assets/sidebar-icon.svg'), 'utf8'),
     'assets/icon.svg': await readFile(file('assets/icon.svg'), 'utf8'),
-    'the flyer\'s icon': flyer.match(/<symbol id="agent-tasks-icon"[\s\S]*?<\/symbol>/)?.[0] ?? ''
+    'the listing page\'s icon': listing.match(/<symbol id="agent-tasks-icon"[\s\S]*?<\/symbol>/)?.[0] ?? ''
   }
   for (const [name, svg] of Object.entries(copies)) {
     const path = [...svg.matchAll(/<path d="([^"]+)"/g)].map((m) => m[1]).join('')

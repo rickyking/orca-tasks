@@ -312,6 +312,8 @@ const handlers: Record<string, (input: never) => unknown> = {
     const inPlace = input.mode === 'branch' ? { mode: 'branch' as const, branch: `${input.id}-ws`, base: input.base ?? 'dev' } : {}
     const workspace = { project, project_id: `p-${project}`, workspace_id: `w-${input.id}`, workspace_name: input.mode === 'branch' ? project : `${input.id}-ws`, terminal_id: null, agent: input.agent, sent_at: now.toISOString(), by: 'board' as const, ...inPlace }
     tasks[at] = { ...tasks[at], workspaces: [...(tasks[at].workspaces ?? []), workspace] }
+    // In the demo the agent is at work at once, as Orca reports a started one.
+    if (demo) demo.workspaces[input.id] = { state: 'working', unread: false, lastActivityAt: DEMO_NOW.getTime() }
     if (input.state) tasks[at] = patchTask(tasks[at], { state: input.state }, now, [], statuses)
     changed()
     return { task: tasks[at], workspace }
@@ -413,6 +415,8 @@ const handlers: Record<string, (input: never) => unknown> = {
 const w = window as unknown as Record<string, unknown>
 w.__calls = calls
 w.__tasks = tasks
+// For the README demo: a change notice, so a recording can add tasks as a bot would.
+w.__changed = changed
 w.__dropOrder = dropOrder
 w.orca = {
   plugin: {

@@ -1,6 +1,6 @@
-# Agent Tasks reference
+# Handoff Board reference
 
-Everything about [Agent Tasks](../README.md) in detail: the `orca-tasks` CLI, statuses, projects,
+Everything about [Handoff Board](../README.md) in detail: the `orca-tasks` CLI, statuses, projects,
 sending to a bot or a project, merging, the board, keys, reminders and the data file. For
 installing, the access the plugin asks for and privacy, see the [README](../README.md); for
 working on the plugin itself, [development.md](development.md).
@@ -258,7 +258,7 @@ where the form started, starts at the Home Chat once, and what you choose then i
 **It needs a sender.** Orca's mail names who sent it, so `orchestration send` works only in an
 Orca terminal (`ORCA_TERMINAL_HANDLE` is set there): run `orca-tasks send` in one, yours or an
 agent's. When you press Send in the panel or the board, the worker opens a terminal in the
-focused workspace (in the background, titled "Agent Tasks: send to <bot>"), runs `orca-tasks send
+focused workspace (in the background, titled "Handoff Board: send to <bot>"), runs `orca-tasks send
 <id> --to <bot> --type <type> --chat <new|home|last> --by panel [--note …] [--no-notes] [--state …
 | --keep-state]`
 in it, waits until the message is on the task (and the task in the chosen status), and closes the
@@ -590,7 +590,7 @@ you still use Simple Todo, or the two plugins race for the same file.
 ## The board
 
 The board is a custom editor for files ending in `.agenttasks`. Press **+** in the tab bar (or
-run it from the command palette) and choose **Open Agent Tasks board**: Orca opens an untitled
+run it from the command palette) and choose **Open Handoff Board**: Orca opens an untitled
 `.agenttasks` tab with the board in it. The file stays empty; the tasks come from the worker.
 Where it lives, floating workspace (recommended) or main area, is under
 [Where to open the board](#where-to-open-the-board). (Orca opens editor tabs only for files
@@ -619,7 +619,7 @@ used often is one click (or one key) away, and the rest is in **⋯**:
 
 | Control | Sidebar | Board, 1100 px and wider (`data-one-row`) | Board, narrower | Key |
 | --- | --- | --- | --- | --- |
-| "Agent Tasks" title | – | from 1440 px (`data-title`) | – | |
+| "Handoff Board" title | – | from 1440 px (`data-title`) | – | |
 | List / Board | – | row 1 | row 1, icons only | V |
 | Quick add (+) | row 1 | row 1 | row 1 | N (sidebar: / too) |
 | Board ▾ (where to open the board) | row 1 | – | – | |
@@ -651,24 +651,24 @@ used often is one click (or one key) away, and the rest is in **⋯**:
 The sidebar's **Board** button opens the board where it was opened last (`place` in
 `ui-state.json`; the floating workspace to start with); **▾** beside it lists both places:
 
-- **Floating workspace (recommended)**, also **Agent Tasks: Open Board in the Floating
+- **Floating workspace (recommended)**, also **Handoff Board: Open Board in the Floating
   Workspace** (`tasks.openBoardFloating`): runs Orca's `floatingWorkspace.maximize`
   (`commands.run`), which shows the floating workspace full window while it is switched on and
   closed, and is refused otherwise. The worker then looks for `.agenttasks` files in the floating
   workspace's default folder (`<Orca's user data>/floating-workspace`: `~/Library/Application
   Support/orca/` on macOS, `~/.config/orca/` on Linux; `tasks.boardPlaces`), and the bar says
   what happened: shown, and the board is one of its tabs; shown, and no board there yet, with the
-  step (**+** → **Open Agent Tasks board**); or not shown (open already, or switched off). It
+  step (**+** → **Open Handoff Board**); or not shown (open already, or switched off). It
   never names a path. When Orca's settings put the floating workspace in another folder, the
   worker cannot tell, and gives the step each time.
-- **Main area**, also **Agent Tasks: Open Board in the Main Area** (`tasks.openBoard`,
-  Cmd+Shift+X): the board file at the top of the focused workspace (`Agent Tasks.agenttasks`, or
+- **Main area**, also **Handoff Board: Open Board in the Main Area** (`tasks.openBoard`,
+  Cmd+Shift+X): the board file at the top of the focused workspace (`Handoff Board.agenttasks`, or
   any `.agenttasks` file there), in an editor tab.
 
 **The tab's name.** While the floating workspace's folder holds a board file Orca named
 `untitled.agenttasks` (or `untitled-1.agenttasks`...), the board shows a hint, until dismissed
 (`hintDismissed`): double-click the name on the tab, or right-click the tab or the path above the
-board and choose **Rename**, then type `Agent Tasks` and press Enter (Orca selects the name
+board and choose **Rename**, then type `Handoff Board` and press Enter (Orca selects the name
 without `.agenttasks` and keeps it). Orca's own **Rename tab** action (`tab.rename`, which a plugin
 can run with `commands.run`) renames only terminal and agent tabs, so the hint has no button for
 it. The plugin does not rename the file itself: Orca moves an open tab only when it renames the
@@ -684,8 +684,8 @@ What Orca lets a plugin do here: show the floating workspace (full window), but 
 or choose its tab (`editor.open` finds only the window's workspaces, and the floating one is not
 among them), and not name a new file (a `newFiles` contribution always makes `untitled<ext>`; the
 tab shows the file's name). The board's page learns only its own size, not where it is shown. So
-the board shows in the floating workspace once you add it there (**+** → **Open Agent Tasks
-board**), and the Board button comes back to that tab.
+the board shows in the floating workspace once you add it there (**+** → **Open Handoff
+Board**), and the Board button comes back to that tab.
 
 ## Quick actions
 
@@ -740,15 +740,15 @@ to In Progress.
 
 | Command (palette) | macOS | Windows and Linux |
 | --- | --- | --- |
-| **Agent Tasks: Show or Hide Sidebar** | Cmd+Shift+U | Ctrl+Shift+U |
-| **Agent Tasks: Open Board in the Main Area** | Cmd+Shift+X | Ctrl+Shift+X |
+| **Handoff Board: Show or Hide Sidebar** | Cmd+Shift+U | Ctrl+Shift+U |
+| **Handoff Board: Open Board in the Main Area** | Cmd+Shift+X | Ctrl+Shift+X |
 
 - **Show or Hide Sidebar** opens the right sidebar on the tab it showed last, or hides it when it
   is open; it is Orca's own **Toggle Right Sidebar** (Cmd+L / Ctrl+L) under a name of its own. To
-  switch to Agent Tasks from another tab such as Files, click the status bar item.
-- **The status bar item** (`12 open · 3 high · 2 overdue`) runs **Agent Tasks: Show in the
-  Sidebar** when it is clicked: the right sidebar opens if it is closed and switches to Agent Tasks
-  from any other tab. A click while Agent Tasks is showing leaves it open; Show or Hide Sidebar
+  switch to Handoff Board from another tab such as Files, click the status bar item.
+- **The status bar item** (`12 open · 3 high · 2 overdue`) runs **Handoff Board: Show in the
+  Sidebar** when it is clicked: the right sidebar opens if it is closed and switches to Handoff Board
+  from any other tab. A click while Handoff Board is showing leaves it open; Show or Hide Sidebar
   hides it. The worker runs `orca plugin open <key> --panel tasks` for this. When that cannot
   work (Orca's CLI is not found, or no workspace is open), the click shows or hides the sidebar
   instead, as Show or Hide Sidebar does. Its tooltip has the counts and says what a click does.
@@ -757,7 +757,7 @@ to In Progress.
   [Where to open the board](#where-to-open-the-board)); without one it says how to make it.
   **Open Board in the Floating Workspace** has no shortcut; give it one there.
 - Neither chord is one of Orca's own shortcuts or the code editor's. To change or remove one:
-  Settings → **Shortcuts**, group **Plugins** (or search for "Agent Tasks"); its **Conflicts**
+  Settings → **Shortcuts**, group **Plugins** (or search for "Handoff Board"); its **Conflicts**
   filter shows a chord bound twice.
 
 ### In the panel and on the board
@@ -800,7 +800,7 @@ focus (click in it first), and Orca's Settings → Shortcuts does not list them.
   Logi Options+'s app-specific settings for Orca: Back button → keystroke ⌘[. The page takes both
   also from a field.
 - **Logging what the mouse sends** (off by default): turn on the plugin setting **Log back and
-  forward events** (Settings → Plugins → Agent Tasks), or run `agentTasksDebugNav(true)` in the
+  forward events** (Settings → Plugins → Handoff Board), or run `agentTasksDebugNav(true)` in the
   frame's console (or open it with `?debug-nav`). The page then tells the worker about every
   event that could be a back or forward gesture, and the worker writes one line each to the
   plugin's log: run `orca plugin logs rickyking.agent-tasks` (`local.agent-tasks` for a
@@ -975,7 +975,7 @@ leaves your manual order as it was.
 While the plugin is enabled its worker checks every few seconds:
 
 - **Due reminders**: open tasks that came due: at their time, or at **Reminder time** (Settings →
-  Plugins → Agent Tasks, default 9:00) on their day when they have none. Several at once make one
+  Plugins → Handoff Board, default 9:00) on their day when they have none. Several at once make one
   notification. Another due day reminds again. Turn **Due reminders** off to stop them.
 - **Start reminders** (since 0.7.0): "Ready to start: <title>" when an open task's start day
   comes: at its start time, or at the same **Reminder time** when it has none. Once per task and
@@ -1142,9 +1142,10 @@ run and apply its In Progress rows as status changes.
 
 **1.2.2** adds no schema to `tasks.json` either: a task moved with the review's **In Progress** is
 kept in `last_triage` as any other change of the run. In `triage-suggestions.json` its row is
-`started`, and its history step's item is `{ "id", "based_on", "progress": true }`. 1.2.0 and
-1.2.1 read such a run: they count a `started` row as no longer waiting (left out of the counts and
-of Accept all shown), though they show it without a mark; their ⌘Z puts the task back, and their Redo of that step leaves it as it is.
+`started`, and its history step's item is `{ "id", "based_on", "progress": true }`. 1.2.0 reads
+such a run: it counts a `started` row as no longer waiting (left out of the counts and of Accept
+all shown), though it shows it without a mark; its ⌘Z puts the task back, and its Redo of that
+step leaves it as it is.
 
 `revision` goes up by one on every write, so a reader can tell cheaply whether anything changed.
 Fields this version does not know, on the file or on a task, are kept when it writes.

@@ -1,4 +1,4 @@
-/* The Agent Tasks board. Colours and fonts come only from Orca's frame variables (--orca-*), so it
+/* The Handoff Board. Colours and fonts come only from Orca's frame variables (--orca-*), so it
    follows Orca's theme, light and dark, and its interface font. Control sizes follow Orca's:
    28px inputs and buttons, 24px small buttons, 13px rows, 12px secondary text.
    Layout ideas (three panes, list and board, chips) credit uttam-gelot/orca-todos (MIT). */

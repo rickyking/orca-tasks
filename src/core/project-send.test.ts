@@ -37,7 +37,7 @@ test('the workspace name: the title in a few words and the start of the id', () 
 test('the first prompt: the instruction, the task, its source and notes, cut to what Orca takes', () => {
   const task = makeTask({ title: 'Fix the login bug', project: 'online-store', notes: 'Steps:\n- [ ] reproduce', source: 'chat:msg_1', priority: 'high', due: '2026-11-28', tags: ['bug'] }, 't-2ec27hs8', NOW)
   const prompt = projectPrompt(task, { note: 'Write a failing test first', cli: '/h/bin/orca-tasks' })
-  assert.match(prompt, /^Your owner sent you this task from Agent Tasks[^\n]*a new branch of online-store\.\n\nWrite a failing test first\n\nTask: Fix the login bug\nDue: 2026-11-28\nPriority: high\nTags: #bug\nSource: chat:msg_1\nTask id: t-2ec27hs8\n\nNotes:\nSteps:\n- \[ \] reproduce\n\nTo read the task again: \/h\/bin\/orca-tasks get t-2ec27hs8 --json/)
+  assert.match(prompt, /^Your owner sent you this task from Handoff Board[^\n]*a new branch of online-store\.\n\nWrite a failing test first\n\nTask: Fix the login bug\nDue: 2026-11-28\nPriority: high\nTags: #bug\nSource: chat:msg_1\nTask id: t-2ec27hs8\n\nNotes:\nSteps:\n- \[ \] reproduce\n\nTo read the task again: \/h\/bin\/orca-tasks get t-2ec27hs8 --json/)
   assert.ok(!projectPrompt(task, { notes: false }).includes('Notes:'))
   assert.match(projectPrompt(task, { project: 'docs-site' }), /a new branch of docs-site\./, 'sent to another project: that one is named')
   const huge = makeTask({ title: 'Big', notes: 'x'.repeat(10_000) }, 't-big12345', NOW)
@@ -49,7 +49,7 @@ test('the first prompt: the instruction, the task, its source and notes, cut to 
 test('the first prompt in place: the checkout, the steps to a new branch off the base, and to stop on uncommitted changes', () => {
   const task = makeTask({ title: 'Fix the login bug', project: 'online-store' }, 't-2ec27hs8', NOW)
   const prompt = projectPrompt(task, { inPlace: { base: 'dev', branch: 'fix-the-login-bug-2ec2' } })
-  assert.match(prompt, /^Your owner sent you this task from Agent Tasks \(their task list in Orca\)\. Work on it in online-store's own checkout \(this workspace\) on a new branch, not in a new worktree\. Before you change anything:\n1\. Run git status --porcelain --untracked-files=no\. If it prints anything, the checkout has uncommitted changes: stop, do not stash, reset, check out or discard anything, and tell your owner which files are changed\.\n2\. git switch dev, then git pull --ff-only if dev tracks a remote[^\n]*If there is no dev branch, stop and say so\.\n3\. git switch -c fix-the-login-bug-2ec2, and do all the work and commits on fix-the-login-bug-2ec2\.\n\nTask: Fix the login bug\n/)
+  assert.match(prompt, /^Your owner sent you this task from Handoff Board \(their task list in Orca\)\. Work on it in online-store's own checkout \(this workspace\) on a new branch, not in a new worktree\. Before you change anything:\n1\. Run git status --porcelain --untracked-files=no\. If it prints anything, the checkout has uncommitted changes: stop, do not stash, reset, check out or discard anything, and tell your owner which files are changed\.\n2\. git switch dev, then git pull --ff-only if dev tracks a remote[^\n]*If there is no dev branch, stop and say so\.\n3\. git switch -c fix-the-login-bug-2ec2, and do all the work and commits on fix-the-login-bug-2ec2\.\n\nTask: Fix the login bug\n/)
 })
 
 test('the CLI starts the agent in the checkout with orca agent launch and records it', async () => {

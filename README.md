@@ -1,10 +1,19 @@
-# Agent Tasks for Orca
+# Handoff Board for Orca
 
-![Agent Tasks: tasks from your apps flow through a scheduled bot into one board, then out to a bot or a project](docs/screenshots/cover.png)
+**Every task from every app, on one board your agents can work.**
+
+![A bot adds three tasks to the board, one goes to Claude Code in a new worktree and shows it working, and Triage with AI merges a duplicate. Made-up tasks.](docs/screenshots/demo.gif)
+
+```sh
+orca plugin install rickyking/orca-tasks
+```
+
+Or find it in [Orca's plugins](https://orca.dev/plugins/rickyking/orca-tasks). See [Install](#install)
+for the approval step.
 
 Your tasks are spread over many apps: reminders on your phone, requests in chat, tickets in a
 tracker, flagged email, action items in meeting notes. Orca's own task view works with GitHub
-issues and Linear. Agent Tasks gives everything else one place in [Orca](https://orca.dev),
+issues and Linear. Handoff Board gives everything else one place in [Orca](https://orca.dev),
 and lets your agents work on it from both ends:
 
 1. **Collect.** An Orca bot runs on a schedule, reads the apps it has tools for, and adds what it
@@ -19,10 +28,16 @@ and lets your agents work on it from both ends:
 4. **Status comes back.** The task shows the bot's state and latest reply, or what the project's
    agent is doing. Agents finish tasks with the same CLI, and you see it on the board.
 
+| **1 · Collect** | **2 · One board** |
+|---|---|
+| ![A scheduled Orca bot adds the requests it finds in chat, email, tickets, reminders and meeting notes, each once](docs/screenshots/listing-collect.png) | ![The board, a column per status, with a bot and an agent at work on cards](docs/screenshots/listing-board.png) |
+| **3 · Hand it off** | **4 · Triage with AI** |
+| ![A task's send form: Claude Code in a new worktree or branch of its project, its status back on the task, or a bot](docs/screenshots/listing-handoff.png) | ![Triage with AI: the same request from mail and chat to merge, and a change before and after with its reason](docs/screenshots/listing-triage.png) |
+
 Everything reads and writes one file, `~/.orca-tasks/tasks.json`. When a bot adds a task you see it
 within a couple of seconds, and when you tick one off the bot sees that too.
 
-![The board: a column per status, with due days, priorities, projects and a bot at work](docs/screenshots/board-light.png)
+![Handoff Board: the name and tagline beside the board, with a bot adding tasks from chat, email and a tracker, and Claude Code at work on one](docs/screenshots/cover.png)
 
 ## What it does
 
@@ -62,7 +77,7 @@ within a couple of seconds, and when you tick one off the bot sees that too.
   monitor. See [Where to open the board](#where-to-open-the-board).
 - **Reminders.** You get an Orca notification when an open task comes due, and "Ready to start"
   when its start day comes. The status bar shows `12 open · 3 high · 2 overdue`; a click on it
-  shows Agent Tasks in the sidebar (see [Shortcuts](docs/reference.md#shortcuts)).
+  shows Handoff Board in the sidebar (see [Shortcuts](docs/reference.md#shortcuts)).
 - **Send to a bot.** Hand a task to the bot of its Orca project, the main bot "Orca", or any other.
   It can go as a handoff (the bot owns the job), a question or a status message. The task keeps
   the bot's state and latest reply.
@@ -233,7 +248,7 @@ the same order (open, then on hold, then closed); `list` without `--sort` keeps 
 ## Reminders
 
 - **Due**: "Due: <title>" when an open task comes due: at its time, or at **Reminder time**
-  (Settings → Plugins → Agent Tasks, 9:00 by default) on its due day when it has none.
+  (Settings → Plugins → Handoff Board, 9:00 by default) on its due day when it has none.
 - **Start**: "Ready to start: <title>" when an open task's start day comes: at its start time, or
   at the same reminder time when it has none. One per task and start day. None for done,
   cancelled or on-hold tasks, and none when due reminders are on and its due reminder comes at
@@ -277,23 +292,23 @@ it last; **▾** beside it lists both:
   workspace. The board stays there whichever workspace you are in. Orca lets a plugin show the
   floating workspace but not open a file in it, so it shows it **full window** (Orca's
   *maximise*; a plugin can show it no other way), and only while it is switched on in Orca and
-  closed. The palette has the same: **Agent Tasks: Open Board in the Floating Workspace**.
+  closed. The palette has the same: **Handoff Board: Open Board in the Floating Workspace**.
 - **Main area.** The board as a tab of the focused workspace, from a `.agenttasks` file saved at
-  its top (**Agent Tasks: Open Board in the Main Area**, Cmd+Shift+X).
+  its top (**Handoff Board: Open Board in the Main Area**, Cmd+Shift+X).
 
-**The first time**, in the floating workspace, press **+** and choose **Open Agent Tasks board**.
+**The first time**, in the floating workspace, press **+** and choose **Open Handoff Board**.
 It stays there; the panel says so when there is no board there yet. (When Orca's settings keep
 the floating workspace in a folder of your own, the panel cannot look there and gives the step
 each time.)
 
 **Name the tab.** Orca names that tab `untitled.agenttasks`, and a plugin cannot name it. Double-
 click the name on the tab (or right-click the tab, or the path above the board, and choose
-**Rename**), type `Agent Tasks` and press Enter; Orca keeps `.agenttasks`. The board shows this
+**Rename**), type `Handoff Board` and press Enter; Orca keeps `.agenttasks`. The board shows this
 as a hint until you rename the tab or dismiss the hint.
 
 **The board fits its surface**, from a narrow floating workspace to a maximised one:
 
-- One toolbar row from 1100 px wide (with the "Agent Tasks" title from 1440 px); narrower, two
+- One toolbar row from 1100 px wide (with the "Handoff Board" title from 1440 px); narrower, two
   rows (see [The top area](#the-top-area)).
 - From 900 px wide the details are docked beside the list or the board, a third of the width
   (340 to 480 px); narrower, they are stacked under them. Neither covers the other.
@@ -330,9 +345,9 @@ Then:
 
 - **The panel**: the check icon in the right sidebar's activity bar, or a click on the status bar
   item. **Cmd+Shift+U** (Ctrl+Shift+U on Windows and Linux) shows or hides the sidebar.
-- **The board**: in Orca's floating workspace (recommended), press **+** and choose **Open Agent
-  Tasks board**; the panel's **Board** button shows it from then on. Or, for the main area, save
-  that tab as `Agent Tasks.agenttasks` at the top of a workspace and open it with **Cmd+Shift+X**
+- **The board**: in Orca's floating workspace (recommended), press **+** and choose **Open Handoff
+  Board**; the panel's **Board** button shows it from then on. Or, for the main area, save
+  that tab as `Handoff Board.agenttasks` at the top of a workspace and open it with **Cmd+Shift+X**
   (Ctrl+Shift+X). The file stays empty, because the tasks come from `~/.orca-tasks`. See
   [Where to open the board](#where-to-open-the-board).
 - **The CLI**: see [For agents](#for-agents) below.
@@ -354,12 +369,13 @@ plugin has a status bar item. The capabilities it asks for:
 | `workspace:create`, `agent:launch` | **Send to the project.** It creates a workspace in the task's project with Claude Code or Codex, and the task as the agent's first prompt (`workspace.create`), or, for a branch in its checkout, starts the agent in the project's own checkout (`agent.launch`). This happens only when you press Send. |
 
 **Updating to 0.7.1 asked you to approve the plugin again**, once: it added the command **Agent
-Tasks: Open Board in the Floating Workspace** (0.7.0's **Open Full Screen** is gone). 0.8.0 to
-1.0.1 add no command, capability or setting, so they update without asking. **Updating to 1.0.2
-asks once more**: the status bar item ran **Show or Hide Sidebar** in place of **Show Today**.
-1.1.0 updates without asking. **Updating to 1.1.1 asks once more too**: it adds the command
-**Agent Tasks: Show in the Sidebar**, which the status bar item now runs. The capabilities above
-are the same as in 0.6.6.
+Tasks: Open Board in the Floating Workspace**, Agent Tasks being the plugin's name up to 1.2.2
+(0.7.0's **Open Full Screen** is gone). 0.8.0 to 1.0.1 add no command, capability or setting,
+so they update without asking. **Updating to 1.0.2 asks once more**: the status bar item ran
+**Show or Hide Sidebar** in place of **Show Today**. 1.1.0 updates without asking. **Updating to
+1.1.1 asks once more too**: it adds the command **Agent Tasks: Show in the Sidebar**, which the
+status bar item now runs. 1.2.3 renames the plugin and its commands to Handoff Board and updates
+without asking. The capabilities above are the same as in 0.6.6.
 
 Besides the capabilities, the worker runs two programs on your machine:
 
@@ -402,7 +418,7 @@ Besides the capabilities, the worker runs two programs on your machine:
 
 ## Collect tasks from anywhere
 
-Agent Tasks has no connectors of its own. The collecting is done by an Orca bot, with whatever tools
+Handoff Board has no connectors of its own. The collecting is done by an Orca bot, with whatever tools
 you have given it: Orca's connectors, MCP servers, command-line tools. If the bot can read an app,
 it can turn what it reads into tasks. The plugin's part is the CLI it writes them with (see
 [For agents](#for-agents) for where it lives):
@@ -475,9 +491,9 @@ statuses, bots, merging and the inbox.
 
 | Command (palette) | macOS | Windows and Linux |
 | --- | --- | --- |
-| **Agent Tasks: Show or Hide Sidebar** | Cmd+Shift+U | Ctrl+Shift+U |
-| **Agent Tasks: Open Board in the Main Area** | Cmd+Shift+X | Ctrl+Shift+X |
-| **Agent Tasks: Open Board in the Floating Workspace** | none (add one in Settings → Shortcuts) | none |
+| **Handoff Board: Show or Hide Sidebar** | Cmd+Shift+U | Ctrl+Shift+U |
+| **Handoff Board: Open Board in the Main Area** | Cmd+Shift+X | Ctrl+Shift+X |
+| **Handoff Board: Open Board in the Floating Workspace** | none (add one in Settings → Shortcuts) | none |
 
 You can change them in Settings → **Shortcuts**, group **Plugins**. In the panel and on the board,
 J/K or the arrows move, Enter opens, X or Space ticks, P puts on hold, C cancels, T opens the
@@ -527,8 +543,8 @@ orca plugin uninstall rickyking.agent-tasks
 
 This removes the plugin's files and its approval. Your tasks stay in `~/.orca-tasks/`, so a
 reinstall picks them up again. To remove them too, together with the installed CLI, run
-`rm -rf ~/.orca-tasks`, and take `~/.orca-tasks/bin` off your `PATH`. Any `Agent Tasks.agenttasks`
-board files you saved in workspaces are empty and can be deleted.
+`rm -rf ~/.orca-tasks`, and take `~/.orca-tasks/bin` off your `PATH`. Any `.agenttasks` board
+files you saved in workspaces are empty and can be deleted.
 
 ## More
 

@@ -23,7 +23,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseLine } from './core/line.ts'
 import { addDays, localDay, localTime } from './core/dates.ts'
-import { BOARD_EXTENSION, BOARD_TAB_NAME, boardFiles, defaultFloatingFolder, floatingMessage, type FloatingBoards } from './core/board-place.ts'
+import { BOARD_EXTENSION, BOARD_TAB_NAME, PLUGIN_NAME, boardFiles, defaultFloatingFolder, floatingMessage, type FloatingBoards } from './core/board-place.ts'
 import { dueNotice, readReminderState, reminderRound, startNotice, type ReminderState } from './core/reminders.ts'
 import { defaultHome, TaskStore } from './core/store.ts'
 import { activeHandoff, filterTasks, isClosed, isOverdue, lastChat, lastWorkspace, startProblem, viewCounts } from './core/tasks.ts'
@@ -44,13 +44,13 @@ import type { BotOffer, ProjectOffer, ProjectPlace, SendPrefs, TaskPaths, Triage
 import { prefsKey, readPrefsFile, readProjectPrefs, writePrefsFile, writeProjectPrefs, type ProjectPrefs } from './core/send-prefs.ts'
 import { branchUnavailable, chooseBase, defaultRunGit, planInPlace, readBases, type RunGit } from './core/branches.ts'
 
-export const VERSION = '1.2.2'
+export const VERSION = '1.2.3'
 const TICK_MS = 2_000
 const STATUS_ITEM = 'today'
 /** The panel the status bar item shows (`contributes.panels`). */
 const PANEL_ID = 'tasks'
 /** The status bar tooltip's last line, as in the manifest: what a click on the item does. */
-export const STATUS_HINT = 'Click to show Agent Tasks in the sidebar'
+export const STATUS_HINT = `Click to show ${PLUGIN_NAME} in the sidebar`
 const SIMPLE_TODO_SETTING = 'takeSimpleTodoInbox'
 /** How often Orca's project list is asked for again (it also is when the panel asks). */
 const PROJECTS_MS = 60_000
@@ -72,6 +72,8 @@ const SEND_TIMEOUT_MS = 60_000
 const SEND_POLL_MS = 400
 /** The board file the Board button looks for at the top of a workspace; its content is unused. */
 export const BOARD_FILE = `${BOARD_TAB_NAME}${BOARD_EXTENSION}`
+/** The board file the README suggested while the plugin was called Agent Tasks (up to 1.2.2). */
+export const OLD_BOARD_FILE = `Agent Tasks${BOARD_EXTENSION}`
 
 /** The CLI's own files, copied beside the data so the installed command keeps working when the
  *  plugin's folder moves on an update. Paths are relative to this file's folder. */
@@ -127,7 +129,7 @@ export async function installCli(home: string, sourceDir: string): Promise<strin
   const bin = join(binDir, 'orca-tasks')
   const script = [
     '#!/bin/sh',
-    `# Installed by the Agent Tasks plugin ${VERSION}; rewritten each time the plugin starts.`,
+    `# Installed by the ${PLUGIN_NAME} plugin ${VERSION}; rewritten each time the plugin starts.`,
     '# Needs Node 22.18 or newer on PATH. Run `orca-tasks help` for usage.',
     `exec node --disable-warning=ExperimentalWarning ${shellQuote(join(libDir, 'cli-bin.ts'))} "$@"`,
     ''
@@ -330,7 +332,7 @@ export function createWorker(options: WorkerOptions = {}) {
       orca.panels.post('tasks.changed', { revision: file.revision, today })
       const todayCount = counts.dueToday + counts.overdue
       const tooltip = [
-        `Agent Tasks: ${counts.open} open, ${counts.high} high priority, ${counts.overdue} overdue`,
+        `${PLUGIN_NAME}: ${counts.open} open, ${counts.high} high priority, ${counts.overdue} overdue`,
         `${todayCount} due today or overdue${counts.startToday ? `, ${counts.startToday} to start today` : ''}${counts.hold ? `, ${counts.hold} on hold` : ''}${counts.withBot ? `, ${counts.withBot} with a bot` : ''}`,
         STATUS_HINT
       ].join('\n')
@@ -641,7 +643,7 @@ export function createWorker(options: WorkerOptions = {}) {
       const args = botSendArgs({ id, bot, type, chat, ...(note ? { note } : {}), notes, state, by }, task.id, target.name)
       const command = [cliPath, ...args].map(shellQuote).join(' ')
       const workspaceId = await sendWorkspace(task)
-      const { terminalId } = await orca.host.call('terminal.create', { workspaceId, title: `Agent Tasks: send to ${target.name}`, command })
+      const { terminalId } = await orca.host.call('terminal.create', { workspaceId, title: `${PLUGIN_NAME}: send to ${target.name}`, command })
       let handoff: Handoff | undefined
       try {
         const deadline = Date.now() + SEND_TIMEOUT_MS
@@ -759,7 +761,7 @@ export function createWorker(options: WorkerOptions = {}) {
       return { places: Object.fromEntries(places) }
     })
 
-    /** Whether Orca gave Agent Tasks what a project send needs (the host checks each call again). */
+    /** Whether Orca gave Handoff Board what a project send needs (the host checks each call again). */
     function hasProjectAccess(): boolean {
       if (!orca.host.has('workspace.create')) return false
       const granted = orca.grantedCapabilities as readonly string[] | undefined
@@ -767,7 +769,7 @@ export function createWorker(options: WorkerOptions = {}) {
     }
 
     function needAccessText(): string {
-      return `Agent Tasks needs your OK to start workspaces and agents (${PROJECT_SEND_CAPABILITIES.join(' and ')}). Approve it in Orca's plugin settings (Plugins, Agent Tasks), then try again.`
+      return `${PLUGIN_NAME} needs your OK to start workspaces and agents (${PROJECT_SEND_CAPABILITIES.join(' and ')}). Approve it in Orca's plugin settings (Plugins, ${PLUGIN_NAME}), then try again.`
     }
 
     /** A failed host call as the form shows it: what to approve, or what failed. */
@@ -1054,7 +1056,7 @@ export function createWorker(options: WorkerOptions = {}) {
      *  Orca opens editor tabs only for files inside a workspace, and the worker never writes into
      *  one, so without such a file it says how to make one. */
     async function openBoard(): Promise<{ opened: boolean; reason?: string }> {
-      const howTo = `Press + in the tab bar and choose "Open Agent Tasks board". Save that tab as "${BOARD_FILE}" in a workspace and the Board button opens it there.`
+      const howTo = `Press + in the tab bar and choose "Open ${PLUGIN_NAME}". Save that tab as "${BOARD_FILE}" in a workspace and the Board button opens it there.`
       if (!orca.host.has('editor.open') || !orca.host.has('workspace.readContext') || !orca.host.has('workspace.list')) return { opened: false, reason: howTo }
       const context = await orca.host.call('workspace.readContext', {})
       if (!context?.workspaceId) return { opened: false, reason: `No workspace is open. ${howTo}` }
@@ -1062,7 +1064,7 @@ export function createWorker(options: WorkerOptions = {}) {
       const workspace = workspaces.find((w) => w.id === context.workspaceId)
       if (!workspace || (workspace.hostId !== null && workspace.hostId !== 'local')) return { opened: false, reason: howTo }
       const names = await readdir(workspace.path).catch(() => [] as string[])
-      const file = names.includes(BOARD_FILE) ? BOARD_FILE : boardFiles(names)[0]
+      const file = [BOARD_FILE, OLD_BOARD_FILE].find((name) => names.includes(name)) ?? boardFiles(names)[0]
       if (!file) return { opened: false, reason: howTo }
       try {
         await orca.host.call('editor.open', { workspaceId: workspace.id, path: file })
@@ -1106,7 +1108,7 @@ export function createWorker(options: WorkerOptions = {}) {
     })
 
     // Orca has no host call that shows a plugin's panel, so this asks its CLI, as a person running
-    // `orca plugin open` does: the sidebar opens if it is closed and switches to Agent Tasks. When
+    // `orca plugin open` does: the sidebar opens if it is closed and switches to Handoff Board. When
     // the CLI cannot (not found, no workspace), it shows or hides the sidebar as 1.0.2 did.
     orca.commands.register('agent-tasks.showPanel', async () => {
       try {
@@ -1121,7 +1123,7 @@ export function createWorker(options: WorkerOptions = {}) {
 
     orca.commands.register('agent-tasks.openBoard', async () => {
       const result = await openBoard()
-      return result.opened ? 'Opened the Agent Tasks board.' : (result.reason ?? 'Could not open the board.')
+      return result.opened ? `Opened the ${PLUGIN_NAME}.` : (result.reason ?? 'Could not open the board.')
     })
 
     orca.commands.register('agent-tasks.openBoardFloating', async () => (await openBoardFloating()).message)
