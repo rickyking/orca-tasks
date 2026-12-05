@@ -3,7 +3,7 @@ import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { execFile } from 'node:child_process'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import type { OrcaRun } from './core/bots.ts'
 import type { RunGit } from './core/branches.ts'
 import { TaskStore } from './core/store.ts'
@@ -178,18 +178,6 @@ test('installs a working CLI for agents beside the data', async () => {
   assert.equal(paths.cli, join(t.home, 'bin', 'orca-tasks'))
   const script = await readFile(paths.cli ?? '', 'utf8')
   assert.ok(script.startsWith('#!/bin/sh'))
-  for (const file of ['store.ts', 'bots.ts', 'checklist.ts', 'statuses.ts']) assert.ok((await stat(join(t.home, 'cli', VERSION, 'core', file))).isFile())
-  // Every module the copied CLI imports was copied with it: it runs on its own.
-  const lib = join(t.home, 'cli', VERSION)
-  const seen = new Set<string>()
-  const walk = async (file: string): Promise<void> => {
-    if (seen.has(file)) return
-    seen.add(file)
-    const text = await readFile(file, 'utf8').catch(() => assert.fail(`the installed CLI lacks ${file.slice(lib.length + 1)}`))
-    for (const [, spec] of text.matchAll(/^import[^'"]*['"](\.{1,2}\/[^'"]+)['"]/gm)) await walk(join(dirname(file), spec))
-  }
-  await walk(join(lib, 'cli-bin.ts'))
-  assert.ok(seen.size > 10)
   const ran = await new Promise<{ code: number; out: string }>((resolve) => execFile(paths.cli ?? '', ['list', '--json'], { env: { ...process.env, ORCA_TASKS_HOME: t.home } }, (error, out) => resolve({ code: error ? 1 : 0, out })))
   assert.equal(ran.code, 0, 'the installed CLI runs')
   assert.ok(Array.isArray(JSON.parse(ran.out).tasks))

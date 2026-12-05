@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "agent-tasks",
   "name": "Handoff Board",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "description": "A task board, todo list and kanban for you and your AI agents: scheduled Orca bots collect tasks from chat, email and trackers into one board. Hand any task to a bot or to Claude Code or Codex in a worktree, and let Triage with AI merge duplicates and plan the days.",
   "license": "MIT",
   "author": {

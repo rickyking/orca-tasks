@@ -34,12 +34,15 @@ streams its logs and reloads until Ctrl-C.
 
 ```sh
 npm test                    # store, CLI, merge, project send, send form, send menu and drag helper tests,
-                            # plain Node (CI runs it); compat.test.ts runs the last v0.9 tag's own code
-                            # on what 1.0.0 writes (skipped without the tags, so CI fetches them)
+                            # plain Node (CI runs it); cli-install.test.ts installs the CLI as the
+                            # plugin does and runs it from there; compat.test.ts runs the last v0.9
+                            # tag's own code on what 1.0.0 writes (skipped without the tags, so CI
+                            # fetches them)
 npm run test:browser        # the sidebar and the board in headless Chrome, dragged with real
                             # mouse input over the DevTools protocol (CI runs it; skipped without
                             # Chrome; AGENT_TASKS_SHOTS=<dir> saves screenshots)
-orca plugin test .          # all tests, including the worker over Orca's mock host
+orca plugin test .          # all tests, including the worker over Orca's mock host (worker.test.ts
+                            # needs it; CI has no Orca, so run it before a release)
 orca plugin types . && npx -p typescript tsc -p .   # type-check against Orca's typings
 orca plugin validate .
 ORCA_TASKS_HOME=$(mktemp -d) orca plugin check .    # check the board's page
@@ -110,10 +113,10 @@ docs/listing/render.sh
 1. Bump `version` in `orca-plugin.json` and `package.json`, and `VERSION` in `src/cli.ts` and
    `src/worker.ts` (`npm test` checks they agree and that `CHANGELOG.md` has the version).
 2. Add the changes to `CHANGELOG.md`.
-3. `orca plugin validate .` passes, and `orca plugin inspect . --json` shows the access you expect.
-   An update that adds a capability, command, panel, status bar item or event, points a status
-   bar item at another command, or raises the execution profile, asks every user to approve it
-   again.
+3. `npm run test:orca` passes (CI has no Orca, so it runs only here), `orca plugin validate .`
+   passes, and `orca plugin inspect . --json` shows the access you expect. An update that adds
+   a capability, command, panel, status bar item or event, points a status bar item at another
+   command, or raises the execution profile, asks every user to approve it again.
 4. Merge to `main`, then tag that commit and push the tag:
    `git tag -a v0.6.3 -m v0.6.3 && git push origin v0.6.3`. `orca plugin install
    rickyking/orca-tasks` installs the highest `vX.Y.Z` tag.

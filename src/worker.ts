@@ -44,7 +44,7 @@ import type { BotOffer, ProjectOffer, ProjectPlace, SendPrefs, TaskPaths, Triage
 import { prefsKey, readPrefsFile, readProjectPrefs, writePrefsFile, writeProjectPrefs, type ProjectPrefs } from './core/send-prefs.ts'
 import { branchUnavailable, chooseBase, defaultRunGit, planInPlace, readBases, type RunGit } from './core/branches.ts'
 
-export const VERSION = '1.2.3'
+export const VERSION = '1.2.4'
 const TICK_MS = 2_000
 const STATUS_ITEM = 'today'
 /** The panel the status bar item shows (`contributes.panels`). */
@@ -75,9 +75,30 @@ export const BOARD_FILE = `${BOARD_TAB_NAME}${BOARD_EXTENSION}`
 /** The board file the README suggested while the plugin was called Agent Tasks (up to 1.2.2). */
 export const OLD_BOARD_FILE = `Agent Tasks${BOARD_EXTENSION}`
 
-/** The CLI's own files, copied beside the data so the installed command keeps working when the
- *  plugin's folder moves on an update. Paths are relative to this file's folder. */
-const CLI_FILES = ['cli-bin.ts', 'cli.ts', 'core/bots.ts', 'core/branches.ts', 'core/checklist.ts', 'core/dates.ts', 'core/json-file.ts', 'core/line.ts', 'core/list-history.ts', 'core/merge.ts', 'core/orca-projects.ts', 'core/order.ts', 'core/project-send.ts', 'core/projects.ts', 'core/sections.ts', 'core/send-prefs.ts', 'core/statuses.ts', 'core/store.ts', 'core/suggest.ts', 'core/ai-triage.ts', 'core/triage-apply.ts', 'core/triage-view.ts', 'core/tasks.ts', 'core/types.ts', 'core/workspace-cli.ts']
+/** Where a static import or re-export names a module of this plugin, comments taken out first:
+ *  the `from './x.ts'` of `import … from` and `export … from`, or a bare `import './x.ts'`.
+ *  Dynamic imports are not found; the CLI has none (cli-install.test.ts checks). */
+const RELATIVE_IMPORT = /(?:\bfrom|^\s*import)\s*['"](\.{1,2}\/[^'"]+)['"]/gm
+/** Block comments, and line comments that do not start inside a URL such as `https://`. */
+const COMMENTS = /\/\*[\s\S]*?\*\/|(?<![:'"`\\])\/\/.*$/gm
+
+/** The CLI's own files and their text, by path relative to `sourceDir`: cli-bin.ts and every
+ *  module it imports, so a module the CLI starts to import is never left behind. */
+export async function cliFiles(sourceDir: string): Promise<Map<string, string>> {
+  const files = new Map<string, string>()
+  const visit = async (file: string): Promise<void> => {
+    if (files.has(file)) return
+    const text = await readFile(join(sourceDir, file), 'utf8')
+    if (files.has(file)) return
+    files.set(file, text)
+    const specs = [...text.replace(COMMENTS, '').matchAll(RELATIVE_IMPORT)].map(([, spec]) => join(dirname(file), spec))
+    const outside = specs.find((path) => path.startsWith('..'))
+    if (outside) throw new Error(`${file} imports ${outside}, outside the plugin's src folder`)
+    await Promise.all(specs.map(visit))
+  }
+  await visit('cli-bin.ts')
+  return files
+}
 
 /** The capabilities sending a task to its project needs, as the manifest names them. */
 export const PROJECT_SEND_CAPABILITIES = ['workspace:create', 'agent:launch'] as const
@@ -118,10 +139,12 @@ function shellQuote(text: string): string {
 /** Copies the CLI next to the data and writes `<home>/bin/orca-tasks`; answers its path. */
 export async function installCli(home: string, sourceDir: string): Promise<string> {
   const libDir = join(home, 'cli', VERSION)
-  for (const file of CLI_FILES) {
+  // Copied beside the data so the installed command keeps working when the plugin's folder moves
+  // on an update.
+  for (const [file, text] of await cliFiles(sourceDir)) {
     const target = join(libDir, file)
     await mkdir(dirname(target), { recursive: true })
-    await writeFile(target, await readFile(join(sourceDir, file), 'utf8'), 'utf8')
+    await writeFile(target, text, 'utf8')
   }
   await writeFile(join(libDir, 'package.json'), `${JSON.stringify({ type: 'module', private: true, version: VERSION }, null, 2)}\n`, 'utf8')
   const binDir = join(home, 'bin')

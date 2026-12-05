@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.2.4
+
+**The installed `orca-tasks` CLI runs again**
+
+Updating does not ask you to approve the plugin again: the manifest changes only its version.
+The task file keeps its format.
+
+- **The fix**: 1.2.3 installed the CLI without `core/board-place.ts`, which it had started to
+  import, so every `orca-tasks` command failed with `ERR_MODULE_NOT_FOUND`. The plugin now finds
+  the CLI's files by following its imports from `cli-bin.ts`, in place of a list written by hand,
+  so a module the CLI starts to import is always copied with it. A start of the plugin writes the
+  CLI's files to `~/.orca-tasks/cli/1.2.4` again, and the `orca-tasks` command.
+- **Why the tests missed it**: the test that walked the installed CLI's imports is in
+  `worker.test.ts`, which needs Orca's test runner, and CI has none. `cli-install.test.ts`, plain
+  Node and part of `npm test`, now installs the CLI as the plugin does and runs it from there, so
+  CI fails when a module is left out.
+
 ## 1.2.3
 
 **Agent Tasks is now Handoff Board, with a plugin page and a README that show the idea at a glance**
