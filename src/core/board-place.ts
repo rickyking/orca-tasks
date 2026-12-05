@@ -14,8 +14,11 @@ export type BoardPlace = 'floating' | 'main'
 /** The extension of a board file. */
 export const BOARD_EXTENSION = '.agenttasks'
 
+/** The plugin's name as people read it: the manifest's `name`, which manifest.test.ts checks. */
+export const PLUGIN_NAME = 'Handoff Board'
+
 /** The tab name the README and the hint suggest, and the board file's name in the main area. */
-export const BOARD_TAB_NAME = 'Agent Tasks'
+export const BOARD_TAB_NAME = PLUGIN_NAME
 
 /** The floating workspace's default folder, or null on a platform Orca keeps it elsewhere. */
 export function defaultFloatingFolder(platform: string, home: string, env: Record<string, string | undefined>): string | null {
@@ -40,7 +43,7 @@ export function isUntitledBoard(name: string): boolean {
 export type FloatingBoards = string[] | null
 
 /** The one step to put the board in the floating workspace, said to a person. */
-const FIRST_STEP = 'In the floating workspace, press + and choose Open Agent Tasks board. It stays there.'
+const FIRST_STEP = `In the floating workspace, press + and choose Open ${PLUGIN_NAME}. It stays there.`
 
 /** What the floating workspace holds, said to a person: in the place menu and after opening. */
 export function floatingStatus(boards: FloatingBoards): string {

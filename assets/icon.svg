@@ -1,5 +1,5 @@
-<!-- The plugin icon (assets/icon.png, rendered by docs/flyer/render.sh): the sidebar icon in white
-     on a blue tile, its corners the plugin page's (16 px at 64 px). The flyer draws the same tile. -->
+<!-- The plugin icon (assets/icon.png, rendered by docs/listing/render.sh): the sidebar icon in white
+     on a blue tile, its corners the plugin page's (16 px at 64 px). The listing page draws the same tile. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
   <defs><linearGradient id="agent-tasks-tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b6cf6"/><stop offset="1" stop-color="#1447e6"/></linearGradient></defs>
   <rect width="256" height="256" rx="64" fill="url(#agent-tasks-tile)"/>

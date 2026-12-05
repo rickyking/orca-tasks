@@ -10,7 +10,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import { stripTypeScriptTypes } from 'node:module'
@@ -103,7 +103,7 @@ class Browser {
     const profile = await mkdtemp(join(tmpdir(), 'agent-tasks-chrome-'))
     // Its own process group, with no pipes to this one: closing kills Chrome and its helpers, and
     // a helper left behind cannot hold the test run open.
-    const chrome = spawn(chromePath as string, ['--headless=new', '--disable-gpu', '--no-sandbox', '--no-first-run', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore', detached: true })
+    const chrome = spawn(chromePath as string, ['--headless=new', '--disable-gpu', '--no-sandbox', '--no-first-run', '--hide-scrollbars', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore', detached: true })
     const browser = new Browser(chrome, profile)
     let target: { webSocketDebuggerUrl?: string; type?: string }[] = []
     // A first start on a fresh machine (CI) can take a while.
@@ -211,12 +211,16 @@ class Browser {
     await sleep(150)
   }
 
+  /** Saves what the page shows as a PNG at `file`. */
+  async capture(file: string): Promise<void> {
+    const { data } = (await this.send('Page.captureScreenshot', { format: 'png' })) as { data: string }
+    await writeFile(file, Buffer.from(data, 'base64'))
+  }
+
   /** With AGENT_TASKS_SHOTS set, saves what the page shows as <name>.png there. */
   async shot(name: string): Promise<void> {
     const dir = process.env.AGENT_TASKS_SHOTS
-    if (!dir) return
-    const { data } = (await this.send('Page.captureScreenshot', { format: 'png' })) as { data: string }
-    await writeFile(join(dir, `${name}.png`), Buffer.from(data, 'base64'))
+    if (dir) await this.capture(join(dir, `${name}.png`))
   }
 
   /** Presses at `from` and moves to `to` without releasing; `release` finishes the drag. */
@@ -265,6 +269,9 @@ async function until(browser: Browser, expression: string): Promise<void> {
   }
   throw new Error(`still not true after 5 s: ${expression}`)
 }
+/** Clicks the first button under `scope` whose text has `text`. */
+const clickButtonIn = (browser: Browser, scope: string, text: string) =>
+  browser.eval(`[...document.querySelectorAll(${JSON.stringify(scope + ' button')})].find((b) => b.textContent.includes(${JSON.stringify(text)})).click()`)
 const CALLS = (name: string) => `window.__calls.filter((c) => c.name === ${JSON.stringify(name)}).map((c) => c.input)`
 
 test('dragging in the sidebar and on the board, with a real mouse', { skip: chromePath ? false : 'no Chrome found (set CHROME_BIN)' }, async () => {
@@ -1394,12 +1401,12 @@ test('where the board opens: Board opens the place chosen last, ▾ lists the fl
       await browser.eval(`[...document.querySelectorAll('.place-menu .place-item')].map((b) => [b.dataset.place, b.querySelector('.menu-name').textContent, b.classList.contains('current')])`),
       [['floating', 'Floating workspace (recommended)', true], ['main', 'Main area', false]]
     )
-    assert.match(await browser.eval<string>(`document.querySelector('.place-menu .menu-hint').textContent`), /No board there yet\. In the floating workspace, press \+ and choose Open Agent Tasks board\./)
+    assert.match(await browser.eval<string>(`document.querySelector('.place-menu .menu-hint').textContent`), /No board there yet\. In the floating workspace, press \+ and choose Open Handoff Board\./)
     // First time: the floating workspace is shown, and the one step is in the bar.
     await browser.eval(`document.querySelector('.place-menu [data-place="floating"]').click()`)
     await sleep(200)
     assert.equal((await browser.eval<unknown[]>(CALLS('tasks.openBoardFloating'))).length, 1)
-    assert.match(await notice(), /full window\. No board there yet\. In the floating workspace, press \+ and choose Open Agent Tasks board\. It stays there\./)
+    assert.match(await notice(), /full window\. No board there yet\. In the floating workspace, press \+ and choose Open Handoff Board\. It stays there\./)
     // A board there: shown again from Board, and said so.
     await browser.eval(`window.__floating = ['untitled.agenttasks']`)
     await browser.eval(`document.querySelector('[data-board-open]').click()`)
@@ -1427,14 +1434,14 @@ test('where the board opens: Board opens the place chosen last, ▾ lists the fl
     // The board: the rename hint while the floating workspace's board is untitled, until dismissed.
     await browser.load(`${base}/board`, 1280, 800)
     assert.equal(await browser.eval(`!!document.querySelector('.rename-hint')`), false, 'no hint without an untitled board there')
-    await browser.load(`${base}/board?floating=${encodeURIComponent('Agent Tasks.agenttasks')}`, 1280, 800)
+    await browser.load(`${base}/board?floating=${encodeURIComponent('Handoff Board.agenttasks')}`, 1280, 800)
     await sleep(100)
     assert.equal(await browser.eval(`!!document.querySelector('.rename-hint')`), false, 'no hint for a board already named')
     await browser.load(`${base}/board?floating=untitled.agenttasks`, 1280, 800)
     await sleep(100)
-    assert.match(await browser.eval<string>(`document.querySelector('.rename-hint').textContent`), /tab in the floating workspace is called untitled\.agenttasks\. To name it Agent Tasks: double-click the name on the tab/)
+    assert.match(await browser.eval<string>(`document.querySelector('.rename-hint').textContent`), /tab in the floating workspace is called untitled\.agenttasks\. To name it Handoff Board: double-click the name on the tab/)
     // Renamed in Orca: gone when the person comes back to the board.
-    await browser.eval(`window.__floating = ['Agent Tasks.agenttasks']; window.dispatchEvent(new Event('focus'))`)
+    await browser.eval(`window.__floating = ['Handoff Board.agenttasks']; window.dispatchEvent(new Event('focus'))`)
     await sleep(150)
     assert.equal(await browser.eval(`!!document.querySelector('.rename-hint')`), false, 'renamed: no hint')
     await browser.eval(`window.__floating = ['untitled.agenttasks']; window.dispatchEvent(new Event('focus'))`)
@@ -2395,12 +2402,8 @@ test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome foun
   const { server, port } = await serve()
   const browser = await Browser.open()
   const base = `http://127.0.0.1:${port}`
-  const save = async (name: string) => {
-    const { data } = (await browser.send('Page.captureScreenshot', { format: 'png' })) as { data: string }
-    await writeFile(join(README_SHOTS as string, `${name}.png`), Buffer.from(data, 'base64'))
-  }
-  const clickButton = (scope: string, text: string) =>
-    browser.eval(`[...document.querySelectorAll(${JSON.stringify(scope + ' button')})].find((b) => b.textContent.includes(${JSON.stringify(text)})).click()`)
+  const save = (name: string) => browser.capture(join(README_SHOTS as string, `${name}.png`))
+  const clickButton = (scope: string, text: string) => clickButtonIn(browser, scope, text)
   try {
     for (const theme of ['light', 'dark']) {
       // The board's columns.
@@ -2541,9 +2544,119 @@ test('README screenshots, from demo data', { skip: !chromePath ? 'no Chrome foun
       await sleep(300)
       await save(`rename-hint-${theme}`)
     }
-    // The plugin page's cover is the flyer (docs/flyer/render.sh), not a screenshot.
+    // The plugin page's cover and first screenshots are docs/listing/listing.html (docs/listing/render.sh).
   } finally {
     await browser.close()
     server.close()
+  }
+})
+
+// The README's demo, from demo data: AGENT_TASKS_DEMO_GIF=docs/screenshots/demo.gif npm run test:browser
+// (needs ffmpeg). A bot adds three tasks, one goes to Claude Code in a new worktree, and Triage
+// with AI merges a duplicate. A caption and a pointer are drawn into the page for the recording.
+const DEMO_GIF = process.env.AGENT_TASKS_DEMO_GIF
+test('README demo GIF, from demo data', { skip: !chromePath ? 'no Chrome found (set CHROME_BIN)' : !DEMO_GIF ? 'set AGENT_TASKS_DEMO_GIF=<file.gif> to record it' : false }, async () => {
+  const frames = await mkdtemp(join(tmpdir(), 'agent-tasks-demo-'))
+  const { server, port } = await serve()
+  const browser = await Browser.open()
+  const list: string[] = []
+  let pointer = { x: 640, y: 420 }
+  /** Saves what the page shows, held for `seconds`. */
+  const frame = async (seconds: number) => {
+    const file = join(frames, `${String(list.length / 2).padStart(4, '0')}.png`)
+    await browser.capture(file)
+    list.push(`file '${file}'`, `duration ${seconds}`)
+  }
+  const caption = (text: string) => browser.eval(`document.getElementById('demo-caption').textContent = ${JSON.stringify(text)}`)
+  const place = (at: { x: number; y: number }) => browser.eval(`document.getElementById('demo-pointer').style.transform = 'translate(${at.x}px, ${at.y}px)'`)
+  /** Moves the drawn pointer to `to` over a few frames, then clicks there. */
+  const clickAt = async (to: { x: number; y: number }) => {
+    const from = pointer
+    for (let i = 1; i <= 5; i += 1) {
+      await place({ x: Math.round(from.x + ((to.x - from.x) * i) / 5), y: Math.round(from.y + ((to.y - from.y) * i) / 5) })
+      await frame(0.06)
+    }
+    pointer = to
+    await frame(0.25)
+    await browser.click(to)
+  }
+  // The tasks the bot brings in: taken out first, put back one at a time.
+  const LATER = ['t-reply001', 't-tls00001', 't-replydu1']
+  try {
+    await browser.load(`http://127.0.0.1:${port}/board?demo&theme=dark`, 1280, 800)
+    await clickButtonIn(browser, '', 'Board')
+    await browser.eval(`(() => {
+      window.__later = ${JSON.stringify(LATER)}.map((id) => { const at = window.__tasks.findIndex((t) => t.id === id); if (at === -1) throw new Error('no demo task ' + id); return window.__tasks.splice(at, 1)[0] })
+      window.__changed()
+      const style = document.createElement('style')
+      style.textContent = '#demo-caption { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 2147483647; padding: 12px 22px; border-radius: 999px; background: #3b6cf6; color: #fff; font: 600 21px/1.2 system-ui, sans-serif; white-space: nowrap; box-shadow: 0 10px 30px rgba(0,0,0,.45) }' +
+        '#demo-pointer { position: fixed; left: 0; top: 0; z-index: 2147483647; pointer-events: none; width: 22px; height: 30px; margin: -2px 0 0 -3px; filter: drop-shadow(0 2px 3px rgba(0,0,0,.5)) }'
+      document.head.append(style)
+      const caption = document.createElement('div')
+      caption.id = 'demo-caption'
+      const pointer = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      pointer.id = 'demo-pointer'
+      pointer.setAttribute('viewBox', '0 0 22 30')
+      pointer.innerHTML = '<path d="M2 2v22l6-6 4 9 4-2-4-9h8z" fill="#fff" stroke="#000" stroke-width="1.6" stroke-linejoin="round"/>'
+      document.body.append(caption, pointer)
+    })()`)
+    await place(pointer)
+    await sleep(300)
+    // 1. A scheduled bot adds what it found in mail, the tracker and chat.
+    await caption('A scheduled bot adds tasks from email, chat and trackers')
+    await frame(1.4)
+    for (let i = 0; i < LATER.length; i += 1) {
+      await browser.eval(`window.__tasks.splice(${i}, 0, window.__later[${i}]); window.__changed()`)
+      await sleep(350)
+      await browser.eval(`${JSON.stringify(LATER.slice(0, i + 1))}.forEach((id) => { const card = document.querySelector('.card[data-id="' + id + '"]'); if (card) card.style.outline = '2px solid #2dd4bf' })`)
+      await frame(0.9)
+    }
+    // 2. One board; hand a task to Claude Code in a new worktree.
+    await caption('One board in Orca: hand any task to a bot or a coding agent')
+    await frame(1.3)
+    await clickAt(await browser.point('.card', 'Fix the rounding in the checkout total', true))
+    await sleep(300)
+    await frame(0.8)
+    await clickAt(await browser.point('.details button', 'Send to the project', true))
+    await sleep(400)
+    await browser.eval(SET('Work in', 'worktree'))
+    await browser.eval(`document.querySelector('.bot-box').scrollIntoView({ block: 'end' })`)
+    await sleep(200)
+    await caption('Start Claude Code on it in a new worktree')
+    await frame(1.6)
+    await clickAt(await browser.point('.details button', 'Send to online-store', true))
+    await sleep(500)
+    await caption('What the agent is doing comes back to the task')
+    await frame(1.8)
+    // 3. Triage with AI.
+    for (const type of ['rawKeyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    await sleep(300)
+    await browser.eval(`window.__triageDelay = 900`)
+    await caption('Triage with AI finds duplicates and plans the days')
+    await clickAt(await browser.point('.triage-ai', '', true))
+    await sleep(250)
+    await frame(0.9)
+    await until(browser, `!!document.querySelector('.triage-row[data-id="merge:t-reply001"]')`)
+    await browser.eval(`document.querySelector('.triage-row[data-id="merge:t-reply001"]').scrollIntoView({ block: 'center' })`)
+    await sleep(200)
+    await frame(1.0)
+    await caption('Nothing changes until you accept')
+    await frame(1.2)
+    await clickAt(await browser.point('.triage-row[data-id="merge:t-reply001"] button', 'Merge', true))
+    await sleep(400)
+    await caption('Merged: the same request from mail and chat, one task')
+    await frame(1.6)
+    // The end card.
+    await caption('orca plugin install rickyking/orca-tasks')
+    await frame(2.4)
+    // The concat demuxer takes the last frame's duration only from a repeat of it.
+    list.push(list.at(-2) as string)
+    await writeFile(join(frames, 'list.txt'), new TextEncoder().encode(list.join('\n') + '\n'))
+    const ffmpeg = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', join(frames, 'list.txt'), '-vf', 'scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle', '-fps_mode', 'vfr', '-loop', '0', DEMO_GIF as string], { encoding: 'utf8' })
+    assert.equal(ffmpeg.status, 0, ffmpeg.stderr || 'ffmpeg did not run (is it installed?)')
+  } finally {
+    await browser.close()
+    server.close()
+    await rm(frames, { recursive: true, force: true })
   }
 })

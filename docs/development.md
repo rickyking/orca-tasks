@@ -1,4 +1,4 @@
-# Developing Agent Tasks
+# Developing Handoff Board
 
 Orca loads the TypeScript as written; there is no build step and nothing to install. You need
 Orca 1.4.274 or newer, Node 22.18 or newer on `PATH`, and Chrome for the browser tests.
@@ -52,10 +52,10 @@ typings) out of commits; it is in `.gitignore`.
 ## Layout
 
 ```
-assets/icon.png         the plugin icon, rendered from icon.svg by docs/flyer/render.sh
+assets/icon.png         the plugin icon, rendered from icon.svg by docs/listing/render.sh
 assets/sidebar-icon.svg the sidebar icon, the path in the manifest's panel icon
 bin/orca-tasks          the CLI, run from a checkout
-docs/                   this file, the reference, the screenshots, and the flyer (flyer/)
+docs/                   this file, the reference, the screenshots, and the plugin page's images (listing/)
 src/
 ├── core/               shared by everything: types, days and times, the Simple Todo line
 │                       format, pure task operations, statuses, checklists, sections, the
@@ -87,12 +87,22 @@ Chrome, never from a real task list:
 AGENT_TASKS_README_SHOTS=docs/screenshots npm run test:browser
 ```
 
-The cover (`docs/screenshots/cover.png`) is the flyer, `docs/flyer/flyer.html`: one self-contained
-page with made-up tasks, drawn at 1600 × 1000, with the plugin icon. After changing either, render
-the cover and `assets/icon.png` again in headless Chrome:
+The README's demo (`docs/screenshots/demo.gif`) is recorded from the same made-up tasks: a bot
+adds three, one goes to Claude Code in a new worktree, and Triage with AI merges a duplicate. It
+needs ffmpeg:
 
 ```sh
-docs/flyer/render.sh
+AGENT_TASKS_DEMO_GIF=docs/screenshots/demo.gif npm run test:browser
+```
+
+The plugin page's cover (`docs/screenshots/cover.png`) and its first four screenshots
+(`docs/screenshots/listing-*.png`) are pages of `docs/listing/listing.html`: one self-contained
+page at 1600 × 1000 that frames those screenshots with a headline and callouts, with the plugin
+icon. It takes the plugin's name from `orca-plugin.json`. After changing it, the screenshots or
+the icon, render them and `assets/icon.png` again in headless Chrome:
+
+```sh
+docs/listing/render.sh
 ```
 
 ## Releasing

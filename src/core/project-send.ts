@@ -7,6 +7,7 @@
 // sends on its own: only when the person presses the button or runs `orca-tasks send <id>
 // --to-project` (core/workspace-cli.ts). Pure functions: the panel uses them too.
 
+import { PLUGIN_NAME } from './board-place.ts'
 import type { OrcaProject } from './projects.ts'
 import { sourcesOf } from './tasks.ts'
 import type { ProjectAgent, ProjectSend, Task } from './types.ts'
@@ -66,7 +67,7 @@ export interface PromptOptions {
 /** What the agent is told about where to work: in its new worktree, or (in place) the steps to
  *  start a branch in the project's own checkout, stopping when the checkout is not clean. */
 function placeLines(project: string, inPlace: PromptOptions['inPlace']): string[] {
-  const from = 'Your owner sent you this task from Agent Tasks (their task list in Orca).'
+  const from = `Your owner sent you this task from ${PLUGIN_NAME} (their task list in Orca).`
   if (!inPlace) return [`${from} Work on it in this workspace, a new branch of ${project}.`]
   const { base, branch } = inPlace
   return [

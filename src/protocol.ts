@@ -80,7 +80,7 @@ export interface ProjectOffer {
   project: string | null
   /** Why it cannot be sent (no project, not an Orca project, a folder project), else null. */
   error: string | null
-  /** What to approve when Orca has not given Agent Tasks the capabilities it needs, else null. */
+  /** What to approve when Orca has not given Handoff Board the capabilities it needs, else null. */
   access: string | null
   agents: ProjectAgent[]
   last: ProjectPrefs | null

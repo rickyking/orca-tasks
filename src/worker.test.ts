@@ -10,7 +10,7 @@ import { TaskStore } from './core/store.ts'
 import { botSendInput } from './core/send-input.ts'
 import { datePatch, dayChoices } from './board/triage.ts'
 import { stubAgent } from './core/test/stub-agent.ts'
-import { BOARD_FILE, STATUS_HINT, VERSION, createWorker } from './worker.ts'
+import { BOARD_FILE, OLD_BOARD_FILE, STATUS_HINT, VERSION, createWorker } from './worker.ts'
 
 const NOW = new Date(2026, 10, 23, 15)
 
@@ -134,7 +134,7 @@ test('the status bar counts open tasks due today or overdue; the command lists t
   await t.stop()
 })
 
-test('a click on the status bar item asks Orca to show the Agent Tasks panel', async () => {
+test('a click on the status bar item asks Orca to show the Handoff Board panel', async () => {
   const t = await start()
   assert.equal(await t.worker.command('agent-tasks.showPanel'), undefined, 'nothing to say when it worked')
   assert.deepEqual(t.orcaCli.calls.at(-1), ['plugin', 'open', 'rickyking.agent-tasks', '--panel', 'tasks', '--json'])
@@ -272,7 +272,7 @@ test('send to a bot: offers the project bot, runs orca-tasks send in a terminal 
   assert.equal(terminals.created.length, 1)
   const [made] = terminals.created
   assert.equal(made.workspaceId, 'w-main', 'in the focused workspace')
-  assert.equal(made.title, 'Agent Tasks: send to Orca')
+  assert.equal(made.title, 'Handoff Board: send to Orca')
   assert.equal(made.command, `'${join(home, 'bin', 'orca-tasks')}' 'send' '${task.id}' '--to' 'Orca' '--type' 'handoff' '--chat' 'new' '--by' 'panel' '--note' 'Bob'\\''s numbers' '--keep-state'`)
   assert.deepEqual(terminals.closed, ['term-1'], 'the terminal is closed again')
   assert.deepEqual([handoff.bot, handoff.chat_id, handoff.message_id], ['Orca', '0bb66c0f-54fa-442a-bc6a-7bba13627dc0', 'msg_7'])
@@ -471,8 +471,13 @@ test('the Board button opens a board file in the focused workspace, and never wr
   const t = await start({ results: { 'workspace.readContext': context, 'workspace.list': list, 'editor.open': { opened: true } } })
   const without = await t.worker.request('tasks.openBoard')
   assert.equal(without.opened, false)
-  assert.match(without.reason ?? '', /Open Agent Tasks board/)
+  assert.match(without.reason ?? '', /Open Handoff Board/)
   assert.deepEqual(await readdir(folder), [], 'nothing is written into the workspace')
+  // The name suggested up to 1.2.2 comes before other board files, whatever their order.
+  await writeFile(join(folder, '2025.agenttasks'), '', 'utf8')
+  await writeFile(join(folder, OLD_BOARD_FILE), '', 'utf8')
+  assert.deepEqual(await t.worker.request('tasks.openBoard'), { opened: true })
+  assert.deepEqual(t.host.callsOf('editor.open').at(-1), { workspaceId: 'w-main', path: OLD_BOARD_FILE })
   await writeFile(join(folder, BOARD_FILE), '', 'utf8')
   assert.deepEqual(await t.worker.request('tasks.openBoard'), { opened: true })
   assert.deepEqual(t.host.callsOf('editor.open').at(-1), { workspaceId: 'w-main', path: BOARD_FILE })
@@ -501,7 +506,7 @@ test('the board in the floating workspace: shown when Orca can; the first-time s
   // No board there yet: shown, with the one step.
   const first = await t.worker.request('tasks.openBoardFloating')
   assert.deepEqual([first.opened, first.floating], [true, []])
-  assert.match(first.message, /No board there yet\. In the floating workspace, press \+ and choose Open Agent Tasks board\. It stays there\./)
+  assert.match(first.message, /No board there yet\. In the floating workspace, press \+ and choose Open Handoff Board\. It stays there\./)
   assert.deepEqual(t.host.callsOf('commands.run'), [{ action: 'floatingWorkspace.maximize' }])
   assert.equal(t.host.callsOf('editor.open').length, 0, 'nothing opens in the main area')
   // A board there (as Orca's + makes it): shown, and said to be there; never a path.
@@ -520,7 +525,7 @@ test('the board in the floating workspace: shown when Orca can; the first-time s
   assert.match(refused.message, /did not open the floating workspace/)
   // The main area: the board file of the focused workspace, as before.
   assert.deepEqual(await t.worker.request('tasks.openBoard'), { opened: true })
-  assert.equal(await t.worker.command('agent-tasks.openBoard'), 'Opened the Agent Tasks board.')
+  assert.equal(await t.worker.command('agent-tasks.openBoard'), 'Opened the Handoff Board.')
   assert.deepEqual(t.host.callsOf('editor.open').at(-1), { workspaceId: 'w-main', path: BOARD_FILE })
   await t.stop()
   await rm(folder, { recursive: true, force: true })
@@ -532,7 +537,7 @@ test('the floating workspace in a folder Orca was told to use elsewhere: unknown
   const answer = await t.worker.request('tasks.openBoardFloating')
   assert.equal(answer.floating, null)
   assert.ok(!answer.message.includes('No board there yet'))
-  assert.match(answer.message, /press \+ and choose Open Agent Tasks board/)
+  assert.match(answer.message, /press \+ and choose Open Handoff Board/)
   await t.stop()
 })
 
@@ -696,7 +701,7 @@ test('send to the project in place: the agent starts in the project\'s own check
   assert.equal(launched.length, 1)
   assert.deepEqual([launched[0].workspaceId, launched[0].agent], ['w-main', 'claude'], "the project's own checkout")
   const prompt = String(launched[0].prompt)
-  assert.match(prompt, /^Your owner sent you this task from Agent Tasks \(their task list in Orca\)\. Work on it in online-store's own checkout \(this workspace\) on a new branch, not in a new worktree\./)
+  assert.match(prompt, /^Your owner sent you this task from Handoff Board \(their task list in Orca\)\. Work on it in online-store's own checkout \(this workspace\) on a new branch, not in a new worktree\./)
   assert.match(prompt, /git status --porcelain --untracked-files=no\. If it prints anything, the checkout has uncommitted changes: stop, do not stash, reset, check out or discard anything/)
   assert.match(prompt, new RegExp(`git switch main, then git pull --ff-only[^\n]*\n3\. git switch -c ${branch}, and do all the work and commits on ${branch}\.`))
   assert.deepEqual(orcaHost.opened, ['w-main'], 'Show it in Orca shows the checkout')

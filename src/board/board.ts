@@ -1,4 +1,4 @@
-// The Agent Tasks board and sidebar. The same page is both:
+// The Handoff Board and sidebar. The same page is both:
 // - the board, Orca's center tab (a custom editor, board.html): a list or columns, with a details
 //   pane on the right; the file the tab opens is only a handle;
 // - the sidebar panel (an HTML panel, sidebar.html, `data-mode="sidebar"`): the list in a narrow
@@ -25,7 +25,7 @@ import { groupByProject } from '../core/projects.ts'
 import { botReplied, bySection as groupByStatus, dropOrder, DUE_FILTERS, dayLabel, dueLabel, matchesDue, orderSection, startLabel, visibleStatuses, type DueFilter } from '../core/sections.ts'
 import { PANEL_SORTS, sortTasks, type SortMode } from '../core/order.ts'
 import { boardLayout } from './layout.ts'
-import { floatingStatus, isUntitledBoard, renameHint, type BoardPlace, type FloatingBoards } from '../core/board-place.ts'
+import { floatingStatus, isUntitledBoard, PLUGIN_NAME, renameHint, type BoardPlace, type FloatingBoards } from '../core/board-place.ts'
 import { DEFAULT_STATUSES, defaultSendStatus, firstOfKind, KIND_LABELS, type StatusOp } from '../core/statuses.ts'
 import { activeHandoff, compareTasks, currentStatus, doneDay, isClosed, isOverdue, lastChat, lastWorkspace, startProblem, viewCounts } from '../core/tasks.ts'
 import { PRIORITIES, STATUS_COLORS, STATUS_KINDS, type Handoff, type Priority, type ProjectAgent, type ProjectMode, type ProjectSend, type SendType, type StatusColor, type StatusDef, type StatusKind, type Task, type TaskPatch } from '../core/types.ts'
@@ -816,7 +816,7 @@ function buildFrame() {
     : h(
         'div',
         { class: 'header toolbar' },
-        h('span', { class: 'title' }, 'Agent Tasks'),
+        h('span', { class: 'title' }, PLUGIN_NAME),
         h('div', { class: 'segmented', role: 'group', 'aria-label': 'View' }, viewList, viewBoard),
         quickAdd,
         aiButton,
@@ -2837,7 +2837,7 @@ function renderStatuses(): HTMLElement {
       }),
       'Remind me when a task\'s start day comes ("Ready to start")'
     ),
-    h('div', { class: 'hint' }, 'At its start time, or at the reminder time on its start day. Due reminders and the reminder time are in Orca\'s Settings → Plugins → Agent Tasks.'),
+    h('div', { class: 'hint' }, `At its start time, or at the reminder time on its start day. Due reminders and the reminder time are in Orca's Settings → Plugins → ${PLUGIN_NAME}.`),
     h(
       'div',
       null,

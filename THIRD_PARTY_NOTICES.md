@@ -3,7 +3,7 @@
 ## Lucide
 
 The icons on the board and in the sidebar (`src/board/dom.ts`, as SVG path data), and most of the
-flyer's glyphs (`docs/flyer/flyer.html`), come from
+listing page's glyphs (`docs/listing/listing.html`), come from
 [Lucide](https://lucide.dev) (<https://github.com/lucide-icons/lucide>). Some of them (calendar,
 check, chevrons, clock, external link, link, plus, search, x and others) derive from
 [Feather](https://feathericons.com). Lucide's licence, with Feather's for those icons:
@@ -57,7 +57,7 @@ SOFTWARE.
 
 ## Overpass and Overpass Mono
 
-The flyer (`docs/flyer/flyer.html`, rendered to `docs/screenshots/cover.png`) embeds the Latin
+The listing page (`docs/listing/listing.html`, rendered to the plugin page's cover and screenshots) embeds the Latin
 subsets of [Overpass](https://github.com/RedHatOfficial/Overpass) and Overpass Mono, as served by
 Google Fonts. They are not part of the plugin. Their licence:
 

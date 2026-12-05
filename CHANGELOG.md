@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.2.3
+
+**Agent Tasks is now Handoff Board, with a plugin page and a README that show the idea at a glance**
+
+Updating does not ask you to approve the plugin again: the manifest changes its name and the
+titles people read, its description, its cover and screenshots and its version, and none of what
+it asks for. The task file keeps its format.
+
+- **The name**: Handoff Board, on the plugin page, the panel, the board, the commands
+  (**Handoff Board: Show Today** and the others) and the + menu (**Open Handoff Board**). The
+  plugin's id (`agent-tasks`), the `orca-tasks` CLI, `~/.orca-tasks`, `.agenttasks` board files and
+  your shortcuts stay as they are. A board file saved as `Agent Tasks.agenttasks` still opens with
+  Cmd+Shift+X, before any other board file in that workspace; a new one is suggested as
+  `Handoff Board.agenttasks`.
+
+- **The description** says what it is in the words people search for: a task board, todo list and
+  kanban for you and your AI agents, with scheduled bots, Claude Code or Codex in a worktree, and
+  Triage with AI.
+- **A new cover**, dark: the name and tagline, the four steps, and the board with a bot adding
+  tasks and Claude Code at work on one.
+- **Four screenshots that tell the steps**, each with a headline and numbered callouts on the real
+  board: Collect, One board, Hand it off, Triage with AI. Quick triage from the status dot stays
+  as the fifth.
+- **The README** opens with the tagline, a short demo (a bot adds tasks, one goes to Claude Code
+  in a new worktree, Triage with AI merges a duplicate) and the install command; the four
+  screenshots follow the steps, and the cover follows them.
+- **How they are made**: `docs/listing/listing.html` (in place of the flyer) draws the cover and
+  the four screenshots around the demo screenshots, with the name read from the manifest, and
+  `docs/listing/render.sh` renders them. The demo is recorded from the same made-up tasks with
+  `AGENT_TASKS_DEMO_GIF=<file.gif> npm run test:browser` (needs ffmpeg); see docs/development.md.
+
 ## 1.2.2
 
 **An In Progress button on each change row of the Triage with AI review**
