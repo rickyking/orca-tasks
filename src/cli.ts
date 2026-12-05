@@ -207,8 +207,8 @@ Triage with AI (suggest-triage, apply-triage; tidy and apply-tidy are the same c
   Claude Code gets, and only gets: for the duplicates, the open tasks' (at most 300) id, title,
   notes (first 1000 characters), sources, tags, project, due day and status; for the changes, the
   run date with its weekday and a calendar of the days after it; per task in the status: id,
-  title, notes, sources, tags, project, priority, start, due, created time and the names of the
-  bots and coding agents it was sent to; per other open task: title, priority, start and due; how
+  title, notes, sources, tags, project, priority, start, due, created time, and the bot it is
+  handed to and the coding agent last sent to its project, by name with the day sent; per other open task: title, priority, start and due; how
   many open tasks start or are due on each day; the project names; the names of the hold, done
   and cancelled statuses, and of In Progress (the status a send moves a task to) when To Do is
   triaged. A move to In Progress comes with why work looks under way. It runs as claude --print,

@@ -8,7 +8,7 @@ Updating does not ask you to approve the plugin again: the manifest changes only
 The task file keeps its format.
 
 - **A move to In Progress**, with one short line saying why, when work on a To Do task looks
-  under way or should be now: its start day has come, it was sent to a bot or a coding agent, its
+  under way or should be now: its start day has come, it is with a bot or a coding agent, its
   notes or checklist show work begun, or it is due within 2 working days and plainly next. The
   prompt asks for it only with one of these, and leaves it out when in doubt.
 - **The checks** drop it without the why, for a task whose start (as it is or as suggested) comes
@@ -20,8 +20,9 @@ The task file keeps its format.
 - **The CLI**: `suggest-triage` prints `status To Do → In Progress (why)`, and its JSON has
   `progress_reason` on the suggestion; `apply-triage <id>` and `--all` apply it. A run kept by an
   earlier version reads as before (no `progress_reason`).
-- **What Claude Code gets** adds, per task to triage, the names of the bots it was handed to (and
-  not taken back from) and the coding agents sent to its project (`sent_to`, names only), and the
+- **What Claude Code gets** adds, per task to triage, the bot it is handed to now (not taken back)
+  and the coding agent it was last sent to its project with (`sent_to`: each name with the day it
+  was sent; a project send has no "taken back", so the day lets Claude Code weigh it), and the
   name of In Progress: the status a send moves a task to (named In Progress, or the one that
   started as it), so another open status you added is never suggested. The
   README's Privacy section and the reference list them.

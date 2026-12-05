@@ -457,7 +457,8 @@ work (see CLI below).
   number, a weekday, a month, or a word such as by, before, due, until); a move to In Progress
   (since 1.2.0; the status a send moves a task to: the open one named In Progress, else the one
   that started as In Progress; offered only when the first open status, To Do, is triaged) with `progress_reason`, one short line saying why work looks under way: its start day
-  is on or before the run date, it was sent to a bot or a coding agent (`sent_to`), its notes,
+  is on or before the run date, it is with a bot or a coding agent (`sent_to`) and nothing in its
+  notes says that work stopped, its notes,
   checklist or sources show work begun, or its due day is within 2 working days of the run date
   and it is plainly next; never for a task with none of these; a move to a hold status (Pending)
   with `waiting_on`; `project`, only one of your projects (`orca-tasks projects`, hidden
@@ -546,9 +547,10 @@ work (see CLI below).
   - for the changes (one run per 40 tasks): the run date with its weekday; a calendar of the 42
     days from it, each with its weekday; for each task in the status, its `id`, `title`, `notes`
     (the first 1000 characters), `sources`, `tags`, `project`, `priority`, `start`, `due` (with its
-    time), `created` and `sent_to` (the names of the bots it was handed to and not taken back from, and the coding agents
-    sent to its project, such as `bot Ada` or `coding agent claude`; since 1.2.0); for the other open tasks (at most 150), their `title`, `priority`, `start`
-    and `due`; how many open tasks (the status's other tasks included) start and are due on each
+    time), `created` and `sent_to` (since 1.2.0: the bot the task is handed to now, not taken
+    back, and the coding agent it was last sent to its project with, each by name with the day it
+    was sent, such as `bot Ada, Tue 2026-12-01`); for the other open tasks (at most 150), their
+    `title`, `priority`, `start` and `due`; how many open tasks (the status's other tasks included) start and are due on each
     of those days; your project names; the names of your hold, done and cancelled statuses, and
     of In Progress when the first open status (To Do) is triaged.
 
